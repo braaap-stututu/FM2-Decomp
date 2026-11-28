@@ -21,6 +21,8 @@ import struct
 import sys
 
 from pycparser import c_ast, c_parser
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ppcdir import ppc_tu4  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 IMAGE_BASE = 0x82000000
@@ -964,7 +966,7 @@ def main(argv):
     # only jump within the run), and no hooks (the port's C++). Imports and calls through pointers are caught as they happen (the run is abandoned and
     # the function isn't kept); --strict leaves out functions that reach them at all.
     calls, impure, setups, extended = {}, set(), {}, {}
-    ppc = os.path.join(ROOT, 'out', 'ppc_tu4')
+    ppc = ppc_tu4(ROOT)
     for f in os.listdir(ppc):
         if f.startswith('ppc_recomp.') and f.endswith('.cpp'):
             t = open(os.path.join(ppc, f), encoding='utf-8', errors='replace').read()

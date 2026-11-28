@@ -30,6 +30,14 @@ All addresses are TU4 addresses (the executable we run), not the disc addresses 
    `application.settingsdir/cachedir/tempdir` under `D:\ghidra` (its plugin loader fails on the linked AppData
    folder here).
 
+   **On Linux / the Steam Deck** the same scripts run through `tools/decomp/ghidra/ghidra.sh` (`import`, `export`,
+   `decompile`, `apply_params`, `run`, `gui`), with NSA's Ghidra 12.2 zip in `~/.local/opt/ghidra_12.2_PUBLIC` and a
+   JDK 25 (`/usr/lib/jvm/java-25-openjdk`; on the Deck, inside the `regpu` distrobox). Run
+   `python3 -I tools/decomp/ghidra/install_xenon.py` once. The project goes to `~/fm2-ghidra/projects` and the export to
+   `~/fm2-ghidra/export` (Ghidra refuses project paths with a folder starting with `.`). On the Deck (4 cores, 16 GB,
+   9 GB heap) the import with analysis takes about 5 minutes. The Python tools read the TU's recompiled code from
+   `out/ppc_tu4_rexenon` (or `out/ppc_tu4`, or `FM2_PPC_DIR`; `tools/decomp/ppcdir.py`).
+
 3. **Replace and check** (`src/decomp/`): a decompiled function goes in as a strong `PPC_FUNC` over XenonRecomp's
    weak one, through `DecompCheck`: `FM2_DECOMP_CHECK=1` runs the original too, on the same registers and memory,
    and logs any difference; `FM2_DECOMP_OFF=1` runs only the originals. Names use `TU_SUB`/`TU_IMP` so the disc->TU

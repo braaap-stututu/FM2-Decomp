@@ -1,7 +1,7 @@
 """Adds the Xenon language (PowerPC:BE:64:Xenon: 64-bit AltiVec with VMX128 and 32-bit addresses) to a Ghidra
 install and compiles it.
 
-  install_xenon.py [ghidra dir]        default D:/ghidra/ghidra_12.2_PUBLIC
+  install_xenon.py [ghidra dir]        default D:/ghidra/ghidra_12.2_PUBLIC (Linux: $GHIDRA or ~/.local/opt/ghidra_12.2_PUBLIC)
 
 Copies ppc_64_xenon_be.slaspec and vmx128.sinc (regenerated from XenonRecomp's table first) into the PowerPC
 languages folder, adds the language to ppc.ldefs (once), and runs Ghidra's sleigh compiler on it.
@@ -30,7 +30,9 @@ LANG = '''  <language processor="PowerPC"
 
 
 def main():
-    ghidra = sys.argv[1] if len(sys.argv) > 1 else 'D:/ghidra/ghidra_12.2_PUBLIC'
+    default = 'D:/ghidra/ghidra_12.2_PUBLIC' if os.name == 'nt' else os.environ.get(
+        'GHIDRA', os.path.expanduser('~/.local/opt/ghidra_12.2_PUBLIC'))
+    ghidra = sys.argv[1] if len(sys.argv) > 1 else default
     langs = os.path.join(ghidra, 'Ghidra', 'Processors', 'PowerPC', 'data', 'languages')
     root = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
     subprocess.check_call([sys.executable, '-I', os.path.join(HERE, 'vmx128.py'), 'sleigh',
@@ -63,8 +65,11 @@ def main():
         text = text.replace('</language_definitions>', LANG + '</language_definitions>')
         open(ldefs, 'w', encoding='utf-8', newline='\n').write(text)
     env = dict(os.environ, GHIDRA=ghidra)
-    r = subprocess.run(['cmd', '/c', os.path.join(HERE, 'sleigh_xenon.cmd')], capture_output=True, text=True,
-                       stdin=subprocess.DEVNULL, env=env)
+    if os.name == 'nt':
+        cmd = ['cmd', '/c', os.path.join(HERE, 'sleigh_xenon.cmd')]
+    else:  # Linux / Steam Deck: Ghidra's own sleigh launcher (ghidra.sh is the .cmd scripts' counterpart)
+        cmd = [os.path.join(ghidra, 'support', 'sleigh'), os.path.join(langs, 'ppc_64_xenon_be.slaspec')]
+    r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
     print(r.stdout[-4000:], r.stderr[-4000:])
     return r.returncode
 

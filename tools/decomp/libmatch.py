@@ -6,15 +6,18 @@ Each function is reduced to its instruction words with the parts that move betwe
 targets, and the 16-bit immediates of lis/addi/ori/loads/stores (addresses of globals). Functions under 16 bytes
 are skipped (too many trivial collisions). A signature found in both games marks the FM2 function as shared.
 """
+import os
 import hashlib
 import json
 import re
 import struct
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ppcdir import ppc_tu4  # noqa: E402
 
 BASE = 0x82000000
 GAMES = {
-    'fm2': ('out/tu4/image.bin', 'out/ppc_tu4/ppc_func_mapping.cpp'),
+    'fm2': ('out/tu4/image.bin', os.path.join(ppc_tu4(), 'ppc_func_mapping.cpp')),
     'pgr4': ('D:/PGR4-ReGPU/out/tu2/default_tu2.bin', 'D:/PGR4-ReGPU/out/ppc/ppc_func_mapping.cpp'),
 }
 IMM = {14, 15, 24, 25, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 48, 49, 50, 51, 52, 53, 54, 55}

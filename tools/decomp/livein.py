@@ -16,6 +16,8 @@ import json
 import os
 import re
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ppcdir import ppc_tu4  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -187,7 +189,7 @@ def import_inputs():
 
 
 def main():
-    ppc = os.path.join(ROOT, 'out', 'ppc_tu4')
+    ppc = ppc_tu4(ROOT)
     funcs = {}
     for f in sorted(os.listdir(ppc)):
         if f.startswith('ppc_recomp.') and f.endswith('.cpp'):

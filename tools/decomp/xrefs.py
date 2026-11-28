@@ -13,13 +13,15 @@ import os
 import re
 import struct
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ppcdir import ppc_tu4  # noqa: E402
 
 BASE = 0x82000000
 
 
 def main(argv):
     path = argv[1] if len(argv) > 1 else 'out/tu4/image.bin'
-    mapping = argv[2] if len(argv) > 2 else 'out/ppc_tu4/ppc_func_mapping.cpp'
+    mapping = argv[2] if len(argv) > 2 else os.path.join(ppc_tu4(), 'ppc_func_mapping.cpp')
     out = argv[3] if len(argv) > 3 else 'out/decomp/xrefs.json'
     img = open(path, 'rb').read()
     starts = sorted({int(a, 16) for a in re.findall(r'\{ 0x([0-9A-F]{8}), sub_', open(mapping).read())})

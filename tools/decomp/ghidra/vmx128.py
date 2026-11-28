@@ -9,12 +9,15 @@ ppc-dis.c). Ghidra can't attach a split field to a register list, so each operan
 computes the register's offset and exports it. Arithmetic is left as named pcode operations (vaddfp128(a, b)):
 enough for the decompiler to follow data through them; loads and stores get their real memory semantics.
 """
+import os
 import collections
 import re
 import struct
 import sys
 
-DIS = 'thirdparty/XenonRecomp/thirdparty/disasm/ppc-dis.c'
+DIS = next((p for p in ('thirdparty/ReXenon/thirdparty/disasm/ppc-dis.c',
+                         'thirdparty/XenonRecomp/thirdparty/disasm/ppc-dis.c') if os.path.exists(p)),
+           'thirdparty/ReXenon/thirdparty/disasm/ppc-dis.c')
 
 FORMS = {  # name: (value bits from xop, mask bits) from the VX128* macros
     'VX128': (0x3d0, 0x3d0), 'VX128_1': (0x7f3, 0x7f3), 'VX128_2': (0x210, 0x210), 'VX128_3': (0x7f0, 0x7f0),
