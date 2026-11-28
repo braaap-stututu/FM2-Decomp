@@ -81,6 +81,14 @@ I32 = T('int', 4, True)
 U32 = T('int', 4, False)
 
 
+
+def tu_build_dirs(sub):
+    """<sub> in every build folder that has it (TU builds: remapped/ and generated/ are their address-translated
+    sources), not only the PC's build/cov and build/tu: the Deck's are build/deck-tu*, for example."""
+    b = os.path.join(ROOT, 'build')
+    return sorted(os.path.join('build', d, sub) for d in (os.listdir(b) if os.path.isdir(b) else [])
+                  if os.path.isdir(os.path.join(b, d, sub)))
+
 def named_type(names):
     n = ' '.join(names)
     if n in INT:
@@ -947,14 +955,14 @@ def main(argv):
                 taken |= {int(a, 16) for a in re.findall(r'TU_SUB\(([0-9A-F]{8})\)', t)}
     hooked = set()  # replaced by the port's own C++ (their stores aren't logged)
     passthrough = set()  # hooks that run their original inside a check (FM2_SHADOW_ORIGINAL): checks follow them
-    for d in ('build/cov/remapped', 'build/tu/remapped'):
+    for d in tu_build_dirs('remapped'):
         for dd, _, files in os.walk(os.path.join(ROOT, d)):
             for f in files:
                 if f.endswith('.cpp'):
                     t = open(os.path.join(dd, f), encoding='utf-8', errors='replace').read()
                     hooked |= {int(a, 16) for a in re.findall(r'PPC_FUNC\(sub_([0-9A-F]{8})\)', t)}
                     passthrough |= {int(a, 16) for a in re.findall(r'PPC_FUNC\(sub_([0-9A-F]{8})\)\s*\{\s*FM2_SHADOW_ORIGINAL', t)}
-    for d in ('build/cov/generated', 'build/tu/generated'):
+    for d in tu_build_dirs('generated'):
         for dd, _, files in os.walk(os.path.join(ROOT, d)):
             for f in files:
                 if f.endswith('.cpp'):

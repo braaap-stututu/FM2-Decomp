@@ -25,6 +25,9 @@ RULES = [
     ('\tlongjmp(*reinterpret_cast<jmp_buf*>(base + ', '\tFM2_LONGJMP(*reinterpret_cast<jmp_buf*>(base + '),
 ]
 RESERVE = re.compile(r'^(\treserved\.u(32|64) = )\*\(uint\2_t\*\)\((base \+ [^\n]*)\);$', re.M)
+# ReXenon's lwarx/ldarx: reserved.u32 = PPC_GUEST_LOAD(uint32_t, base + ea); (its vector accesses are macros
+# src/ppc_hooks.h redefines, so they need no patching)
+RESERVE_REXENON = re.compile(r'^(\treserved\.u(32|64) = )PPC_GUEST_LOAD\(uint\2_t, (base \+ [^\n]*)\);$', re.M)
 
 
 def main():
@@ -39,7 +42,8 @@ def main():
         new = text
         for old, rep in RULES:
             new = new.replace(old, rep)
-        new = RESERVE.sub(lambda m: '%sFM2_RESERVE%s((uint%s_t*)(%s));' % (m.group(1), m.group(2), m.group(2), m.group(3)), new)
+        for r in (RESERVE, RESERVE_REXENON):
+            new = r.sub(lambda m: '%sFM2_RESERVE%s((uint%s_t*)(%s));' % (m.group(1), m.group(2), m.group(2), m.group(3)), new)
         if new != text:
             with open(path, 'w', encoding='utf-8', newline='') as f:
                 f.write(new)

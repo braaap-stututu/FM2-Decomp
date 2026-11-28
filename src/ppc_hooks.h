@@ -94,6 +94,11 @@ void Fm2ShadowWrite(uint32_t addr, const void* in, uint32_t size);
             simde_mm_store_si128(fm2_p, fm2_v);              \
         }                                                    \
     } while (0)
+// ReXenon writes vector loads and stores through these (its ppc_context.h defines them only if not defined yet),
+// where XenonRecomp wrote simde_mm_load/store_si128 on base + ea for tools/patch_mem.py to route: without them a
+// lifted function's callees stored vectors into guest memory instead of the overlay, unlogged.
+#define PPC_GUEST_VLOAD(p) FM2_VLOAD((simde__m128i*)(p))
+#define PPC_GUEST_VSTORE(p, v) FM2_VSTORE((simde__m128i*)(p), (v))
 #define FM2_MEMSET(p, c, n)                                                 \
     do                                                                      \
     {                                                                       \
