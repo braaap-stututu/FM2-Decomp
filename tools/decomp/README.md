@@ -56,10 +56,26 @@ tools/decomp/ghidra/ghidra.sh run LiftInfoFm2.java "$PWD/out/lift/addresses.txt"
 python3 -I tools/decomp/lift.py out/lift/info.jsonl  # all it can lift -> out/lift; then build build/deck-tu-lift
 tools/decomp/deck/routes.sh check _a ; tools/decomp/deck/routes.sh check _b   # -> out/check_<route>_a|_b.tsv
 python3 -I tools/decomp/lift.py out/lift/info.jsonl --keep out/check_title_a.tsv,...   # the kept set -> out/lift
-tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe   # gate: no crash, frame rate
+tools/decomp/deck/racestart.sh build/deck-tu-kept/fm2.exe   # gate: race starts at ~13 s, like the plain build
+tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe   # gate: no crash, frame rate (~32 min)
 ```
 
-`route.sh <exe> <seconds> <name> [args]` is one run (frame counter every 10 s, then quit), `check.sh` one check run.
+`ab.sh` measures 120 s from 30 s after the race starts, not a fixed time from launch: the builds can load at
+different speeds, and a fixed window then compares different parts of the race (it made a kept build look 2.5-3%
+slower). When something is wrong with a kept build:
+
+```
+grep -oh 'lifted_[0-9A-F]*' out/lift/lift_*.cpp | sed 's/lifted_//' | sort -u > /tmp/kept.txt
+python3 -I tools/decomp/deck/bisect.py build/deck-tu-kept/fm2.exe /tmp/kept.txt racestart 19   # ~13 runs per culprit
+tools/decomp/deck/profile.sh build/deck-tu-kept/fm2.exe /tmp/kept 0 30   # perf, first 30 s, per function
+tools/decomp/deck/profile.sh build/deck-tu/fm2.exe /tmp/plain 0 30
+python3 -I tools/decomp/deck/profile_cmp.py /tmp/kept.tsv /tmp/plain.tsv /tmp/kept.txt
+```
+
+`FM2_DECOMP_OFF=1` runs a kept build with every lifted function off (the quickest "is it the lifting?" test).
+
+`route.sh <exe> <seconds> <name> [args]` is one run (frame counter every 10 s, or every `ROUTE_STEP` s, then quit),
+`check.sh` one check run.
 Ghidra, `lift.py` (pycparser) and the builds run inside the `regpu` distrobox. Copy `out/lift` aside before `--keep`
 (it replaces the folder the check build compiles).
 

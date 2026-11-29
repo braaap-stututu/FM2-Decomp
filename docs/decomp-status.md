@@ -6,19 +6,33 @@ happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the backg
 
 ## Start here (next session)
 
-Gates on the 29 Nov kept build all passed (evening of 29 Nov): no crash, frame rate and loading time equal to
-the plain build (Gates, item 3).
-Open items, in order:
+State at the end of 29 Nov: **the kept build passes every gate.** `build/deck-tu-kept` (6,306 lifted functions, from
+`out/lift`) boots, finishes the menus tour, races without crash or freeze, matches the plain build's frame rate
+(115.9 vs 115.1 fps) and loads the race as fast (13-14 s). Nothing is running; nothing is half-done.
 
-1. ~~Finish the gate~~ and ~~find why the kept build loaded 13 s slower~~: both done 29 Nov (Gates, item 3). The
-   current kept build is **6,306 functions** (`out/lift`; the 6,365 set is in `out/lift-kept29`).
-2. Then record the result here.
-3. Next work, by expected yield: the 2,311 functions that pass but have branches no route ran (more routes, or a
-   wider `LIFT_BAIL`); the 830 that differ (first agent queue, plan Phase 2); the lifter's rejections below.
+Next, by expected yield:
 
-Local state the repository doesn't hold (never committed: the game's code): `out/lift` (the 6,365 kept),
-`out/lift-all2` (all 12,904 lifted, what `build/deck-tu-lift` was built from), `out/check_<route>_a|_b.tsv` (the 16
-check runs), `out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in `~/fm2-ghidra`.
+1. **Make the check catch what fooled it on 29 Nov.** `82774DA0` dropped a stack argument and passed every check,
+   because in a twin run the slot below the frame still held the original's value. In `src/decomp/lift.cpp`, before the
+   lifted run, fill the callee's outgoing area (r1-0x200 .. r1, below the caller's stack pointer) with a pattern, and
+   the same for the original's run, or compare that area after both. Then rerun the 16 checks
+   (`routes.sh check _a`, `_b`) with `build/deck-tu-lift` rebuilt from `out/lift-all2`, and redo `--keep`. Kept
+   functions that now differ are other silent bugs.
+2. **The 2,269 functions that pass but have a branch no route ran** (the biggest limiter): more routes (career race,
+   time trial, replays, photo mode, garage/paint, split screen), or let more of them hand untested branches back
+   (`LIFT_BAIL`).
+3. **The 830 that differ** (first agent queue, plan Phase 2), and the lifter's rejections (below).
+
+After changing the kept set: rebuild `build/deck-tu-kept`, run `tools/decomp/deck/racestart.sh` (should be ~13 s) and
+`tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe` (~32 min, the game on screen; nothing
+else running, the Deck shares 15 W between CPU and GPU). A new symptom: bisect it (`tools/decomp/deck/bisect.py`),
+profile it (`profile.sh`, `profile_cmp.py`); README "On the Steam Deck".
+
+Local state the repository doesn't hold (never committed: the game's code): `out/lift` (the 6,306 kept: what
+`build/deck-tu-kept` is built from), `out/lift-kept29` (the 6,365 set before the stack-argument rule), `out/lift-all2`
+(all 12,904 lifted, what `build/deck-tu-lift` was built from; lifted before the stack-argument rule, so a new
+`lift.py` run without `--keep` would drop ~100 more), `out/check_<route>_a|_b.tsv` (the 16 check runs),
+`out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in `~/fm2-ghidra`.
 
 ## Numbers (29 Nov, eight routes)
 
