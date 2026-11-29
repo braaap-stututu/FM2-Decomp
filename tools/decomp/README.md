@@ -43,6 +43,26 @@ All addresses are TU4 addresses (the executable we run), not the disc addresses 
    and logs any difference; `FM2_DECOMP_OFF=1` runs only the originals. Names use `TU_SUB`/`TU_IMP` so the disc->TU
    remapper leaves them alone.
 
+## On the Steam Deck
+
+`tools/decomp/deck/` runs the whole lifting round there (the game through the FM2-ReGPU worktree's
+`tools/deck/run.sh`; `FM2_RUNNER` names another worktree). Numbers and what's open: `docs/decomp-status.md`.
+
+```
+tools/decomp/deck/routes.sh cov                      # coverage, eight routes -> out/cov_<route>.tsv (build/deck-tu-cov)
+python3 -I tools/decomp/coverage.py title=out/cov_title.tsv race=out/cov_race.tsv ...   # -> out/decomp/coverage.tsv
+tail -n +2 out/decomp/coverage.tsv | cut -f1 > out/lift/addresses.txt
+tools/decomp/ghidra/ghidra.sh run LiftInfoFm2.java "$PWD/out/lift/addresses.txt" "$PWD/out/lift/info.jsonl"
+python3 -I tools/decomp/lift.py out/lift/info.jsonl  # all it can lift -> out/lift; then build build/deck-tu-lift
+tools/decomp/deck/routes.sh check _a ; tools/decomp/deck/routes.sh check _b   # -> out/check_<route>_a|_b.tsv
+python3 -I tools/decomp/lift.py out/lift/info.jsonl --keep out/check_title_a.tsv,...   # the kept set -> out/lift
+tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe   # gate: no crash, frame rate
+```
+
+`route.sh <exe> <seconds> <name> [args]` is one run (frame counter every 10 s, then quit), `check.sh` one check run.
+Ghidra, `lift.py` (pycparser) and the builds run inside the `regpu` distrobox. Copy `out/lift` aside before `--keep`
+(it replaces the folder the check build compiles).
+
 ## The Xenon language
 
 Ghidra knows PowerPC and AltiVec but not the 360's VMX128 (128 vector registers, the `...128` instructions) or the

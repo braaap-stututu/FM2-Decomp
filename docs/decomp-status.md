@@ -1,43 +1,95 @@
 # FM2 decomp: status
 
-Re-measured 2026-11-28 on the Steam Deck after the rebase onto current `main` (Phase 0 of the plan). All addresses
-TU4. "Checked" means "agreed with the original on the calls that happened", nothing more.
+Last updated 2026-11-29 (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls that
+happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the background is
+[decomp-research.md](decomp-research.md).
 
-## Numbers
+## Start here (next session)
+
+The 29 Nov session was paused before its last gate. Open items, in order:
+
+1. **Finish the gate on the new kept build** (`build/deck-tu-kept`, 6,365 lifted functions, already built; it
+   completed the menus tour): `tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe 180`
+   (about 30 minutes, the game on screen). It must not crash, and it shows whether `LIFT_DIRECT` removed the 3%
+   slowdown (below). If a race crashes or freezes, bisect with `FM2_LIFT_ENABLE` (`fx/bisect_w.py`), starting with
+   the classes that are new since 28 Nov (the table under "What the lifter changes brought").
+2. Then record the result here.
+3. Next work, by expected yield: the 2,311 functions that pass but have branches no route ran (more routes, or a
+   wider `LIFT_BAIL`); the 830 that differ (first agent queue, plan Phase 2); the lifter's rejections below.
+
+Local state the repository doesn't hold (never committed: the game's code): `out/lift` (the 6,365 kept),
+`out/lift-all2` (all 12,904 lifted, what `build/deck-tu-lift` was built from), `out/check_<route>_a|_b.tsv` (the 16
+check runs), `out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in `~/fm2-ghidra`.
+
+## Numbers (29 Nov, eight routes)
 
 | | functions | notes |
 |---|---|---|
 | in the executable | 50,730 | `xrefs.py` |
 | named (any source) | 21,528 given to Ghidra | `symbols.py`; libmatch (PGR4) not run on the Deck |
-| ran in boot + menu + AI race | 15,743 (3,191 KB) | `coverage.py`, two routes: menu 70 s, AI race 150 s |
-| lifted by `lift.py` | 9,976 | the rest: reasons in `out/lift/report.tsv` (top: stack locals and calls 1,655; call drops an argument 1,453) |
-| judged in checks | 7,916 | 2 routes x 2 runs, `FM2_DECOMP_CHECK=lift`, 3.1 M calls |
-| differed at least once | 372 | |
-| **kept** (never differed, every branch run) | **5,674** | 1,435 more passed with branches that never ran |
+| ran on the eight routes | 16,776 | `coverage.py`; 15,743 on the first two routes |
+| lifted by `lift.py` | 12,904 | 9,976 on 28 Nov; rejections below |
+| called in checks | 10,224 | 8 routes x 2 runs, `FM2_DECOMP_CHECK=lift`, 18.3 M calls |
+| judged at least once | 9,718 | the rest: every call raced or reached an import or a hook |
+| differed at least once | 830 | by first difference: memory 473, too much written 163, escaped 102, a register a caller reads 88, return 42 |
+| passed every judged call | 8,661 | |
+| ... but some branch never ran | 2,311 | not kept: **the biggest limiter now** |
+| ... void by Ghidra, r3 differed | 227 | 15 kept (no caller can read r3), the rest not |
+| **kept** | **6,365** (391 KB of code) | 5,674 on 28 Nov; 325 of them hand untested early branches back (`LIFT_BAIL`) |
 | hand replacements (`src/decomp`) | 13 | pass (60 M calls, 27 Nov) |
 | matched (byte-identical) | 0 | Track B dropped: no XDK compiler |
 
-The previous count (3,733 kept, PC, before the rebase) used other routes and the older XenonRecomp output, so the
-two aren't directly comparable.
+Routes (`tools/decomp/deck/routes.sh list`): title (menu idle), race, race3, race7 (AI races on three tracks), drive5
+(auto-drive, not the game's AI), and the button tours menus, options, career (`fx/checks_routes.py`, on a copy of the
+profile). What each added over title + race: menus 485 functions, career 186, race3 110, drive5 93, options 91,
+race7 68.
+
+### What the lifter changes brought (29 Nov)
+
+| class (why it wasn't lifted on 28 Nov) | checked | passed every call | differed | kept |
+|---|---|---|---|---|
+| lifted on 28 Nov already | 8,234 | 7,358 | 439 | 5,896 |
+| a stack local's address goes to a callee (now left to the check) | 1,225 | 788 | 278 | 289 |
+| first ran on the new routes | 399 | 302 | 36 | 130 |
+| "call drops an argument": virtual calls without arguments now pass the object; vtable-chain scratch registers | 231 | 135 | 43 | 19 |
+| calls RtlEnter/LeaveCriticalSection (now callable; checks follow them) | 135 | 78 | 34 | 31 |
+
+The stack-local class fails more often (23% against 5%), as its old rejection expected: Ghidra's C doesn't always
+allow for a callee writing a local through its address. The check sorts them; `LIFT_STACK_CALLS=0` leaves the class out.
+
+### Still rejected by the lifter (of 16,776)
+
+call drops an argument the original passes 1,174 (now mostly r4/r5 or r10 to a virtual call; `reasons.tsv` names the
+registers and the callee) · unknown name 609 (Ghidra's `_uStack`/`_iStack` pieces, shared vtable names) · hooks in its
+calls 580 · addressed local not on the stack 366 · register input 269 · assignment to a register 190 · parse 143 ·
+call through memory 98 · more than 64 branches 50 · other imports about 150.
+
+In checks, the imports that most often end a lifted run unjudged: NtAllocateVirtualMemory (300 functions),
+NtFreeVirtualMemory (140), a critical section held by another thread (122), KeTlsGetValue (51).
 
 ## Gates
 
-1. Runtime checks: four runs, zero crashes after the ReXenon fixes (commit "Lifted checks on ReXenon output").
+1. Runtime checks: 16 runs, no crash.
 2. Frozen-grid pixel gate: not available on this base (D3D12 `main`; the benchmark lives in the ReGPU-V work).
-3. Kept build (`-DFM2_LIFTED=ON`, checking off): boots, menu 90 s, AI race 180 s, no freeze or crash.
-   Race 99.7 fps against 107.8 for the recompiled-only build (one run each, frames 30-180 s, 720p 2x MSAA
-   uncapped; run-to-run noise on this route is large: needs interleaved A/B runs before it means anything).
-4. "No other score moved": first measurement, nothing to compare yet.
+3. Kept build, checking off:
+   - 28 Nov build (5,674): boots, menu 90 s, AI race 180 s, no freeze or crash.
+   - **Frame rate, 28 Nov build: a real 3% slower than the plain build.** Four interleaved AI races each (`ab.sh`,
+     frames 60-180 s, 720p 2x MSAA uncapped): kept 103.2, 104.8, 103.1, 104.3 (mean 103.9); plain 105.2, 107.7, 108.8,
+     106.9 (mean 107.2); every plain run above every kept run. Likely cause: each lifted call went through `LiftRun`
+     (out of line, a static's guard, three switches, a hash lookup when `FM2_LIFT_ENABLE` is set) and every load and
+     store tested two thread-local switches. Since 29 Nov a build without the store log calls the lifted function
+     straight from its wrapper (`LIFT_DIRECT`, `src/decomp/lift.h`) and its loads and stores are plain. **Not
+     measured yet.**
+   - 29 Nov build (6,365): menus tour completed; **race and frame-rate rounds not run** (session paused).
+4. "No other score moved": of the 5,674 kept on 28 Nov, 5,896 of that day's liftable set are kept now; a per-function
+   comparison of the two kept sets hasn't been made.
 
 ## Deck setup
 
 Ghidra 12.2 + JDK 25 in the `regpu` distrobox (`tools/decomp/ghidra/ghidra.sh`, README "On Linux"). Build folders:
 `build/deck-tu` (plain), `build/deck-tu-cov` (coverage), `build/deck-tu-lift` (store log + all lifted, for checks),
-`build/deck-tu-kept` (kept only). Lifted code and check tables stay in `out/` (never committed).
+`build/deck-tu-kept` (kept only). Scripts: `tools/decomp/deck/` (README "On the Steam Deck"). The game runs through
+the FM2-ReGPU worktree's `tools/deck/run.sh` (Proton, its own prefix, profile `TU`).
 
-## Next
-
-- Interleaved A/B frame-rate runs of kept vs plain; if the drop is real, find which lifted functions cost it.
-- More routes (career, garage, other tracks) so the 1,435 with unrun branches can be judged.
-- The first agent queue: the 372 that differed and the top lifter rejections, grouped by cause (plan, Phase 2).
-- Symbols hunt and libmatch against FM3/FM4/PGR3 builds on the Deck (plan, Phase 1).
+One full round on the Deck: coverage on 8 routes 20 min, LiftInfo 71 s, `lift.py` 2 min, check build 2-15 min,
+16 check runs 40 min, `--keep` 2 min, kept build 1-7 min, `ab.sh 4` 30 min.
