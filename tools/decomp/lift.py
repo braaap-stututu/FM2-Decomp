@@ -194,9 +194,21 @@ def arg_names(kind, n):
     return '%s%d' % (kind, n) if (kind == 'r' and 3 <= n <= 10) or (kind == 'f' and 1 <= n <= 13) else None
 
 
+STACK_STORE = re.compile(r'PPC_STORE_U(?:8|16|32|64)\(ctx\.r1\.u32 \+ (\d+),')
+STACK_ARGS = 0x50  # the first stack argument (the ninth integer one): stw r11,84(r1) before 82774DA0's call
+
+
 def call_setup(body):
-    """{call target (an address, or 'indirect'): the argument registers the original writes before calling it}"""
+    """{call target (an address, or 'indirect'): the argument registers the original writes before calling it, and
+    'sN' for each stack argument slot it stores to (the lifter passes none)}"""
+    # A slot at r1+0x50 or above that the function stores to right before a call but never loads, and whose address
+    # it never takes (addi rX,r1,N: a local the callee is handed), can only be read by the callee: a stack argument.
+    # Ghidra's C drops those (82774DA0 passes a ninth flag; lifted, the callee read whatever was there and the race
+    # took 13 s longer to load).
+    loaded = {int(n) for n in re.findall(r'PPC_LOAD_U\d+\(ctx\.r1\.u32 \+ (\d+)\)', body)}
+    based = [int(n) for n in re.findall(r'ctx\.r(?!1\.)\d+\.s64 = ctx\.r1\.s64 \+ (\d+);', body)]
     out = {}
+    stack = set()
     written = {}  # argument register -> the line that last wrote it, since the last call
     last = {}  # the same for every register
     ctr = None
@@ -207,6 +219,11 @@ def call_setup(body):
             if r:
                 written[r] = line
             last[w.group(1) + w.group(2)] = line
+        st = STACK_STORE.search(line)
+        if st:
+            n = int(st.group(1))
+            if n >= STACK_ARGS and n not in loaded and not any(b <= n for b in based):
+                stack.add('s%d' % n)
         c = CTR_FROM.match(line)
         if c:
             ctr = 'r' + c.group(1)
@@ -225,8 +242,8 @@ def call_setup(body):
                         break
                     regs.discard(r)
                     r = 'r' + ld.group(2)
-            out.setdefault(target, set()).update(regs)
-            written, last = {}, {}
+            out.setdefault(target, set()).update(regs | stack)
+            written, last, stack = {}, {}, set()
             ctr = None
     return out
 
@@ -643,6 +660,10 @@ class Lifter:
             reads = {'r%d' % i for i in range(3, 11)} | {'f%d' % i for i in range(1, 14)}
         passed = set(re.findall(r'ctx\.([rf]\d+)\.', ' '.join(sets)))
         dropped = (self.setup.get(key, set()) & reads) - passed
+        stack = sorted(r for r in self.setup.get(key, set()) if r[0] == 's')
+        if stack:
+            raise Reject('call drops a stack argument the original passes: %s to %s' % (
+                ' '.join(stack), key if isinstance(key, str) else '%08X' % key))
         if dropped:
             raise Reject('call drops an argument the original passes: %s to %s' % (
                 ' '.join(sorted(dropped, key=lambda r: (r[0], int(r[1:])))), key if isinstance(key, str) else '%08X' % key))

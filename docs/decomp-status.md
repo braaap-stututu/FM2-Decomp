@@ -6,19 +6,12 @@ happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the backg
 
 ## Start here (next session)
 
-Gate on the 29 Nov kept build done (evening of 29 Nov): no crash, race frame rate equal to plain, but loading the
-race takes 13 s longer (Gates, item 3).
+Gates on the 29 Nov kept build all passed (evening of 29 Nov): no crash, frame rate and loading time equal to
+the plain build (Gates, item 3).
 Open items, in order:
 
-1. **Find why the kept build loads 13 s slower**: `perf record` the first 30 s of the AI race in both builds
-   (the game's code maps at its image base, 0x140001000, and `llvm-symbolizer --obj=fm2.exe` resolves the samples
-   through the PDB), then compare time per guest function. Likely a few lifted hot loops (decompression,
-   hashing, copying) that compile worse than the recompiled code; dropping them from the kept set is the quick fix.
-   Done item: ~~finish the gate on the new kept build~~ (see Gates). Original text: (`build/deck-tu-kept`, 6,365 lifted functions, already built; it
-   completed the menus tour): `tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe 180`
-   (about 30 minutes, the game on screen). It must not crash, and it shows whether `LIFT_DIRECT` removed the 3%
-   slowdown (below). If a race crashes or freezes, bisect with `FM2_LIFT_ENABLE` (`fx/bisect_w.py`), starting with
-   the classes that are new since 28 Nov (the table under "What the lifter changes brought").
+1. ~~Finish the gate~~ and ~~find why the kept build loaded 13 s slower~~: both done 29 Nov (Gates, item 3). The
+   current kept build is **6,306 functions** (`out/lift`; the 6,365 set is in `out/lift-kept29`).
 2. Then record the result here.
 3. Next work, by expected yield: the 2,311 functions that pass but have branches no route ran (more routes, or a
    wider `LIFT_BAIL`); the 830 that differ (first agent queue, plan Phase 2); the lifter's rejections below.
@@ -41,7 +34,7 @@ check runs), `out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in `~/
 | passed every judged call | 8,661 | |
 | ... but some branch never ran | 2,311 | not kept: **the biggest limiter now** |
 | ... void by Ghidra, r3 differed | 227 | 15 kept (no caller can read r3), the rest not |
-| **kept** | **6,365** (391 KB of code) | 5,674 on 28 Nov; 325 of them hand untested early branches back (`LIFT_BAIL`) |
+| **kept** | **6,306** | 6,365 before the stack-argument rule; 5,674 on 28 Nov; ~325 hand untested early branches back (`LIFT_BAIL`) |
 | hand replacements (`src/decomp`) | 13 | pass (60 M calls, 27 Nov) |
 | matched (byte-identical) | 0 | Track B dropped: no XDK compiler |
 
@@ -65,7 +58,7 @@ allow for a callee writing a local through its address. The check sorts them; `L
 
 ### Still rejected by the lifter (of 16,776)
 
-call drops an argument the original passes 1,174 (now mostly r4/r5 or r10 to a virtual call; `reasons.tsv` names the
+call drops a stack argument (new, 29 Nov) 101 · call drops an argument the original passes 1,174 (now mostly r4/r5 or r10 to a virtual call; `reasons.tsv` names the
 registers and the callee) · unknown name 609 (Ghidra's `_uStack`/`_iStack` pieces, shared vtable names) · hooks in its
 calls 580 · addressed local not on the stack 366 · register input 269 · assignment to a register 190 · parse 143 ·
 call through memory 98 · more than 64 branches 50 · other imports about 150.
@@ -94,7 +87,16 @@ NtFreeVirtualMemory (140), a critical section held by another thread (122), KeTl
      kept 117.5, 114.5, 114.4, 117.6 (mean 116.0); plain 114.4, 117.2, 116.3, 113.7 (mean 115.4). The absolute
      numbers read high, since a one-second poll step takes a bit over a second; only the comparison counts. The
      28 Nov "3% slower" was very likely the same artefact. **Race start: kept 26 s, plain 13 s, in every run**:
-     something lifted runs much slower while loading (next item).
+     one function, found by bisecting with `FM2_LIFT_ENABLE` (13 steps of one race start each):
+     `82774DA0` passes a ninth argument on the stack (`stw r11,84(r1)` before its call), which Ghidra's C drops; the
+     callee then read a stale flag. The check couldn't see it: during a check the slot still held the original's
+     value. `lift.py` now rejects a call when the original stores to a stack-argument slot (r1+0x50 and up) it never
+     loads or takes the address of ("call drops a stack argument": 101 functions, 59 of them kept before).
+   - **29 Nov build without them (6,306):** race start 13-14 s like plain; four rounds, no crash: kept 114.8, 115.7,
+     116.9, 116.3 (mean 115.9); plain 114.8, 111.9, 116.8, 116.7 (mean 115.1).
+   - Lesson for the check: a value the original leaves in memory the lifted one doesn't write (a stack slot below the
+     caller's frame) looks identical in a twin run. Worth a check-side test: poison the callee's outgoing argument
+     area before the lifted run.
 4. "No other score moved": of the 5,674 kept on 28 Nov, 5,896 of that day's liftable set are kept now; a per-function
    comparison of the two kept sets hasn't been made.
 
