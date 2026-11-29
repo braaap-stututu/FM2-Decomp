@@ -33,7 +33,7 @@ distrobox enter regpu -- cmake --build build/deck-tu-lift   # then routes.sh che
 ```
 
 The 121 kept on 29 Nov but not reached now: `out/kept29-not-reached.txt` (all 152 dropped: `out/kept30-dropped.txt`).
-`git log` on `decomp/main` ends at 219bb31.
+`decomp/main` at the end of 29 Nov: 591c8b5 + this note.
 
 After changing the kept set: rebuild `build/deck-tu-kept`, run `tools/decomp/deck/racestart.sh` (should be ~13 s) and
 `tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe` (~32 min, the game on screen; nothing
