@@ -6,11 +6,15 @@ happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the backg
 
 ## Start here (next session)
 
-Gate on the 29 Nov kept build done (evening of 29 Nov): no crash, still ~2.5% slower than plain (Gates, item 3).
+Gate on the 29 Nov kept build done (evening of 29 Nov): no crash, race frame rate equal to plain, but loading the
+race takes 13 s longer (Gates, item 3).
 Open items, in order:
 
-1. ~~Finish the gate on the new kept build~~ (done, see Gates). Then find the remaining slowdown before the kept set
-   grows much further. Original item: (`build/deck-tu-kept`, 6,365 lifted functions, already built; it
+1. **Find why the kept build loads 13 s slower**: `perf record` the first 30 s of the AI race in both builds
+   (the game's code maps at its image base, 0x140001000, and `llvm-symbolizer --obj=fm2.exe` resolves the samples
+   through the PDB), then compare time per guest function. Likely a few lifted hot loops (decompression,
+   hashing, copying) that compile worse than the recompiled code; dropping them from the kept set is the quick fix.
+   Done item: ~~finish the gate on the new kept build~~ (see Gates). Original text: (`build/deck-tu-kept`, 6,365 lifted functions, already built; it
    completed the menus tour): `tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe 180`
    (about 30 minutes, the game on screen). It must not crash, and it shows whether `LIFT_DIRECT` removed the 3%
    slowdown (below). If a race crashes or freezes, bisect with `FM2_LIFT_ENABLE` (`fx/bisect_w.py`), starting with
@@ -83,12 +87,14 @@ NtFreeVirtualMemory (140), a critical section held by another thread (122), KeTl
      straight from its wrapper (`LIFT_DIRECT`, `src/decomp/lift.h`) and its loads and stores are plain. **Not
      measured yet.**
    - 29 Nov build (6,365, `LIFT_DIRECT`): menus tour completed; four AI races of 180 s, no crash or freeze.
-   - **Frame rate, 29 Nov build: still about 2.5% slower.** Same method: kept 106.0, 106.3, 101.6, 104.5 (mean
-     104.6); plain 107.7, 106.5, 108.3, 107.1 (mean 107.4). The gap narrowed from 3.2 to 2.8 fps while the kept set
-     grew 12%, so `LIFT_DIRECT` helped, but most of the cost is elsewhere: probably the lifted code itself (Ghidra's
-     C compiled again can be slower than the recompiled PPC, e.g. lost register reuse, extra byte swaps) or the
-     wrapper's remaining per-call work. Next: profile a race (`perf` on the Proton process) and compare the hottest
-     kept functions' time in both builds; consider keeping only functions that aren't slower.
+   - **Frame rate, 29 Nov build: no slowdown in the race; loading 13 s longer.** The old 60-180 s window measured
+     the two builds at different points of the race, because the kept build stays on the loading screen longer
+     (frame timelines and `perf` profiles of both builds, 29 Nov). `ab.sh` now measures 120 s from 30 s after the
+     race starts (first second under 200 fps after the ~350 fps loading screen, polled every second). Four rounds:
+     kept 117.5, 114.5, 114.4, 117.6 (mean 116.0); plain 114.4, 117.2, 116.3, 113.7 (mean 115.4). The absolute
+     numbers read high, since a one-second poll step takes a bit over a second; only the comparison counts. The
+     28 Nov "3% slower" was very likely the same artefact. **Race start: kept 26 s, plain 13 s, in every run**:
+     something lifted runs much slower while loading (next item).
 4. "No other score moved": of the 5,674 kept on 28 Nov, 5,896 of that day's liftable set are kept now; a per-function
    comparison of the two kept sets hasn't been made.
 
