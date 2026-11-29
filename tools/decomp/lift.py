@@ -181,8 +181,13 @@ def reg_write(cls, num, t, code):
     raise Reject('float register from ' + t.kind)
 
 
+CTR_FROM = re.compile(r'^\s*(?:ctx\.)?ctr\.u64 = ctx\.r(\d+)\.u64;')
+LOADED_VIA = re.compile(r'^\s*ctx\.r(\d+)\.u64 = PPC_LOAD_U32\(ctx\.r(\d+)\.u32 \+ -?\d+\);')
 ARG_WRITE = re.compile(r'^\s*ctx\.([rf])(\d+)\.\w+\s*=[^=]')
-ARG_CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)|PPC_CALL_INDIRECT_FUNC')
+ARG_CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)|PPC_CALL_INDIRECT_FUNC|\b(__imp__(?!sub_)\w+)\(ctx, base\)')
+# Kernel imports a check's lifted run can follow (src/kernel/imports_rtl.cpp runs them against the overlay): lifted
+# code may call these. Any other import ends the lifted run, so a function calling one could never be judged.
+FOLLOWED_IMPORTS = {'__imp__RtlEnterCriticalSection', '__imp__RtlLeaveCriticalSection'}
 
 
 def arg_names(kind, n):
@@ -192,18 +197,37 @@ def arg_names(kind, n):
 def call_setup(body):
     """{call target (an address, or 'indirect'): the argument registers the original writes before calling it}"""
     out = {}
-    written = set()
+    written = {}  # argument register -> the line that last wrote it, since the last call
+    last = {}  # the same for every register
+    ctr = None
     for line in body.split('\n'):
         w = ARG_WRITE.match(line)
         if w:
             r = arg_names(w.group(1), int(w.group(2)))
             if r:
-                written.add(r)
+                written[r] = line
+            last[w.group(1) + w.group(2)] = line
+        c = CTR_FROM.match(line)
+        if c:
+            ctr = 'r' + c.group(1)
         m = ARG_CALL.search(line)
         if m:
-            target = int(m.group(1), 16) if m.group(1) else 'indirect'
-            out.setdefault(target, set()).update(written)
-            written = set()
+            target = int(m.group(1), 16) if m.group(1) else m.group(2) or 'indirect'
+            regs = set(written)
+            if target == 'indirect' and ctr:
+                # Not arguments: the register the target was loaded into (lwz r10,56(r11); mtctr r10), and the ones
+                # before it in that chain of loads that were loaded themselves (the vtable pointer). The chain's
+                # root, the object, is an argument like any other. Only while each still holds the chain's value.
+                r = ctr
+                for _ in range(3):
+                    ld = LOADED_VIA.match(last.get(r, ''))
+                    if not ld or ld.group(1) != r[1:]:
+                        break
+                    regs.discard(r)
+                    r = 'r' + ld.group(2)
+            out.setdefault(target, set()).update(regs)
+            written, last = {}, {}
+            ctr = None
     return out
 
 
@@ -214,7 +238,8 @@ REG_INPUT = re.compile(r'^(in|extraout|unaff)_([rf])(\d+)(_\d+)?$')
 
 
 class Lifter:
-    def __init__(self, info, names, rets, frame, known, sigs, setup, livein):
+    def __init__(self, info, names, rets, frame, known, sigs, setup, livein, imports=None):
+        self.imports = imports or {}  # thunk address -> __imp__Name, for the imports lifted code may call
         self.setup = setup
         self.livein = livein
         self.known = known
@@ -556,7 +581,12 @@ class Lifter:
             return b
         self.calls = True
         target = self.ex(n.name)
-        if target[0] == 'fn':
+        imp = None
+        if target[0] == 'fn' and target[1] in self.imports:
+            imp = self.imports[target[1]]
+            how = '%s(ctx, base)' % imp
+            ret = None
+        elif target[0] == 'fn':
             if target[1] not in self.known:
                 raise Reject('call to an import or non-function %X' % target[1])
             how = 'sub_%08X(ctx, base)' % target[1]
@@ -568,7 +598,16 @@ class Lifter:
             raise Reject('call through ' + target[0])
         sets = []
         ri, fi = 3, 1
-        sig = self.sigs.get(target[1]) if target[0] == 'fn' else None
+        if target[0] == 'fptr' and not (n.args and n.args.exprs):
+            # A call through an object's table that Ghidra wrote without arguments, (**(code **)(*obj + 8))(): it
+            # drops the object itself (r3, which the original sets up: 82261440's release of a member). Passed here;
+            # as with everything lifted, the check judges it. Only for an object expression without effects.
+            obj = self.vtable_object(n.name)
+            if obj is not None:
+                code, t = self.rv(obj)
+                sets.append(reg_write('r', 3, t, code))
+                ri = 4
+        sig = self.sigs.get(target[1]) if target[0] == 'fn' and not imp else None
         for i, arg in enumerate(n.args.exprs if n.args else []):
             v = self.ex(arg)
             if v[0] == 'fn':
@@ -595,12 +634,18 @@ class Lifter:
                 ri += 1
         # what the original passes: registers it sets up before the call that the callee reads (livein.py); Ghidra's
         # C must pass them all (it dropped 82297C38's third and fourth, and 824EBB68's this)
-        key = target[1] if target[0] == 'fn' else 'indirect'
-        reads = set(self.livein.get('%08X' % key, ['r%d' % i for i in range(3, 11)] + ['f%d' % i for i in range(1, 14)])) \
-            if key != 'indirect' else {'r%d' % i for i in range(3, 11)} | {'f%d' % i for i in range(1, 14)}
+        key = imp or (target[1] if target[0] == 'fn' else 'indirect')
+        if imp:
+            reads = {'r3'}  # the critical section (FOLLOWED_IMPORTS)
+        elif key != 'indirect':
+            reads = set(self.livein.get('%08X' % key, ['r%d' % i for i in range(3, 11)] + ['f%d' % i for i in range(1, 14)]))
+        else:
+            reads = {'r%d' % i for i in range(3, 11)} | {'f%d' % i for i in range(1, 14)}
         passed = set(re.findall(r'ctx\.([rf]\d+)\.', ' '.join(sets)))
-        if (self.setup.get(key, set()) & reads) - passed:
-            raise Reject('call drops an argument the original passes')
+        dropped = (self.setup.get(key, set()) & reads) - passed
+        if dropped:
+            raise Reject('call drops an argument the original passes: %s to %s' % (
+                ' '.join(sorted(dropped, key=lambda r: (r[0], int(r[1:])))), key if isinstance(key, str) else '%08X' % key))
         frame_in = 'ctx.r1.u32 = uint32_t(sp - %d); ' % self.frame if self.frame else ''
         frame_out = ' ctx.r1.u32 = sp;' if self.frame else ''
         body = '%s %s%s;%s' % (' '.join(sets), frame_in, how, frame_out)
@@ -619,6 +664,51 @@ class Lifter:
         if rt is None:
             return ('r', '({ %s })' % body, T('void'))
         return ('r', '({ %s %s; })' % (body, reg_read(cls, 1 if cls == 'f' else 3, rt)), rt)
+
+    @staticmethod
+    def vtable_object(target):
+        """obj in a call target of the form *(code **)(*obj + k) (any casts between), or None"""
+        e = target
+        while isinstance(e, c_ast.UnaryOp) and e.op == '*' and not (isinstance(e.expr, c_ast.Cast) and Lifter.is_code_pp(e.expr)):
+            e = e.expr
+        if not (isinstance(e, c_ast.UnaryOp) and e.op == '*'):
+            return None
+        e = e.expr.expr  # inside the (code **) cast
+        while isinstance(e, c_ast.Cast):
+            e = e.expr
+        if isinstance(e, c_ast.BinaryOp) and e.op == '+' and isinstance(e.right, c_ast.Constant):
+            e = e.left
+            while isinstance(e, c_ast.Cast):
+                e = e.expr
+        if not (isinstance(e, c_ast.UnaryOp) and e.op == '*'):
+            return None
+        obj = e.expr
+
+        class Effects(c_ast.NodeVisitor):
+            found = False
+
+            def visit_FuncCall(s, x):
+                s.found = True
+
+            def visit_Assignment(s, x):
+                s.found = True
+
+            def visit_UnaryOp(s, x):
+                if x.op in ('++', '--', 'p++', 'p--'):
+                    s.found = True
+                s.generic_visit(x)
+        fx = Effects()
+        fx.visit(obj)
+        return None if fx.found else obj
+
+    @staticmethod
+    def is_code_pp(cast):
+        t = cast.to_type.type
+        depth = 0
+        while isinstance(t, c_ast.PtrDecl):
+            depth += 1
+            t = t.type
+        return depth == 2 and isinstance(t, c_ast.TypeDecl) and getattr(t.type, 'names', None) == ['code']
 
     # ---- statements
 
@@ -813,9 +903,10 @@ class Lifter:
         out = []
         for s in stmts:
             self.st(s, out, 1)
-        if self.addressed and self.calls and os.environ.get('LIFT_STACK_CALLS') != '1':
+        if self.addressed and self.calls and os.environ.get('LIFT_STACK_CALLS') == '0':
             # a callee can write a local through its address, and Ghidra's C doesn't always allow for that (it folded
-            # a local's constant through such a call in 826209B0)
+            # a local's constant through such a call in 826209B0, before it had the real parameters). Left to the check
+            # since 2026-11-29; LIFT_STACK_CALLS=0 leaves these functions out again.
             raise Reject('stack locals and calls')
         lines = ['static void lifted_%s(PPCContext& __restrict ctx, uint8_t* base)' % self.info['addr'], '{',
                  '    const uint32_t sp = ctx.r1.u32; (void)sp;'] + head + out + ['}']
@@ -826,7 +917,7 @@ class Lifter:
 # store, no call, no register written; not in a loop, where an earlier pass could have), the lifted function returns
 # there and the original runs the call from the start instead (LIFT_BAIL, src/decomp/lift.h). Guard clauses at the top
 # of a function are the common case.
-EFFECT = re.compile(r'lift::Store|\bsub_[0-9A-F]{8}\(ctx, base\)|ctx\.[rf]\d+\.\w+ = |PPC_CALL_INDIRECT|\b(while|for|do)\b|goto ')
+EFFECT = re.compile(r'lift::Store|\bsub_[0-9A-F]{8}\(ctx, base\)|\b__imp__\w+\(ctx, base\)|ctx\.[rf]\d+\.\w+ = |PPC_CALL_INDIRECT|\b(while|for|do)\b|goto ')
 
 
 def bail_unchecked(code, covered, nblocks):
@@ -899,13 +990,16 @@ def main(argv):
             # three functions without branches whose every call reached an import were kept unchecked, and crashed boot
             keep = {}
             failed, covered, branches, judged = set(), collections.Counter(), {}, collections.Counter()
+            void_r3 = set()  # void by Ghidra, and r3 came back different from the original's
             for path in args.pop(0).split(','):
                 for line in open(path):
                     f = line.rstrip('\n').split('\t')
                     if f[0] == 'address' or int(f[1]) == 0:
                         continue
-                    if int(f[2]) or int(f[3]):
+                    if int(f[2]):
                         failed.add(f[0])
+                    if int(f[3]):
+                        void_r3.add(f[0])
                     keep[f[0]] = int(f[1])
                     judged[f[0]] += int(f[1]) - (int(f[8]) + int(f[9]) if len(f) > 9 else 0)
                     if len(f) > 6:
@@ -939,6 +1033,29 @@ def main(argv):
         liveout[int(a, 16)] = bits
     img = open(os.path.join(ROOT, 'out', 'tu4', 'image.bin'), 'rb').read()
     funcs = [json.loads(l) for l in open(info_path, encoding='utf-8')]
+    if keep is not None and void_r3:
+        # A function Ghidra calls void that left r3 different: that fails it only where a caller could read r3. It
+        # can't if no direct caller's own code reads r3 after the call (liveout.json, tail calls followed) and nothing
+        # holds the function's address (a word of the image, or an address built in code: xrefs.json), so no call
+        # through a pointer reaches it. The scan is generous: any aligned word that equals the address counts.
+        raw_liveout = json.load(open(os.path.join(ROOT, 'out', 'decomp', 'liveout.json')))
+        xrefs = json.load(open(os.path.join(ROOT, 'out', 'decomp', 'xrefs.json')))
+        want = {int(a, 16) for a in void_r3}
+        held = {w for (w,) in struct.iter_unpack('>I', img[:len(img) & ~3]) if w in want}
+        for x in xrefs.values():
+            held |= {int(d, 16) for d in x.get('data', [])} & want
+        called = set()
+        for x in xrefs.values():
+            called |= {int(c, 16) for c in x.get('calls', [])} & want
+        spared = 0
+        for a in void_r3:
+            n = int(a, 16)
+            if a in keep and a not in failed and 'r3' not in raw_liveout.get(a, []) and n not in held and n in called:
+                spared += 1
+            else:
+                keep.pop(a, None)
+                partial.pop(a, None)
+        print('void functions whose r3 differed: %d, kept where no caller can read it: %d' % (len(void_r3), spared))
 
     # names Ghidra prints for functions: FUN_xxxxxxxx, and the symbol names (unique ones only)
     count = collections.Counter(s['name'] for s in symbols.values())
@@ -998,7 +1115,9 @@ def main(argv):
                 changed = True
     unlogged = impure
 
-    known = {int(a, 16) for a in re.findall(r'\{ 0x([0-9A-F]+), sub_', open(os.path.join(ppc, 'ppc_func_mapping.cpp')).read())}
+    mapping = open(os.path.join(ppc, 'ppc_func_mapping.cpp')).read()
+    known = {int(a, 16) for a in re.findall(r'\{ 0x([0-9A-F]+), sub_', mapping)}
+    imports = {int(a, 16): n for a, n in re.findall(r'\{ 0x([0-9A-F]+), (__imp__(?!sub_)\w+) \}', mapping) if n in FOLLOWED_IMPORTS}
     parser = c_parser.CParser()
     reasons = collections.Counter()
     why = {}
@@ -1052,7 +1171,7 @@ def main(argv):
                 if w >> 16 == 0x9421:
                     frame = -(w & 0xFFFF) + 0x10000 if w & 0x8000 else 0
                     break
-            lifter = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein)
+            lifter = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
             lifter.extended = extended.get(addr, set())
             code = lifter.lift(fn[0])
             if f['addr'] in partial:
@@ -1061,7 +1180,7 @@ def main(argv):
             reasons['lifted'] += 1
         except Reject as e:
             r = str(e)
-            reasons['unknown name' if r.startswith('unknown name') else r[:60]] += 1
+            reasons['unknown name' if r.startswith('unknown name') else r.split(':')[0][:60]] += 1
             why[f['addr']] = r
         except RecursionError:
             reasons['too deep'] += 1
@@ -1083,8 +1202,8 @@ def main(argv):
             for addr, code, rk, nb in done[i:i + per]:
                 out.write(code + '\n')
                 out.write('PPC_FUNC_IMPL(__imp__sub_%08X);\n' % addr)
-                out.write('PPC_FUNC(sub_%08X)\n{\n    static LiftStats s(0x%08X, %s, %d, 0x%X);\n    LiftRun(s, ctx, base, __imp__sub_%08X, lifted_%08X);\n}\n\n'
-                          % (addr, addr, rk, nb, liveout.get(addr, 0), addr, addr))
+                out.write('PPC_FUNC(sub_%08X)\n{\n    LIFT_DIRECT(__imp__sub_%08X, lifted_%08X, %d);\n    static LiftStats s(0x%08X, %s, %d, 0x%X);\n    LiftRun(s, ctx, base, __imp__sub_%08X, lifted_%08X);\n}\n\n'
+                          % (addr, addr, addr, 'LIFT_BAIL(' in code, addr, rk, nb, liveout.get(addr, 0), addr, addr))
     with open(os.path.join(out_dir, 'reasons.tsv'), 'w') as f:  # each function left out, and why
         for a, r in sorted(why.items()):
             f.write('%s\t%s\n' % (a, r))

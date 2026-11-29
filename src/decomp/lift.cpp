@@ -21,6 +21,9 @@ thread_local bool g_fm2StoreLog = false;
 thread_local bool g_fm2Shadow = false;
 thread_local uint64_t* t_liftBranches = nullptr;
 thread_local bool t_liftBail = false;
+#ifndef FM2_STORE_LOG
+bool g_liftDirect = !getenv("FM2_DECOMP_CHECK") && !getenv("FM2_DECOMP_OFF") && !getenv("FM2_LIFT_ENABLE"); // (lift.h)
+#endif
 
 namespace
 {

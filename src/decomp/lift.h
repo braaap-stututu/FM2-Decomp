@@ -28,6 +28,7 @@ namespace lift
 template <typename T> inline T Load(const uint8_t* base, uint32_t a)
 {
     T v;
+#ifdef FM2_STORE_LOG // (checks need a store-log build; without one a load is just the load)
     if (g_fm2Shadow)
     {
         const uint64_t raw = Fm2ShadowLoad(base, a, sizeof(T));
@@ -40,6 +41,7 @@ template <typename T> inline T Load(const uint8_t* base, uint32_t a)
         }
         return v;
     }
+#endif
     // volatile, as the recompiled code's are: guest memory is shared with other threads and the GPU, and a loop
     // waiting on a flag must read it each time
     using U = std::conditional_t<sizeof(T) == 8, uint64_t, std::conditional_t<sizeof(T) == 4, uint32_t, std::conditional_t<sizeof(T) == 2, uint16_t, uint8_t>>>;
@@ -56,6 +58,7 @@ template <typename T> inline T Load(const uint8_t* base, uint32_t a)
 
 template <typename T> inline void Store(uint8_t* base, uint32_t a, T v)
 {
+#ifdef FM2_STORE_LOG
     if (g_fm2Shadow)
     {
         uint64_t raw = 0;
@@ -65,6 +68,7 @@ template <typename T> inline void Store(uint8_t* base, uint32_t a, T v)
     }
     if (g_fm2StoreLog)
         Fm2LogStore(base, a, sizeof(T));
+#endif
     using U = std::conditional_t<sizeof(T) == 8, uint64_t, std::conditional_t<sizeof(T) == 4, uint32_t, std::conditional_t<sizeof(T) == 2, uint16_t, uint8_t>>>;
     U u;
     memcpy(&u, &v, sizeof(T));
@@ -134,3 +138,28 @@ struct LiftStats
 void LiftRegisterHooked(const uint32_t* addresses, size_t n);
 
 void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PPCFunc* lifted);
+
+// The ordinary case in a build without the store log (no checks possible), with none of FM2_DECOMP_CHECK,
+// FM2_DECOMP_OFF or FM2_LIFT_ENABLE set: the lifted function is called straight from its wrapper (lift.py writes this
+// first in each), without LiftRun's switches and statistics. Going through LiftRun on every call cost the kept
+// build 3% of its frame rate on the Deck (103.9 against 107.2 fps, four interleaved AI races each, 2026-11-29).
+// bails: the function has a LIFT_BAIL, so the original may have to make the call.
+#ifdef FM2_STORE_LOG
+#define LIFT_DIRECT(original, lifted, bails) ((void)0)
+#else
+extern bool g_liftDirect;
+#define LIFT_DIRECT(original, lifted, bails)        \
+    do                                              \
+    {                                               \
+        if (__builtin_expect(g_liftDirect, 1))      \
+        {                                           \
+            lifted(ctx, base);                      \
+            if ((bails) && t_liftBail)              \
+            {                                       \
+                t_liftBail = false;                 \
+                original(ctx, base);                \
+            }                                       \
+            return;                                 \
+        }                                           \
+    } while (0)
+#endif
