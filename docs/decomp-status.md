@@ -23,12 +23,24 @@ Next, by expected yield:
    a call that gets an `r1`-derived pointer, has to live in memory.
 3. **The functions that differ** (first agent queue, plan Phase 2), and the lifter's rejections (below).
 
+**Before a new check round:** `out/lift` holds the kept set now, and both `build/deck-tu-lift` and
+`build/deck-tu-kept` compile whatever is in `out/lift`. For checks, swap the full set in first and the kept set back
+after:
+
+```
+cd out && rm -rf lift && cp -a lift-all2 lift && cd ..      # (out/lift-kept31 = a copy of the 6,181, see below)
+distrobox enter regpu -- cmake --build build/deck-tu-lift   # then routes.sh check _a / _b, lift.py --keep (README)
+```
+
+The 121 kept on 29 Nov but not reached now: `out/kept29-not-reached.txt` (all 152 dropped: `out/kept30-dropped.txt`).
+`git log` on `decomp/main` ends at 219bb31.
+
 After changing the kept set: rebuild `build/deck-tu-kept`, run `tools/decomp/deck/racestart.sh` (should be ~13 s) and
 `tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe` (~32 min, the game on screen; nothing
 else running, the Deck shares 15 W between CPU and GPU). A new symptom: bisect it (`tools/decomp/deck/bisect.py`),
 profile it (`profile.sh`, `profile_cmp.py`); README "On the Steam Deck".
 
-Local state the repository doesn't hold (never committed: the game's code): `out/lift` (the 6,181 kept: what
+Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept31` (the 6,181 kept: what
 `build/deck-tu-kept` is built from), `out/lift-kept30` (the 6,306 set before the stack check), `out/lift-kept29`
 (6,365, before the stack-argument rule), `out/lift-all2` (all 12,904 lifted, what `build/deck-tu-lift` was built
 from), `out/check_<route>_a|_b.tsv` (the 16 check runs with the stack check), `out/check-29nov/` (the 16 before
