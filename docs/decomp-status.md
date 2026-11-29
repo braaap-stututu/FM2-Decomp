@@ -6,9 +6,11 @@ happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the backg
 
 ## Start here (next session)
 
-The 29 Nov session was paused before its last gate. Open items, in order:
+Gate on the 29 Nov kept build done (evening of 29 Nov): no crash, still ~2.5% slower than plain (Gates, item 3).
+Open items, in order:
 
-1. **Finish the gate on the new kept build** (`build/deck-tu-kept`, 6,365 lifted functions, already built; it
+1. ~~Finish the gate on the new kept build~~ (done, see Gates). Then find the remaining slowdown before the kept set
+   grows much further. Original item: (`build/deck-tu-kept`, 6,365 lifted functions, already built; it
    completed the menus tour): `tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe 180`
    (about 30 minutes, the game on screen). It must not crash, and it shows whether `LIFT_DIRECT` removed the 3%
    slowdown (below). If a race crashes or freezes, bisect with `FM2_LIFT_ENABLE` (`fx/bisect_w.py`), starting with
@@ -80,7 +82,13 @@ NtFreeVirtualMemory (140), a critical section held by another thread (122), KeTl
      store tested two thread-local switches. Since 29 Nov a build without the store log calls the lifted function
      straight from its wrapper (`LIFT_DIRECT`, `src/decomp/lift.h`) and its loads and stores are plain. **Not
      measured yet.**
-   - 29 Nov build (6,365): menus tour completed; **race and frame-rate rounds not run** (session paused).
+   - 29 Nov build (6,365, `LIFT_DIRECT`): menus tour completed; four AI races of 180 s, no crash or freeze.
+   - **Frame rate, 29 Nov build: still about 2.5% slower.** Same method: kept 106.0, 106.3, 101.6, 104.5 (mean
+     104.6); plain 107.7, 106.5, 108.3, 107.1 (mean 107.4). The gap narrowed from 3.2 to 2.8 fps while the kept set
+     grew 12%, so `LIFT_DIRECT` helped, but most of the cost is elsewhere: probably the lifted code itself (Ghidra's
+     C compiled again can be slower than the recompiled PPC, e.g. lost register reuse, extra byte swaps) or the
+     wrapper's remaining per-call work. Next: profile a race (`perf` on the Proton process) and compare the hottest
+     kept functions' time in both builds; consider keeping only functions that aren't slower.
 4. "No other score moved": of the 5,674 kept on 28 Nov, 5,896 of that day's liftable set are kept now; a per-function
    comparison of the two kept sets hasn't been made.
 
