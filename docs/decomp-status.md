@@ -1,38 +1,56 @@
 # FM2 decomp: status
 
-Last updated 2026-11-29 (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls that
+Last updated 2026-11-29, late (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls that
 happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the background is
 [decomp-research.md](decomp-research.md).
 
 ## Start here (next session)
 
-State at the end of 29 Nov: **the kept build passes every gate.** `build/deck-tu-kept` (6,306 lifted functions, from
-`out/lift`) boots, finishes the menus tour, races without crash or freeze, matches the plain build's frame rate
-(115.9 vs 115.1 fps) and loads the race as fast (13-14 s). Nothing is running; nothing is half-done.
+State at the end of 29 Nov (late): **the check now catches dropped stack stores, and the kept build passes every
+gate.** `build/deck-tu-kept` (6,181 lifted functions, from `out/lift`) races at the plain build's frame rate (118.3
+vs 117.8 fps, four rounds each) and starts the race in 13 s like plain. Nothing is running; nothing is half-done.
 
 Next, by expected yield:
 
-1. **Make the check catch what fooled it on 29 Nov.** `82774DA0` dropped a stack argument and passed every check,
-   because in a twin run the slot below the frame still held the original's value. In `src/decomp/lift.cpp`, before the
-   lifted run, fill the callee's outgoing area (r1-0x200 .. r1, below the caller's stack pointer) with a pattern, and
-   the same for the original's run, or compare that area after both. Then rerun the 16 checks
-   (`routes.sh check _a`, `_b`) with `build/deck-tu-lift` rebuilt from `out/lift-all2`, and redo `--keep`. Kept
-   functions that now differ are other silent bugs.
-2. **The 2,269 functions that pass but have a branch no route ran** (the biggest limiter): more routes (career race,
+1. **The 2,139 functions that pass but have a branch no route ran** (the biggest limiter): more routes (career race,
    time trial, replays, photo mode, garage/paint, split screen), or let more of them hand untested branches back
-   (`LIFT_BAIL`).
-3. **The 830 that differ** (first agent queue, plan Phase 2), and the lifter's rejections (below).
+   (`LIFT_BAIL`). Also: 121 functions kept on 29 Nov weren't called at all in the new runs (old check files
+   came from an earlier build or game state; a run with `FM2_LIFT_POISON=0` reaches the same reduced set, so it isn't
+   the poisoning). Find what route reached them (they were mostly career/options/menus/race3/drive5).
+2. **Teach the lifter the "stack" class** so it doesn't need a check to find it: the common shape (`82508650`) is a
+   small struct on the stack whose address goes to a callee, where Ghidra's C stores one field to memory and keeps
+   the next (`local_c`) in a variable. Any local within an addressed local's span, or stored by the original before
+   a call that gets an `r1`-derived pointer, has to live in memory.
+3. **The functions that differ** (first agent queue, plan Phase 2), and the lifter's rejections (below).
 
 After changing the kept set: rebuild `build/deck-tu-kept`, run `tools/decomp/deck/racestart.sh` (should be ~13 s) and
 `tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe` (~32 min, the game on screen; nothing
 else running, the Deck shares 15 W between CPU and GPU). A new symptom: bisect it (`tools/decomp/deck/bisect.py`),
 profile it (`profile.sh`, `profile_cmp.py`); README "On the Steam Deck".
 
-Local state the repository doesn't hold (never committed: the game's code): `out/lift` (the 6,306 kept: what
-`build/deck-tu-kept` is built from), `out/lift-kept29` (the 6,365 set before the stack-argument rule), `out/lift-all2`
-(all 12,904 lifted, what `build/deck-tu-lift` was built from; lifted before the stack-argument rule, so a new
-`lift.py` run without `--keep` would drop ~100 more), `out/check_<route>_a|_b.tsv` (the 16 check runs),
-`out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in `~/fm2-ghidra`.
+Local state the repository doesn't hold (never committed: the game's code): `out/lift` (the 6,181 kept: what
+`build/deck-tu-kept` is built from), `out/lift-kept30` (the 6,306 set before the stack check), `out/lift-kept29`
+(6,365, before the stack-argument rule), `out/lift-all2` (all 12,904 lifted, what `build/deck-tu-lift` was built
+from), `out/check_<route>_a|_b.tsv` (the 16 check runs with the stack check), `out/check-29nov/` (the 16 before
+it), `out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in `~/fm2-ghidra`.
+
+## The stack check (29 Nov, late)
+
+`82774DA0` (a dropped ninth stack argument) passed every check because, in a twin run, a slot below the caller's frame
+that the lifted code never writes still holds what the last real call left there: usually the same value. Now, in a
+check, loads up to 32 KB below the checked function's entry stack pointer that miss the overlay read a pattern
+(`src/decomp/lift.cpp`, `t_poison*`), the same in the lifted run and its twin, cycling 0xA7, 0x58, 0x00 per call (the
+dropped flag is 0 or 0x100 and only tested against zero: a nonzero pattern alone matched it). On its own that
+wasn't enough: with a zero flag the callee went down a path into `KeTlsGetValue`, and an escape isn't judged. So the
+check now names the bug directly: **"stack"** = the lifted run read a slot there it never wrote, and the original's
+twin run wrote it (also judged when the lifted run escapes; the twin is then run for this alone).
+`FM2_LIFT_POISON=0` turns it off, `=<bytes>` sets the depth.
+
+Result: `82774DA0` fails all 64 calls ("stack"). On the race route 167 functions get the class, most already failing
+some other way (memory differences fell from 347 to 236 there). Over the 16 runs, `--keep` gives 6,181: of the 6,306
+kept before, 8 now fail "stack", 6 memory, 1 too big, 16 lost branch coverage, 121 weren't called (above); 27 new.
+Kept build: race start 13 s; `ab.sh 4`: kept 118.2, 118.1, 118.3, 118.4 (mean 118.3), plain 117.6, 116.2, 118.3,
+119.1 (mean 117.8); no crash.
 
 ## Numbers (29 Nov, eight routes)
 
@@ -48,7 +66,7 @@ Local state the repository doesn't hold (never committed: the game's code): `out
 | passed every judged call | 8,661 | |
 | ... but some branch never ran | 2,311 | not kept: **the biggest limiter now** |
 | ... void by Ghidra, r3 differed | 227 | 15 kept (no caller can read r3), the rest not |
-| **kept** | **6,306** | 6,365 before the stack-argument rule; 5,674 on 28 Nov; ~325 hand untested early branches back (`LIFT_BAIL`) |
+| **kept** | **6,181** | with the stack check (29 Nov, late); 6,306 before it, 6,365 before the stack-argument rule; 5,674 on 28 Nov; ~325 hand untested early branches back (`LIFT_BAIL`) |
 | hand replacements (`src/decomp`) | 13 | pass (60 M calls, 27 Nov) |
 | matched (byte-identical) | 0 | Track B dropped: no XDK compiler |
 

@@ -121,7 +121,7 @@ struct LiftStats
     // checks that couldn't judge a call: it differed, but another thread changed memory it read meanwhile (raced),
     // or the lifted run reached an import or a hook (unchecked; the call's branches don't count as covered)
     std::atomic<uint32_t> raced{ 0 }, unchecked{ 0 };
-    std::atomic<uint8_t> what{ 0 }; // first difference: 1 memory, 2 return register, 3 a register callers read
+    std::atomic<uint8_t> what{ 0 }; // first difference: 1 memory, 2 return register, 3 a register callers read, 4 a dropped stack store
     std::atomic<bool> big{ false }; // too much written to check
     std::atomic<bool> escaped{ false }; // faulted or spun in a check: not kept
     const char* escapedBy = nullptr;     // the import (or "a hook", "a fault", "spinning")

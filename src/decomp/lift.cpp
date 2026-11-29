@@ -13,6 +13,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "decomp/decomp.h"
@@ -46,6 +47,21 @@ thread_local std::vector<ReadByte>* t_reads = nullptr;
 thread_local std::vector<uint32_t>* t_jmpbufs = nullptr; // setjmp buffers the current lifted run set
 thread_local int t_depth = 0; // inside a check: everything below runs as the original
 thread_local uint64_t t_shadowLoads = 0;
+// Below the checked function's stack pointer at entry: loads there that miss the overlay read a pattern, not the
+// live stack. Else a slot the original writes and the lifted one doesn't (a stack argument Ghidra's C drops,
+// 82774DA0) still holds what the last real call left there, usually the same value, and the check can't see it.
+// Both runs (lifted and twin) see the same pattern. FM2_LIFT_POISON=0 turns it off, =<bytes> sets the depth
+// (default and =1: 0x8000). The pattern cycles through 0xA7, its complement and zero from one call to the next, so
+// every bit of a dropped value is tried both ways and a flag tested against zero both ways (82774DA0's dropped
+// flag is 0 or 0x100, and its callee only tests it against zero: any nonzero pattern alone matches a set flag).
+constexpr uint8_t kPoisons[3] = { 0xA7, 0x58, 0x00 };
+thread_local uint32_t t_poisonLo = 0, t_poisonHi = 0;
+thread_local uint8_t t_poison = 0xA7;
+thread_local std::vector<uint32_t>* t_poisonReads = nullptr; // the poisoned bytes the current shadow run read
+static inline bool Poisoned(uint32_t a)
+{
+    return a - t_poisonLo < t_poisonHi - t_poisonLo;
+}
 
 // A check's lifted run reaching an import, a hook, or memory it can't see: it's abandoned (thrown out of)
 // before anything outside the overlay happens.
@@ -73,7 +89,7 @@ void Writer()
             for (LiftStats* s = g_all.load(); s; s = s->next)
                 if (s->calls)
                     fprintf(f, "%08X\t%u\t%u\t%u\t%s\t%u\t%llX\t%s\t%u\t%u\n", s->address, s->calls.load(), s->wrong.load() + (s->big || s->escaped ? 1 : 0),
-                            s->voidR3.load(), s->big ? "big" : s->escaped ? "escaped" : s->what == 1 ? "memory" : s->what == 2 ? "return" : s->what == 3 ? "register" : "",
+                            s->voidR3.load(), s->big ? "big" : s->escaped ? "escaped" : s->what == 1 ? "memory" : s->what == 2 ? "return" : s->what == 3 ? "register" : s->what == 4 ? "stack" : "",
                             s->branches, (unsigned long long)s->covered.load(), s->escapedBy ? s->escapedBy : "", s->raced.load(), s->unchecked.load());
             fclose(f);
             MoveFileExA("out/lift_check.tsv.tmp", "out/lift_check.tsv", MOVEFILE_REPLACE_EXISTING);
@@ -221,6 +237,12 @@ uint64_t Fm2ShadowLoad(const uint8_t* base, uint32_t addr, uint32_t size)
         uint8_t b;
         if (it != t_overlay->end())
             b = it->second;
+        else if (Poisoned(a))
+        {
+            b = t_poison;
+            if (t_poisonReads)
+                t_poisonReads->push_back(a);
+        }
         else
             t_reads->push_back({ a, b = base[a] });
         v = v << 8 | b;
@@ -242,6 +264,12 @@ void Fm2ShadowRead(const uint8_t* base, uint32_t addr, void* out, uint32_t size)
         auto it = t_overlay->find(a);
         if (it != t_overlay->end())
             o[i] = it->second;
+        else if (Poisoned(a))
+        {
+            o[i] = t_poison;
+            if (t_poisonReads)
+                t_poisonReads->push_back(a);
+        }
         else
             t_reads->push_back({ a, o[i] = base[a] });
     }
@@ -343,6 +371,13 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     const PPCContext entry = ctx; // for the original's own run against an overlay (the twin)
     std::vector<Logged>* const outerLog = t_log; // the check this one is inside, if any
     const bool outerLogging = g_fm2StoreLog;
+    static const uint32_t poisonDepth =
+        getenv("FM2_LIFT_POISON") ? uint32_t(strtoul(getenv("FM2_LIFT_POISON"), nullptr, 0)) : 0x8000;
+    const uint32_t outerPoisonLo = t_poisonLo, outerPoisonHi = t_poisonHi;
+    const uint8_t outerPoison = t_poison;
+    t_poison = kPoisons[s.calls % 3];
+    if (poisonDepth)
+        t_poisonLo = sp - (poisonDepth == 1 ? 0x8000 : poisonDepth), t_poisonHi = sp;
 
     // the lifted version, against the overlay
     t_depth++;
@@ -360,7 +395,10 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     uint64_t branches = 0;
     t_liftBranches = &branches;
     t_liftBail = false;
+    std::vector<uint32_t> liftPoisonReads;
+    t_poisonReads = &liftPoisonReads;
     bool escaped = !RunShadow(lifted, c, base);
+    t_poisonReads = nullptr;
     if (!escaped && t_liftBail) // (a kept build's LIFT_BAIL in a check run: that call isn't judged)
     {
         t_liftBail = false;
@@ -373,6 +411,78 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     t_overlay = nullptr;
     t_reads = nullptr;
     t_jmpbufs = nullptr;
+    const uint32_t poisonLo = t_poisonLo, poisonHi = t_poisonHi;
+    t_poisonLo = outerPoisonLo, t_poisonHi = outerPoisonHi;
+    t_poison = outerPoison;
+    // The twin: the original against an overlay of its own, straight after. Both runs read nearly the same memory,
+    // so another thread's writes (audio, streaming) no longer read as the lifted function's doing, and what each read
+    // says whether the two saw the same inputs. If the original's run can't be followed (an import, a hook) the check
+    // falls back to comparing with the original's real run below. FM2_LIFT_TWIN=0: always that.
+    static const bool useTwin = !getenv("FM2_LIFT_TWIN") || atoi(getenv("FM2_LIFT_TWIN"));
+    std::unordered_map<uint32_t, uint8_t> twinOverlay, twinBefore;
+    std::vector<ReadByte> twinReads;
+    std::vector<uint32_t> twinPoisonReads;
+    PPCContext o = entry;
+    bool twin = false;
+    bool twinRan = false;
+    auto runTwin = [&] {
+        twinRan = true;
+        std::vector<uint32_t> twinJmpbufs;
+        const bool logging = g_fm2StoreLog;
+        g_fm2StoreLog = false;
+        t_overlay = &twinOverlay;
+        t_reads = &twinReads;
+        t_jmpbufs = &twinJmpbufs;
+        t_poisonLo = poisonLo, t_poisonHi = poisonHi;
+        t_poison = kPoisons[s.calls % 3];
+        t_poisonReads = &twinPoisonReads;
+        g_fm2Shadow = true;
+        t_shadowLoads = 0;
+        t_escapedBy = "a fault";
+        twin = RunShadow(original, o, base);
+        g_fm2Shadow = false;
+        t_poisonReads = nullptr;
+        t_poisonLo = outerPoisonLo, t_poisonHi = outerPoisonHi;
+        t_poison = outerPoison;
+        g_fm2StoreLog = logging;
+        t_overlay = nullptr;
+        t_reads = nullptr;
+        t_jmpbufs = nullptr;
+        // what was there before, where only one of the two wrote (the real original is about to change it)
+        if (twin)
+        {
+            for (const auto& [a, v] : overlay)
+                if (!twinOverlay.count(a))
+                    twinBefore.emplace(a, base[a]);
+            for (const auto& [a, v] : twinOverlay)
+                if (!overlay.count(a))
+                    twinBefore.emplace(a, base[a]);
+        }
+    };
+
+    // A stack slot below the frame that the lifted run read without having written it (so it read the pattern),
+    // where the original's run wrote it first: a store the lifted code drops, such as a stack argument Ghidra's C
+    // leaves out (82774DA0). Wrong whatever the run did with it: with a pattern a flag can still look right, or send
+    // the run down a path into an import that can't be followed
+    auto dropsStackStore = [&]() -> uint32_t {
+        if (liftPoisonReads.empty() || !twinRan)
+            return 0;
+        std::unordered_set<uint32_t> twinRead(twinPoisonReads.begin(), twinPoisonReads.end());
+        for (uint32_t a : liftPoisonReads)
+            if (!twinRead.count(a) && twinOverlay.count(a))
+                return a;
+        return 0;
+    };
+    auto stackWrong = [&](uint32_t a) {
+        uint8_t none = 0;
+        s.what.compare_exchange_strong(none, 4);
+        if (++s.wrong <= 3)
+            Log("lift: %08X differs (stack): reads %08X (sp-0x%X) unwritten, which the original writes (%02X)", s.address,
+                a, sp - a, twinOverlay[a]);
+    };
+    if (!escaped && useTwin)
+        runTwin();
+
     if (escaped)
     {
         // why, and where it faulted, before the original runs: lifted functions it calls start checks of their own,
@@ -381,10 +491,18 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         const uint32_t faultCode = t_faultCode;
         const uint64_t faultRip = t_faultRip, faultAddress = t_faultAddress;
         const std::string threw = t_cppException ? t_cppException : "";
+        if (!liftPoisonReads.empty() && useTwin)
+            runTwin();
         t_depth--;
+        const uint32_t dropped = dropsStackStore();
         original(ctx, base);
         s.escapedBy = why;
         s.calls++;
+        if (dropped)
+        {
+            stackWrong(dropped);
+            return;
+        }
         // a fault or a run that spun: wrong, or not checkable, so not kept. An import or a hook only means this
         // call couldn't be followed: live, the lifted code calls it for real, and the paths that lead there have
         // to pass in calls that don't reach it (the branches this one ran don't count)
@@ -410,44 +528,6 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         return;
     }
 
-    // The twin: the original against an overlay of its own, straight after. Both runs read nearly the same memory,
-    // so another thread's writes (audio, streaming) no longer read as the lifted function's doing, and what each read
-    // says whether the two saw the same inputs. If the original's run can't be followed (an import, a hook) the check
-    // falls back to comparing with the original's real run below. FM2_LIFT_TWIN=0: always that.
-    static const bool useTwin = !getenv("FM2_LIFT_TWIN") || atoi(getenv("FM2_LIFT_TWIN"));
-    std::unordered_map<uint32_t, uint8_t> twinOverlay, twinBefore;
-    std::vector<ReadByte> twinReads;
-    PPCContext o = entry;
-    bool twin = false;
-    if (useTwin)
-    {
-        std::vector<uint32_t> twinJmpbufs;
-        const bool logging = g_fm2StoreLog;
-        g_fm2StoreLog = false;
-        t_overlay = &twinOverlay;
-        t_reads = &twinReads;
-        t_jmpbufs = &twinJmpbufs;
-        g_fm2Shadow = true;
-        t_shadowLoads = 0;
-        t_escapedBy = "a fault";
-        twin = RunShadow(original, o, base);
-        g_fm2Shadow = false;
-        g_fm2StoreLog = logging;
-        t_overlay = nullptr;
-        t_reads = nullptr;
-        t_jmpbufs = nullptr;
-        // what was there before, where only one of the two wrote (the real original is about to change it)
-        if (twin)
-        {
-            for (const auto& [a, v] : overlay)
-                if (!twinOverlay.count(a))
-                    twinBefore.emplace(a, base[a]);
-            for (const auto& [a, v] : twinOverlay)
-                if (!overlay.count(a))
-                    twinBefore.emplace(a, base[a]);
-        }
-    }
-
     // the original, for real
     std::vector<Logged> log;
     t_log = &log;
@@ -459,6 +539,12 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         outerLog->insert(outerLog->end(), log.begin(), log.end());
     t_depth--;
 
+    if (const uint32_t dropped = dropsStackStore())
+    {
+        stackWrong(dropped);
+        s.calls++;
+        return;
+    }
     // dead on return: the stack below r1, and the parameter save area above it, which is the callee's to use
     auto dead = [sp](uint32_t a) { return a < sp + 0x60 && a >= sp - 0x10000; };
     bool memSame = true;
