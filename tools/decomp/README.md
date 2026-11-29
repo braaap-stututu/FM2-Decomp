@@ -169,6 +169,13 @@ overlays and register sets are compared: both read nearly the same memory, so an
 the call "raced". Memory differences on the FX: 810 -> 428. If the original's run can't be followed (an import, a
 hook), that call is compared with the original's real run as below; FM2_LIFT_TWIN=0 always does that.
 
+Both runs read a pattern (0xA7, 0x58, 0x00, cycling per call), not the live stack, where they load up to 32 KB below
+the checked function's entry stack pointer without having written there: else a slot the lifted code forgets to
+write still holds what the last real call left in it, and passes. A slot the lifted run read that way and the
+original's run wrote is the difference class "stack" (a dropped stack argument, or a field of a stack struct whose
+address goes to a callee that Ghidra's C keeps in a variable), judged even when the lifted run then escapes.
+FM2_LIFT_POISON=0 turns it off, =<bytes> sets the depth.
+
 A difference only counts when nothing the lifted run read changed meanwhile: the check records every byte of real
 memory the lifted run reads, and when the results differ, a byte that another thread has since changed (or that the
 original found different before its first store there) makes the call "raced" and not judged. Without this, two
