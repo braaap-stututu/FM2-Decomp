@@ -1031,6 +1031,11 @@ QUALIFIED = re.compile(r'[A-Za-z_~][\w~]*(?:::[A-Za-z_~][\w~]*)+')
 # Lifted functions a check run can't survive (the game dies without a log line), found with bisect.py's boot test:
 # 827FBCC8 only with the stack poisoned, even 0x100 bytes deep (30 Nov; its callees fill a buffer in its frame).
 CHECK_CRASHES = {'827FBCC8'}
+# `buf[0] = buf;`: Ghidra's reading of MSVC std::string's "short string? use the inline buffer" choice. The original
+# keeps the chosen pointer in a register; this writes it over the string's first 4 characters. Checks miss it when
+# only non-matching names reach it: 824494A8 (CCompressedVolume::vf37, a _stricmp) passed 20 check runs, then hung
+# the kept build at frame 38 (30 Nov, bisect.py racestart).
+SELF_POINTER = re.compile(r'\b(\w+)\[0\]\s*=\s*(?:\([^()]*\)\s*)?\1\s*;')
 
 HARMLESS = re.compile(r'replaced with injection: fm2_saverest|Removing unreachable block|Switch is manually overridden'
                       r'|overlap smaller symbols|Treating indirect jump as call|Could not recover jumptable'
@@ -1225,6 +1230,8 @@ def main(argv):
             if f['addr'] in CHECK_CRASHES:
                 raise Reject('crashes a check run')
             c = f['c']
+            if SELF_POINTER.search(c):
+                raise Reject('Ghidra stores a string buffer pointer into the buffer')
             if len(c) > 150000:  # 82750DE0, the 74 KB D3D function: too big for this lifter to finish
                 raise Reject('too big')
             if 'halt_baddata' in c:

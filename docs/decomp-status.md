@@ -1,50 +1,77 @@
 # FM2 decomp: status
 
-Last updated 2026-11-29, late (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls that
-happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the background is
+Last updated 2026-11-30, evening (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
+that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the background is
 [decomp-research.md](decomp-research.md).
 
 ## Start here (next session)
 
-State at the end of 29 Nov (late): **the check now catches dropped stack stores, and the kept build passes every
-gate.** `build/deck-tu-kept` (6,181 lifted functions, from `out/lift`) races at the plain build's frame rate (118.3
-vs 117.8 fps, four rounds each) and starts the race in 13 s like plain. Nothing is running; nothing is half-done.
+State at the end of 30 Nov: **6,475 kept (from 6,181), ten routes, 13,660 lifted.** `build/deck-tu-kept` (from
+`out/lift` = `out/lift-kept32`) starts the race in 13 s like plain; frame rate no worse than plain (`ab.sh 4`, below). Nothing is running.
+Watch: one kept race start of 26 s in 14 (round 2 of `ab.sh`); plain 0 in 10. If it comes back, bisect with
+`racestart` over several runs per step.
 
 Next, by expected yield:
 
-1. **The 2,139 functions that pass but have a branch no route ran** (the biggest limiter): more routes (career race,
-   time trial, replays, photo mode, garage/paint, split screen), or let more of them hand untested branches back
-   (`LIFT_BAIL`). Also: 121 functions kept on 29 Nov weren't called at all in the new runs (old check files
-   came from an earlier build or game state; a run with `FM2_LIFT_POISON=0` reaches the same reduced set, so it isn't
-   the poisoning). Find what route reached them (they were mostly career/options/menus/race3/drive5).
-2. **Teach the lifter the "stack" class** so it doesn't need a check to find it: the common shape (`82508650`) is a
-   small struct on the stack whose address goes to a callee, where Ghidra's C stores one field to memory and keeps
-   the next (`local_c`) in a variable. Any local within an addressed local's span, or stored by the original before
-   a call that gets an `r1`-derived pointer, has to live in memory.
-3. **The functions that differ** (first agent queue, plan Phase 2), and the lifter's rejections (below).
+1. **The 2,639 functions that pass but have a branch no route ran** (still the biggest limiter): more routes. A career
+   profile on TU (run `newcareer`, keep the resulting profile as a copy) opens career races, garage, upgrades and
+   paint. Split screen is not covered either.
+2. **"call drops an argument" (1,018)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
+   call-site prototypes in Ghidra (the vtable slot's signature), not more lifter rules.
+3. **The functions that differ** (513 in this round: memory 196, too much written 143, a register a caller reads 88,
+   escaped 45, return 28, stack 13) and Ghidra's own mistakes among them (first agent queue, plan Phase 2): e.g.
+   `82596E08` truncates a 64-bit constant, `8277C820` is decompiled wrongly, and the string-buffer idiom below.
+4. **Why `827FBCC8` crashes a check run with the stack poisoned** (any depth; its callees fill a buffer in its frame).
+   Excluded for now (`CHECK_CRASHES` in `lift.py`).
 
-**Before a new check round:** `out/lift` holds the kept set now, and both `build/deck-tu-lift` and
-`build/deck-tu-kept` compile whatever is in `out/lift`. For checks, swap the full set in first and the kept set back
-after:
-
-```
-cd out && rm -rf lift && cp -a lift-all2 lift && cd ..      # (out/lift-kept31 = a copy of the 6,181, see below)
-distrobox enter regpu -- cmake --build build/deck-tu-lift   # then routes.sh check _a / _b, lift.py --keep (README)
-```
-
-The 121 kept on 29 Nov but not reached now: `out/kept29-not-reached.txt` (all 152 dropped: `out/kept30-dropped.txt`).
-`decomp/main` at the end of 29 Nov: 591c8b5 + this note.
+**Before a new check round:** `out/lift` holds the kept set; `build/deck-tu-lift` and `build/deck-tu-kept` both
+compile whatever is in `out/lift`. Swap the full set in first (`rm -rf out/lift && cp -a out/lift-all5b out/lift`),
+build `build/deck-tu-lift`, `routes.sh check _a` and `_b`, `lift.py --keep` (README), then rebuild the kept build.
+A check build stalls about 50 s on the title screen (frames stop near 260 until ~60 s): that is normal, it was the
+same on 29 Nov.
 
 After changing the kept set: rebuild `build/deck-tu-kept`, run `tools/decomp/deck/racestart.sh` (should be ~13 s) and
 `tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe` (~32 min, the game on screen; nothing
 else running, the Deck shares 15 W between CPU and GPU). A new symptom: bisect it (`tools/decomp/deck/bisect.py`),
 profile it (`profile.sh`, `profile_cmp.py`); README "On the Steam Deck".
 
-Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept31` (the 6,181 kept: what
-`build/deck-tu-kept` is built from), `out/lift-kept30` (the 6,306 set before the stack check), `out/lift-kept29`
-(6,365, before the stack-argument rule), `out/lift-all2` (all 12,904 lifted, what `build/deck-tu-lift` was built
-from), `out/check_<route>_a|_b.tsv` (the 16 check runs with the stack check), `out/check-29nov/` (the 16 before
-it), `out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in `~/fm2-ghidra`.
+Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept32` (the 6,475
+kept), `out/lift-kept31` (6,181, 29 Nov), `out/lift-all5b` (all 13,660 lifted, the check set), `out/lift-info4`
+(LiftInfo for the 17,615 functions the ten routes ran), `out/check_<route>_a|_b.tsv` (the 20 runs of 30 Nov),
+`out/check-29nov-late/` (the 16 of 29 Nov), `out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in
+`~/fm2-ghidra`.
+
+## 30 Nov: lifter fixes, two routes, a string-buffer bug
+
+- **Routes `trial` and `newcareer`** (`fx/checks_routes.py`). `trial`: Time Trial with every assist off, the seven
+  tuning tabs (applying the setup), HUD and audio options, a drive with manual shifting, pause, photo mode (camera,
+  effects; never save: saving a photo hangs the port), finish, and the replay with telemetry. `newcareer`: creates a
+  career on the career-less TU profile (region, first car, difficulty, save). Coverage: 17,615 functions ran (16,776
+  on the eight routes).
+- **Lifter** (`lift.py`):
+  - Stack locals: once one stack local is addressed or an array, every stack local lives in guest memory (the "stack"
+    class from 29 Nov: 175 of 179 changed; `LIFT_STACK_ALL=0` turns it off). Stores to `_uStackN` (a store wider than
+    the declared local) go to the local's address.
+  - A cast of a call's result read the restored stack pointer instead of r3 (343 lifted functions, none kept: the
+    check caught every one). Calls without a known return are refused as values.
+  - Indirect calls: a register is passed only if no lower argument register is missing (the ABI has no gaps).
+  - Frame scan stops at `blr`, `bctr` or an unconditional branch.
+  - Result: 12,673 lifted on the old routes, 13,660 now.
+- **Check (`src/decomp/lift.cpp`)**: `FM2_LIFT_ENABLE` now applies in check runs too (so `bisect.py boot` works), and a
+  check that takes longer than `FM2_LIFT_SLOW_MS` (1000) stops further checks of that function.
+- **`824494A8` (`IOSys::CCompressedVolume::vf37`) passed all 20 check runs and hung the kept build at frame 38.**
+  Ghidra writes MSVC `std::string`'s "short string? use the inline buffer" choice as `local_3c[0] = local_3c`, a store
+  over the string's first four characters (the original keeps the pointer in a register). The `_stricmp` after it then
+  never matches a short name; in the routes only non-matching names reached that branch, so both runs agreed. Found by
+  `bisect.py racestart` over the 334 newly kept functions (17 race starts). `lift.py` now rejects the pattern (67
+  functions, 9 of them otherwise kept). Lesson: a check is only as good as the inputs; a function that compares names
+  needs a matching call too.
+- Check round (10 routes x 2, 25.6 M calls): 10,279 functions called, 9,784 judged, 513 differed. `--keep`: 6,475 of
+  9,123 passing (2,639 with a branch that never ran, 9 string-buffer).
+- Kept build: race start 13 s. `ab.sh 4`, no crash: kept 114.0, 123.8, 118.6, 120.7;
+  plain 115.3, 117.5, 112.9, 116.9 (mean 115.7). Kept round 1 is low because a stray `lift.py` ran during it; kept
+  round 2 started its race at 26 s, so its window covered a later part of the race. Rounds 3-4 alone: kept 119.7
+  against plain 115.7. Race start afterwards: kept 13 s in five runs, plain 13 s in five.
 
 ## The stack check (29 Nov, late)
 
@@ -78,7 +105,7 @@ Kept build: race start 13 s; `ab.sh 4`: kept 118.2, 118.1, 118.3, 118.4 (mean 11
 | passed every judged call | 8,661 | |
 | ... but some branch never ran | 2,311 | not kept: **the biggest limiter now** |
 | ... void by Ghidra, r3 differed | 227 | 15 kept (no caller can read r3), the rest not |
-| **kept** | **6,181** | with the stack check (29 Nov, late); 6,306 before it, 6,365 before the stack-argument rule; 5,674 on 28 Nov; ~325 hand untested early branches back (`LIFT_BAIL`) |
+| **kept** | **6,475** | 30 Nov, ten routes; 6,181 with the stack check (29 Nov, late); 6,306 before it, 6,365 before the stack-argument rule; 5,674 on 28 Nov; ~325 hand untested early branches back (`LIFT_BAIL`) |
 | hand replacements (`src/decomp`) | 13 | pass (60 M calls, 27 Nov) |
 | matched (byte-identical) | 0 | Track B dropped: no XDK compiler |
 
