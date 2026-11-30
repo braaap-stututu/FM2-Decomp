@@ -49,7 +49,7 @@ All addresses are TU4 addresses (the executable we run), not the disc addresses 
 `tools/deck/run.sh`; `FM2_RUNNER` names another worktree). Numbers and what's open: `docs/decomp-status.md`.
 
 ```
-tools/decomp/deck/routes.sh cov                      # coverage, ten routes -> out/cov_<route>.tsv (build/deck-tu-cov)
+tools/decomp/deck/routes.sh cov                      # coverage, fourteen routes -> out/cov_<route>.tsv (build/deck-tu-cov)
 python3 -I tools/decomp/coverage.py title=out/cov_title.tsv race=out/cov_race.tsv ...   # -> out/decomp/coverage.tsv
 tail -n +2 out/decomp/coverage.tsv | cut -f1 > out/lift/addresses.txt
 tools/decomp/ghidra/ghidra.sh run LiftInfoFm2.java "$PWD/out/lift/addresses.txt" "$PWD/out/lift/info.jsonl"
@@ -75,7 +75,11 @@ python3 -I tools/decomp/deck/profile_cmp.py /tmp/kept.tsv /tmp/plain.tsv /tmp/ke
 Bisect only what changed first (`comm -13` of the old and new kept lists): on 30 Nov, 334 new functions, 17 runs.
 `bisect.py ... boot 35:2000` bisects a check build (`build/deck-tu-lift`) that crashes or hangs on the title screen
 (`FM2_LIFT_ENABLE` applies in check runs). Routes: `routes.sh list`; the button tours (menus, options, career,
-trial, newcareer) are in `fx/checks_routes.py` and run on a copy of the profile.
+trial, newcareer, and cgarage, cupgrade, cpaint, cevent on the career profile TU-career) are in `fx/checks_routes.py`
+and run on a copy of the profile. A wrong screen the checks don't judge: `bisect.py ... tourshot '<tour
+file>:<profile>:<x0,y0,x1,y1>:<min>'` (the tour stops at its first `WAIT:60`; a screenshot's box must be at least that
+bright); `BISECT_BASE=<file>` keeps a set enabled while bisecting another, for an INTERACTION. `LIFT_STALE=<file>`
+keeps functions whose lifted code changed since their checks out of `--keep`.
 
 `FM2_DECOMP_OFF=1` runs a kept build with every lifted function off (the quickest "is it the lifting?" test).
 

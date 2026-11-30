@@ -6,14 +6,20 @@
 82774DA0, loading 26 s instead of 13 s). Both halves are tested at each step, so several culprits are all found;
 a step where neither half is bad on its own prints INTERACTION. One step = one game run (~1 min for racestart).
 'boot <seconds>:<frames>' = a check run (FM2_DECOMP_CHECK=lift, use build/deck-tu-lift) on the title screen is bad when
-it has drawn fewer than that many frames after that many seconds (30 Nov: a check build stuck at frame 501)."""
+it has drawn fewer than that many frames after that many seconds (30 Nov: a check build stuck at frame 501).
+'tourshot <tour file>:<profile>:<x0,y0,x1,y1>:<min>' = runs the tour (on a copy of that profile) until its first
+WAIT:60 step, takes a screenshot, and is bad when the mean brightness of that box is under <min> (30 Nov: the vinyl
+editor's shape not drawn in a kept build; door box 450,240,610,360, min 70; PIL from the regpu distrobox)."""
 import os, re, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 exe, listfile, test, arg = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None
 tmp = tempfile.mkdtemp(prefix='fm2bisect-')
+# BISECT_BASE=<file>: addresses enabled in every step besides the ones bisected, for an INTERACTION: keep one half on
+# and bisect the other, then the reverse (30 Nov: the vinyl drawn grey needed one function from each half).
+base = open(os.environ['BISECT_BASE']).read().split() if os.environ.get('BISECT_BASE') else []
 def bad(addrs, tag):
     f = os.path.join(tmp, tag + '.txt')
-    open(f, 'w').write('\n'.join(addrs) + '\n')
+    open(f, 'w').write('\n'.join(addrs + base) + '\n')
     env = dict(os.environ, FM2_LIFT_ENABLE='Z:' + f.replace('/', '\\'))
     if test == 'racestart':
         out = subprocess.run([os.path.join(HERE, 'racestart.sh'), exe], env=env, capture_output=True, text=True).stdout
@@ -29,6 +35,30 @@ def bad(addrs, tag):
         n = got[-1] if got else 0
         b = n < int(frames)
         print('%-16s n=%-5d frame %d at %s s -> %s' % (tag, len(addrs), n, secs, 'BAD' if b else 'ok'), flush=True)
+        return b
+    if test == 'tourshot':
+        tourfile, profile, box, least = arg.split(':')
+        prof = os.path.expanduser('~/.local/share/fm2-regpu/prefix/pfx/drive_c/users/steamuser/Documents/fm2/profiles')
+        subprocess.run(['rm', '-rf', prof + '/TU-run']); subprocess.run(['cp', '-a', prof + '/' + profile, prof + '/TU-run'])
+        log = os.path.join(HERE, '../../../../FM2-ReGPU/out/run/fm2.log')
+        if os.path.exists(log): os.remove(log)
+        env.update(FM2_TOUR=open(tourfile).read().strip(), FM2_PROFILE='TU-run')
+        run = subprocess.Popen([os.path.join(HERE, 'route.sh'), exe, '150', 'none'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import time
+        for _ in range(140):
+            time.sleep(1)
+            if os.path.exists(log) and re.search(r'step \d+/\d+ WAIT:60', open(log, errors='replace').read()): break
+        time.sleep(4)
+        png = os.path.join(tmp, tag + '.png'); ctl = os.path.join(HERE, '../../fm2ctl.py')
+        subprocess.run(['python3', '-I', ctl, 'shot', png], capture_output=True)
+        subprocess.run(['python3', '-I', ctl, 'quit'], capture_output=True); run.wait()
+        x0, y0, x1, y1 = map(int, box.split(','))
+        code = ('from PIL import Image; im = Image.open(%r).convert("L").crop((%d, %d, %d, %d)); '
+                'print(sum(im.getdata()) / im.width / im.height)' % (png, x0, y0, x1, y1))
+        out = subprocess.run(['distrobox', 'enter', 'regpu', '--', 'python3', '-I', '-c', code], capture_output=True, text=True).stdout
+        v = float(out.split()[-1]) if out.split() else 0.0
+        b = v < float(least)
+        print('%-16s n=%-5d brightness %.0f -> %s' % (tag, len(addrs), v, 'BAD' if b else 'ok'), flush=True)
         return b
     sys.exit('unknown test ' + test)
 found = []

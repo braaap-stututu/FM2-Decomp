@@ -1095,8 +1095,11 @@ def main(argv):
                     if len(f) > 6:
                         branches[f[0]] = int(f[5])
                         covered[f[0]] |= int(f[6], 16)
+            # LIFT_STALE=<file>: addresses whose lifted code changed since those checks ran (30 Nov: the 49 thunks
+            # whose frame the thunk fix changed); not kept until a check of the new code
+            stale = set(open(os.environ['LIFT_STALE']).read().split()) if os.environ.get('LIFT_STALE') else set()
             for a in list(keep):
-                if a in failed or judged[a] <= 0:
+                if a in failed or judged[a] <= 0 or a in stale:
                     del keep[a]
                 elif covered[a] != (1 << branches.get(a, 0)) - 1:
                     # some branches never ran in a check: kept only if each is reached before anything the caller
@@ -1208,6 +1211,7 @@ def main(argv):
     mapping = open(os.path.join(ppc, 'ppc_func_mapping.cpp')).read()
     known = {int(a, 16) for a in re.findall(r'\{ 0x([0-9A-F]+), sub_', mapping)}
     imports = {int(a, 16): n for a, n in re.findall(r'\{ 0x([0-9A-F]+), (__imp__(?!sub_)\w+) \}', mapping) if n in FOLLOWED_IMPORTS}
+    import_stubs = {int(a, 16) for a in re.findall(r'\{ 0x([0-9A-F]+), __imp__(?!sub_)\w+ \}', mapping)}
     parser = c_parser.CParser()
     reasons = collections.Counter()
     why = {}
@@ -1259,7 +1263,22 @@ def main(argv):
             fn = [d for d in ast.ext if isinstance(d, c_ast.FuncDef)]
             if len(fn) != 1:
                 raise Reject('parse')
-            o = struct.unpack_from('>16I', img, addr - IMAGE_BASE)
+            # a thunk (`b target` as its first instruction): Ghidra's C is the target's body, so its frame is the
+            # target's (82384EC8 -> 82384090, 30 Nov: scanned as frameless, its callee's frame overwrote the locals
+            # it returns; the vinyl editor drew no shapes)
+            start = addr
+            for _ in range(4):
+                w0 = struct.unpack_from('>I', img, start - IMAGE_BASE)[0]
+                if w0 >> 26 != 18 or w0 & 1:
+                    break
+                d = w0 & 0x03FFFFFC
+                d = d - 0x04000000 if d & 0x02000000 else d
+                start = d if w0 & 2 else start + d
+                # a thunk to an import stub: Ghidra's C is the stub's, empty (82426E38 -> KeQuerySystemTime
+                # lifted as `return param_r3;`; with its neighbours the vinyl editor drew shapes grey, 30 Nov)
+                if start in import_stubs:
+                    raise Reject('thunk to an import')
+            o = struct.unpack_from('>16I', img, start - IMAGE_BASE)
             frame = 0
             for w in o:
                 if w >> 16 == 0x9421:

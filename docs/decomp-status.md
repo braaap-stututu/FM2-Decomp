@@ -6,26 +6,35 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 
 ## Start here (next session)
 
-State at the end of 30 Nov: **6,475 kept (from 6,181), ten routes, 13,660 lifted.** `build/deck-tu-kept` (from
-`out/lift` = `out/lift-kept32`) starts the race in 13 s like plain; frame rate no worse than plain (`ab.sh 4`, below). Nothing is running.
-Watch: one kept race start of 26 s in 14 (round 2 of `ab.sh`); plain 0 in 10. If it comes back, bisect with
-`racestart` over several runs per step.
+State at the end of 30 Nov (late): **6,559 kept, fourteen routes (four on a career profile), 14,113 lifted.**
+`build/deck-tu-kept` (from `out/lift` = `out/lift-kept34`) starts the race in 13 s like plain, draws the vinyl editor
+right, and races at the plain build's frame rate (116.2 against 115.8 fps). Nothing is running.
+
+**New gate, use it:** the kept build passed race start and frame rate on 30 Nov while drawing no vinyl shapes in the
+paint editor (below). A screen the checks don't judge can still be wrong: after changing the kept set, also run
+`bisect.py ... tourshot` once on the full kept list (one run; "the whole set is fine" = pass). Better: a pixel gate
+over several menus (the frozen-grid benchmark of the ReGPU work, not on this base).
 
 Next, by expected yield:
 
-1. **The 2,639 functions that pass but have a branch no route ran** (still the biggest limiter): more routes. A career
-   profile on TU (run `newcareer`, keep the resulting profile as a copy) opens career races, garage, upgrades and
-   paint. Split screen is not covered either.
-2. **"call drops an argument" (1,018)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
+1. **Check the 49 thunks the frame fix changed** (`out/lift-info5/stale-thunks.txt`, kept out with `LIFT_STALE`):
+   the next check round covers them; drop `LIFT_STALE` then.
+2. **The 2,672 functions that pass but have a branch no route ran** (the biggest limiter): more routes. A career race
+   ignores the tour's input (the car stays on the grid, START doesn't pause; not looked into), so a route can't drive
+   one yet. Find out why (the race's input path, `imports_xam.cpp` tour) and add a career race with results.
+3. **"call drops an argument" (1,070)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
    call-site prototypes in Ghidra (the vtable slot's signature), not more lifter rules.
-3. **The functions that differ** (513 in this round: memory 196, too much written 143, a register a caller reads 88,
+4. **The functions that differ** (513 on 30 Nov: memory 196, too much written 143, a register a caller reads 88,
    escaped 45, return 28, stack 13) and Ghidra's own mistakes among them (first agent queue, plan Phase 2): e.g.
-   `82596E08` truncates a 64-bit constant, `8277C820` is decompiled wrongly, and the string-buffer idiom below.
-4. **Why `827FBCC8` crashes a check run with the stack poisoned** (any depth; its callees fill a buffer in its frame).
+   `82596E08` truncates a 64-bit constant, `8277C820` is decompiled wrongly, the string-buffer idiom below.
+5. **`82425C28`/`82425C38` with their neighbours** drew the vinyl grey together with two import thunks (now rejected);
+   alone they pass. Watch with the tourshot test.
+6. **Why `827FBCC8` crashes a check run with the stack poisoned** (any depth; its callees fill a buffer in its frame).
    Excluded for now (`CHECK_CRASHES` in `lift.py`).
+7. Watch: one kept race start of 26 s in 14 runs on 30 Nov (plain 0 in 10); none since.
 
 **Before a new check round:** `out/lift` holds the kept set; `build/deck-tu-lift` and `build/deck-tu-kept` both
-compile whatever is in `out/lift`. Swap the full set in first (`rm -rf out/lift && cp -a out/lift-all5b out/lift`),
+compile whatever is in `out/lift`. Swap the full set in first (`rm -rf out/lift && cp -a out/lift-all7 out/lift`),
 build `build/deck-tu-lift`, `routes.sh check _a` and `_b`, `lift.py --keep` (README), then rebuild the kept build.
 A check build stalls about 50 s on the title screen (frames stop near 260 until ~60 s): that is normal, it was the
 same on 29 Nov.
@@ -35,11 +44,40 @@ After changing the kept set: rebuild `build/deck-tu-kept`, run `tools/decomp/dec
 else running, the Deck shares 15 W between CPU and GPU). A new symptom: bisect it (`tools/decomp/deck/bisect.py`),
 profile it (`profile.sh`, `profile_cmp.py`); README "On the Steam Deck".
 
-Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept32` (the 6,475
-kept), `out/lift-kept31` (6,181, 29 Nov), `out/lift-all5b` (all 13,660 lifted, the check set), `out/lift-info4`
-(LiftInfo for the 17,615 functions the ten routes ran), `out/check_<route>_a|_b.tsv` (the 20 runs of 30 Nov),
+Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept34` (the 6,559
+kept), `out/lift-kept32` (6,475, before the career routes), `out/lift-kept31` (6,181, 29 Nov), `out/lift-all7` (all
+14,113 lifted, with the thunk fixes; `out/lift-all6` = the set the career checks ran, before them), `out/lift-info5`
+(LiftInfo for the 18,268 functions the fourteen routes ran; `stale-thunks.txt`), `out/check_<route>_a|_b.tsv` (the 28
+runs of 30 Nov), the career profile `TU-career` in the prefix (backup `~/fm2-profiles-backup/TU-career`),
 `out/check-29nov-late/` (the 16 of 29 Nov), `out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in
 `~/fm2-ghidra`.
+
+## 30 Nov (late): career routes, a vinyl editor drawing nothing, thunks
+
+- **A career profile:** `TU-career`, a copy of TU with a career made by hand (Europe, the Golf GTi Mk2,
+  Intermediate). Four routes start from it (`routes.sh` takes a profile per route): `cgarage` (My Cars' action menu
+  and details, then backs out into Multiplayer > Split Screen > Create a Match), `cupgrade` (buys intake, brakes,
+  tyres), `cpaint` (the vinyl editor: a shape, colour, move, size, spin, skew), `cevent` (event select, opponents,
+  restrictions, track select, a career race's grid). 653 functions ran for the first time (18,268 in all); 14,127
+  lifted; checks of the four routes x 2 found no crash; `--keep` over 28 runs: 6,572.
+- **That kept build passed race start (13 s) and `ab.sh 4`, but its vinyl editor drew no shapes.** And it raced 6.6%
+  faster than plain (125.3 against 117.5 fps; every kept round above every plain round), which no lifting explains.
+  Found by eye on the `cpaint` contact sheet, confirmed against `FM2_DECOMP_OFF=1` at the same tour step, then
+  `bisect.py tourshot` (new: a screenshot at the tour's first `WAIT:60`, bad when a box's mean brightness is under a
+  bound; a right frame is exactly 134 every time, so the bound is 133):
+  - `82384EC8` is a thunk (`b 0x82384090`); Ghidra's C is the target's body. Since today's frame scan stops at an
+    unconditional `b`, it was lifted frameless: its callee's frame overwrote the two locals it returns (a texture
+    descriptor's last words). `lift.py` now follows thunks to find the frame: 49 lifted functions changed, 9 of them
+    kept; their checks ran the old code, so they're kept out until the next round (`LIFT_STALE=<file>`).
+  - An interaction (no half bad alone) among 51, then 6: four thunks to kernel imports (`82426E38` is `b` to the
+    `KeQuerySystemTime` stub). Ghidra sees an import stub as an empty function, so the thunk was lifted as
+    `return param_r3;` and never called the import. `lift.py` rejects a thunk to an import (14 functions, 4 kept).
+    `BISECT_BASE=<file>` keeps a set on while bisecting another, for interactions.
+- After both: 6,559 kept; vinyl right (134); race start 13 s; `ab.sh 4`, no crash: kept 116.8,
+  115.8, 115.8, 116.4 (mean 116.2); plain 116.2, 113.2, 116.5, 117.4 (mean 115.8); race start 13 s in all eight.
+  **The 6.6% "gain" is gone: it was the broken functions skipping work.** A kept build faster than plain is a
+  symptom, not a result. The 6,475 set earlier today (119.7 against 115.7 in its clean rounds) had the same thunk
+  code, so its numbers are suspect too.
 
 ## 30 Nov: lifter fixes, two routes, a string-buffer bug
 
