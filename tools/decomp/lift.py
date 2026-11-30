@@ -183,6 +183,7 @@ def reg_write(cls, num, t, code):
 
 CTR_FROM = re.compile(r'^\s*(?:ctx\.)?ctr\.u64 = ctx\.r(\d+)\.u64;')
 LOADED_VIA = re.compile(r'^\s*ctx\.r(\d+)\.u64 = PPC_LOAD_U32\(ctx\.r(\d+)\.u32 \+ -?\d+\);')
+REG_READ = re.compile(r'ctx\.([rf])(\d+)\.')
 ARG_WRITE = re.compile(r'^\s*ctx\.([rf])(\d+)\.\w+\s*=[^=]')
 ARG_CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)|PPC_CALL_INDIRECT_FUNC|\b(__imp__(?!sub_)\w+)\(ctx, base\)')
 # Kernel imports a check's lifted run can follow (src/kernel/imports_rtl.cpp runs them against the overlay): lifted
@@ -212,12 +213,19 @@ def call_setup(body):
     written = {}  # argument register -> the line that last wrote it, since the last call
     last = {}  # the same for every register
     ctr = None
+    used = set()  # argument registers read by an instruction since they were last written
     for line in body.split('\n'):
         w = ARG_WRITE.match(line)
+        rhs = line[w.end() - 1:] if w else line
+        for k, n in REG_READ.findall(rhs):
+            r = arg_names(k, int(n))
+            if r and r in written:
+                used.add(r)
         if w:
             r = arg_names(w.group(1), int(w.group(2)))
             if r:
                 written[r] = line
+                used.discard(r)
             last[w.group(1) + w.group(2)] = line
         st = STACK_STORE.search(line)
         if st:
@@ -242,8 +250,17 @@ def call_setup(body):
                         break
                     regs.discard(r)
                     r = 'r' + ld.group(2)
+            if target == 'indirect':
+                # The compiler can't know a call through a pointer's callee, so it passes the declared arguments by
+                # the ABI: r3, r4, ... and f1, f2, ... without gaps. A register written for another instruction's use
+                # (li r10,0; stw r10,48(r31)) past a gap isn't one of them (218 functions were rejected over r10).
+                for k, first in (('r', 3), ('f', 1)):
+                    for r in sorted((x for x in regs if x[0] == k), key=lambda x: int(x[1:])):
+                        n = int(r[1:])
+                        if r in used and any('%s%d' % (k, i) not in regs for i in range(first, n)):
+                            regs.discard(r)
             out.setdefault(target, set()).update(regs | stack)
-            written, last, stack = {}, {}, set()
+            written, last, stack, used = {}, {}, set(), set()
             ctr = None
     return out
 
@@ -286,6 +303,8 @@ class Lifter:
     def rv(self, n):
         v = self.ex(n)
         if v[0] == 'r':
+            if v[2].kind == 'void' and not getattr(self, 'void_ok', False):
+                raise Reject('value of a call without a known return')
             return v[1], v[2]
         if v[0] == 'fn':  # a function as a value: its address
             return '0x%08Xu' % v[1], T('ptr', to=T('func'))
@@ -346,11 +365,15 @@ class Lifter:
         if isinstance(n, c_ast.Cast):
             t = type_of(n.to_type)
             if t.kind == 'void':
-                code, _ = self.rv(n.expr)
+                keep, self.void_ok = getattr(self, 'void_ok', False), True
+                try:
+                    code, _ = self.rv(n.expr)
+                finally:
+                    self.void_ok = keep
                 return ('r', '(void)(%s)' % code, t)
             if t.kind == 'float' and isinstance(n.expr, c_ast.FuncCall):
                 # (float)call(): what's in f1 is the float, whatever integer type Ghidra gave the callee's return
-                code, st = self.call(n.expr, None, as_float=True)[1:]
+                code, st = self.call(n.expr, T('float', 8), as_float=True)[1:]  # an indirect call has no known return: f1
                 return ('r', '%s(%s)' % (t.cpp(), code), t)
             if t.kind == 'int' and t.size == 8 and isinstance(n.expr, c_ast.ID):
                 # a 32-bit parameter used as 64 bits: the original's 64-bit instruction reads the whole register,
@@ -361,10 +384,17 @@ class Lifter:
                     w = 'ctx.r%d.u64' % self.vars[n.expr.name][2][1]
                 if w is not None:
                     return ('r', '%s(%s)' % (t.cpp(), w), t)
-            v = self.ex(n.expr)
-            if v[0] == 'fn':
-                return ('r', '0x%08Xu' % v[1], t)
-            code, st = self.rv(n.expr)
+            if isinstance(n.expr, c_ast.FuncCall) and t.kind in ('int', 'ptr'):
+                # (T)call() of a callee Ghidra calls void (or an indirect one): the caller reads r3. Before 30 Nov
+                # this read the block's last expression, the frame restore: the value was sp.
+                code, st = self.call(n.expr, t)[1:]
+                if st.kind == 'void':
+                    raise Reject('value of a call without a known return')
+            else:
+                v = self.ex(n.expr)
+                if v[0] == 'fn':
+                    return ('r', '0x%08Xu' % v[1], t)
+                code, st = self.rv(n.expr)
             if not t.scalar():
                 raise Reject('cast to ' + t.kind)
             if st.kind == 'float' and t.kind == 'ptr':
@@ -406,7 +436,14 @@ class Lifter:
             rt = T('int', size, False)
             return ('r', '%s(uint64_t(%s) >> %d)' % (rt.cpp(), code, 8 * (t.bytes() - off - size)), rt)
         if isinstance(n, c_ast.ExprList):
-            parts = [self.rv(e) for e in n.exprs]
+            keep = getattr(self, 'void_ok', False)
+            parts = []
+            for i, e in enumerate(n.exprs):
+                self.void_ok = keep or i < len(n.exprs) - 1  # all but the last are thrown away
+                try:
+                    parts.append(self.rv(e))
+                finally:
+                    self.void_ok = keep
             return ('r', '(' + ', '.join(p[0] for p in parts) + ')', parts[-1][1])
         raise Reject('expression ' + type(n).__name__)
 
@@ -502,6 +539,18 @@ class Lifter:
 
     def assign(self, n, statement):
         """(code, T) of an assignment"""
+        lv = n.lvalue
+        if (isinstance(lv, c_ast.ID) and lv.name.startswith('_') and n.op == '=' and lv.name[1:] in self.vars
+                and self.vars[lv.name[1:]][1] == 'guest'):
+            # Ghidra's _uStack00000020 = (longlong)x: a store wider than the variable it declared there (a varargs
+            # spill, 821E0368): the value's own size, at the variable's stack slot
+            addr = self.ex(c_ast.ID(lv.name[1:]))[1]
+            rc, rt = self.rv(n.rvalue)
+            if not rt.scalar() or rt.kind == 'bool' or rt.size not in (1, 2, 4, 8):
+                raise Reject('wide store of ' + rt.kind)
+            if statement:
+                return 'lift::Store<%s>(base, %s, %s(%s))' % (rt.cpp(), addr, rt.cpp(), rc), rt
+            raise Reject('wide store as a value')
         lhs = self.ex(n.lvalue)
         t = lhs[2]
         if lhs[0] not in ('var', 'mem') or not t.scalar():  # (registers read in place are 'r')
@@ -745,7 +794,11 @@ class Lifter:
         elif isinstance(n, c_ast.FuncCall):
             out.append(p + self.call(n, None)[1] + ';')
         elif isinstance(n, (c_ast.UnaryOp, c_ast.BinaryOp, c_ast.Cast, c_ast.ID, c_ast.ExprList, c_ast.TernaryOp)):
-            out.append(p + '(void)(' + self.rv(n)[0] + ');')
+            self.void_ok = isinstance(n, (c_ast.Cast, c_ast.ExprList))  # a value thrown away
+            try:
+                out.append(p + '(void)(' + self.rv(n)[0] + ');')
+            finally:
+                self.void_ok = False
         elif isinstance(n, c_ast.Return):
             self.ret_stmt(n, out, p)
         elif isinstance(n, c_ast.If):
@@ -890,6 +943,13 @@ class Lifter:
                 head.append('    const uint64_t w_%s = ctx.r%s.u64; (void)w_%s;' % (p.name, m.group(2), p.name))
                 self.wide[p.name] = 'w_' + p.name
         body = fn.body.block_items or []
+        # A stack struct whose address goes somewhere: Ghidra's C stores the field it addresses and keeps the next one in
+        # a variable (82508650 passes &local_10 and the callee reads local_c too). Once any stack local has its address
+        # taken (or is an array), every stack local lives in guest memory, where the original keeps it.
+        STK = re.compile(r'Stack\[(-?0x[0-9a-fA-F]+|-?\d+)\]')
+        all_guest = os.environ.get('LIFT_STACK_ALL', '1') != '0' and any(
+            isinstance(s, c_ast.Decl) and STK.match((locals_.get(s.name) or {}).get('storage', ''))
+            and (s.name in av.names or type_of(s.type).kind == 'array') for s in body)
         stmts = []
         for s in body:
             if isinstance(s, c_ast.Decl):
@@ -906,8 +966,8 @@ class Lifter:
                     continue
                 if s.name.startswith(('in_', 'unaff_', 'extraout_')):
                     raise Reject('register input')
-                if t.kind == 'array' or s.name in av.names:
-                    m = re.match(r'Stack\[(-?0x[0-9a-fA-F]+|-?\d+)\]', storage)
+                if t.kind == 'array' or s.name in av.names or (all_guest and STK.match(storage)):
+                    m = STK.match(storage)
                     if not m:
                         raise Reject('addressed local not on the stack')
                     self.vars[s.name] = (t, 'guest', int(m.group(1), 0))
@@ -968,6 +1028,10 @@ QUALIFIED = re.compile(r'[A-Za-z_~][\w~]*(?:::[A-Za-z_~][\w~]*)+')
 # (ghidra/ImportFm2Symbols.java), dead blocks dropped, switch tables we supplied, overlapping global names, and a
 # tail jump through a pointer written as a call (which it is, then a return), and parameters we set ourselves
 # (ghidra/ApplyParamsFm2.java, as custom storage).
+# Lifted functions a check run can't survive (the game dies without a log line), found with bisect.py's boot test:
+# 827FBCC8 only with the stack poisoned, even 0x100 bytes deep (30 Nov; its callees fill a buffer in its frame).
+CHECK_CRASHES = {'827FBCC8'}
+
 HARMLESS = re.compile(r'replaced with injection: fm2_saverest|Removing unreachable block|Switch is manually overridden'
                       r'|overlap smaller symbols|Treating indirect jump as call|Could not recover jumptable'
                       r'|Unknown calling convention')
@@ -1158,6 +1222,8 @@ def main(argv):
                 raise Reject('already replaced')
             if addr in unlogged:
                 raise Reject('hooks in its calls')
+            if f['addr'] in CHECK_CRASHES:
+                raise Reject('crashes a check run')
             c = f['c']
             if len(c) > 150000:  # 82750DE0, the 74 KB D3D function: too big for this lifter to finish
                 raise Reject('too big')
@@ -1191,6 +1257,10 @@ def main(argv):
             for w in o:
                 if w >> 16 == 0x9421:
                     frame = -(w & 0xFFFF) + 0x10000 if w & 0x8000 else 0
+                    break
+                # the function ended (blr, bctr, b) without a frame: a short one's 16 words run into the next
+                # function's prologue (1,457 lifted with a stranger's frame; 821E3F88 then tail-called with r1 128 low)
+                if w in (0x4E800020, 0x4E800420) or (w >> 26 == 18 and not w & 1):
                     break
             lifter = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
             lifter.extended = extended.get(addr, set())

@@ -335,9 +335,14 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         original(ctx, base);
         return;
     }
+    if (!LiftEnabled(s.address)) // bisecting: in a check run too, only the enabled ones are checked
+    {
+        original(ctx, base);
+        return;
+    }
     if (!LiftChecking())
     {
-        if (DecompOff() || !LiftEnabled(s.address))
+        if (DecompOff())
             original(ctx, base);
         else
         {

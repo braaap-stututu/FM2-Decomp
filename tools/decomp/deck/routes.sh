@@ -17,7 +17,9 @@ race7|150|--racenow=race=7,ai=1|
 drive5|150|--racenow=race=5|
 menus|240||menus
 options|240||options
-career|300||career'
+career|300||career
+trial|260||trial
+newcareer|200||newcareer'
 MODE=${1:-list}; shift || true
 if [ "$MODE" = list ]; then echo "$ROUTES"; exit 0; fi
 TAG=""; if [ "$MODE" = check ]; then TAG=$1; shift; fi
