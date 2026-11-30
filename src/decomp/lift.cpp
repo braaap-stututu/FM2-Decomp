@@ -372,6 +372,24 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
 #else
     static std::once_flag once;
     std::call_once(once, [] { std::thread(Writer).detach(); });
+    // A check that takes longer than FM2_LIFT_SLOW_MS (default 1000) is the last one for that function (what was
+    // judged still counts): on 30 Nov a boot stalled ~50 s in checks, and the routes' tours ran out of time.
+    struct SlowGuard
+    {
+        LiftStats& s;
+        std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        ~SlowGuard()
+        {
+            static const double limit = getenv("FM2_LIFT_SLOW_MS") ? atof(getenv("FM2_LIFT_SLOW_MS")) : 1000.0;
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (limit > 0 && ms > limit)
+            {
+                Log("lift: %08X check took %.0f ms (call %u): no more checks of it", s.address, ms, uint32_t(s.calls));
+                if (s.calls < 1024)
+                    s.calls = 1024;
+            }
+        }
+    } slowGuard{ s };
     const uint32_t sp = ctx.r1.u32;
     const PPCContext entry = ctx; // for the original's own run against an overlay (the twin)
     std::vector<Logged>* const outerLog = t_log; // the check this one is inside, if any
