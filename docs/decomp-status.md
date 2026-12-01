@@ -20,6 +20,11 @@ A kept build faster than plain is a bug until shown otherwise.
 **Every kept set from 30 Nov (round 34) to 1 Dec 11:30 (commit 4cfd5a1, 7,181) drew car shadows as white glows**
 (`825D0100`, below). Nothing checked shadows then; `raceshot` does now.
 
+**Priority (the user, 1 Dec): physics and handling first.** Physics call tree (`tools/decomp/physics_cov.py`, from the
+car, tyre, brake, physics-world and AI-car classes): 1,094 functions, 837 ran, 228 kept (21%). Choose routes and lifter
+work by what they add there: driving routes with other cars, tracks, assists off, damage on, longer AI races (more
+branches); the virtual calls that drop arguments; report the physics figure with the kept count each round.
+
 Next, by expected yield:
 
 1. (Done 1 Dec: the 49 thunks the frame fix changed were checked in round 35; `LIFT_STALE` is no longer needed.)
