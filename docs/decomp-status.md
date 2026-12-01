@@ -6,9 +6,9 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 
 ## Start here (next session)
 
-State on 1 Dec (04:30): **6,622 kept, fourteen routes (four on a career profile), 14,246 lifted.**
-`build/deck-tu-kept` (from `out/lift` = `out/lift-kept36`) starts the race in 13 s like plain, draws the vinyl editor
-right (134), and races at the plain build's frame rate (114.8 against 115.0 fps).
+State on 1 Dec (07:20): **7,131 kept, fourteen routes (four on a career profile, one through a career race), 14,475
+lifted.** `build/deck-tu-kept` (from `out/lift` = `out/lift-kept37`) starts the race in 13 s like plain, draws the
+vinyl editor right, and races at the plain build's frame rate (115.8 against 115.1 fps).
 
 **New gate, use it:** the kept build passed race start and frame rate on 30 Nov while drawing no vinyl shapes in the
 paint editor (below). A screen the checks don't judge can still be wrong: after changing the kept set, also run
@@ -18,10 +18,10 @@ over several menus (the frozen-grid benchmark of the ReGPU work, not on this bas
 Next, by expected yield:
 
 1. (Done 1 Dec: the 49 thunks the frame fix changed were checked in round 35; `LIFT_STALE` is no longer needed.)
-2. **The 2,672 functions that pass but have a branch no route ran** (the biggest limiter): more routes. A career race
-   ignores the tour's input (the car stays on the grid, START doesn't pause; not looked into), so a route can't drive
-   one yet. Find out why (the race's input path, `imports_xam.cpp` tour) and add a career race with results.
-3. **"call drops an argument" (922 on 1 Dec, 1,070 before the live-in fix)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
+2. **The 3,081 functions that pass but have a branch no route ran** (the biggest limiter): more routes. (A career
+   race doesn't ignore input: it opens on a Starting Grid menu, see 1 Dec.) Next: a career race finished on the
+   track (the results of a race run to the end, money, a level-up), a second car, the replay of a career race.
+3. **"call drops an argument" (945 on 1 Dec, 1,070 before the live-in fix)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
    call-site prototypes in Ghidra (the vtable slot's signature), not more lifter rules.
 4. **The functions that differ** (513 on 30 Nov: memory 196, too much written 143, a register a caller reads 88,
    escaped 45, return 28, stack 13) and Ghidra's own mistakes among them (first agent queue, plan Phase 2): e.g.
@@ -43,9 +43,9 @@ After changing the kept set: rebuild `build/deck-tu-kept`, run `tools/decomp/dec
 else running, the Deck shares 15 W between CPU and GPU). A new symptom: bisect it (`tools/decomp/deck/bisect.py`),
 profile it (`profile.sh`, `profile_cmp.py`); README "On the Steam Deck".
 
-Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept36` (the 6,622
-kept), `out/lift-kept35` (6,566, 1 Dec, before the live-in fix), `out/lift-kept34` (6,559), `out/lift-kept32` (6,475, before the career routes), `out/lift-kept31` (6,181, 29 Nov), `out/lift-all8` (all 14,246 lifted
-after the live-in fix, with `out/lift-info6`), `out/lift-all7` (14,113, with the thunk fixes; `out/lift-all6` = the set the career checks ran, before them), `out/lift-info5`
+Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept37` (the 7,131
+kept), `out/lift-kept36` (6,622), `out/lift-kept35` (6,566, 1 Dec, before the live-in fix), `out/lift-kept34` (6,559), `out/lift-kept32` (6,475, before the career routes), `out/lift-kept31` (6,181, 29 Nov), `out/lift-all9` (all 14,475 lifted,
+with `out/lift-info7`: 18,587 functions), `out/lift-all8` (14,246 after the live-in fix, `out/lift-info6`), `out/lift-all7` (14,113, with the thunk fixes; `out/lift-all6` = the set the career checks ran, before them), `out/lift-info5`
 (LiftInfo for the 18,268 functions the fourteen routes ran; `stale-thunks.txt`), `out/check_<route>_a|_b.tsv` (the 28
 runs of 30 Nov), the career profile `TU-career` in the prefix (backup `~/fm2-profiles-backup/TU-career`),
 `out/check-29nov-late/` (the 16 of 29 Nov), `out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in
@@ -65,6 +65,16 @@ runs of 30 Nov), the career profile `TU-career` in the prefix (backup `~/fm2-pro
 - **Round 36** (check set `out/lift-all8`, 14 routes x 2): 6,622 kept (of 9,396 that passed; 2,774 have a branch no
   route ran); race start 13 s; vinyl 134; `ab.sh 4`: kept 115.2, 110.8, 116.7, 116.3 (mean 114.8), plain 115.3,
   112.5, 115.8, 116.3 (mean 115.0); race start 13 s in all eight.
+- **A career race doesn't ignore the tour's input.** It opens on a Starting Grid menu (Start Race, Load Setup, Tune
+  Car, ...) over the track; the 30 Nov tour stopped there, where the throttle and START do nothing. With A on Start
+  Race: the countdown, the drive, START pauses, Quit Race > Yes ("Finish Race?") gives Race Results (every car DNF),
+  Continue. `cevent` now does all of that: 16,829 functions ran on it (15,303 before), 319 for the first time on any
+  route (18,587 in all, `out/lift-info7`).
+- **Round 37** (check set `out/lift-all9`, 14,475 lifted): 7,131 kept (of 10,212 that passed; 3,081 have a branch
+  no route ran): the career race's checks passed 509 more. Race start 13 s; vinyl 135 (the shape drawn, by eye: the
+  bound is the stick's timing, not exactly 134 every time). `ab.sh 4`: kept 110.0, 116.8, 105.5, 116.4, plain 116.4,
+  114.3, 117.7, 117.2; again: kept 116.9, 116.7, 115.7, 114.0 (mean 115.8), plain 115.0, 114.6, 117.2, 113.6 (mean
+  115.1). Two slow kept runs in the first, none in the second (round 36 had one at 110.8): watch.
 
 ## 30 Nov (late): career routes, a vinyl editor drawing nothing, thunks
 
