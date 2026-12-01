@@ -9,7 +9,13 @@ a step where neither half is bad on its own prints INTERACTION. One step = one g
 it has drawn fewer than that many frames after that many seconds (30 Nov: a check build stuck at frame 501).
 'tourshot <tour file>:<profile>:<x0,y0,x1,y1>:<min>' = runs the tour (on a copy of that profile) until its first
 WAIT:60 step, takes a screenshot, and is bad when the mean brightness of that box is under <min> (30 Nov: the vinyl
-editor's shape not drawn in a kept build; door box 450,240,610,360, min 70; PIL from the regpu distrobox)."""
+editor's shape not drawn in a kept build; door box 450,240,610,360, min 70; PIL from the regpu distrobox).
+'racefreeze <seconds>:<frames>' = the kept build's --racenow AI race is bad when it has drawn fewer than that many
+frames after that many seconds (1 Dec: frozen 13 s into the race; 40:4000).
+'raceshot <seconds>:<x0,y0,x1,y1>:<max>' = a screenshot of that race that many seconds in is bad when the box is
+brighter than <max> (1 Dec: white glows instead of car shadows; 32:480,640,800,710:50).
+'racefps <t0>:<t1>:<frames>' = that race is bad when it draws more than that many frames from t0 to t1 s (1 Dec: a kept
+build 10% faster than plain; 30:60:<plain + 4%>)."""
 import os, re, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 exe, listfile, test, arg = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None
@@ -35,6 +41,45 @@ def bad(addrs, tag):
         n = got[-1] if got else 0
         b = n < int(frames)
         print('%-16s n=%-5d frame %d at %s s -> %s' % (tag, len(addrs), n, secs, 'BAD' if b else 'ok'), flush=True)
+        return b
+    if test == 'racefreeze':
+        # the kept build's --racenow AI race: bad when it has drawn fewer than <frames> frames after <seconds> (1 Dec:
+        # a kept build froze 13 s into the race, at frame ~2,800; a good one is past 3,500 at 40 s)
+        secs, frames = (arg or '40:3500').split(':')
+        out = subprocess.run([os.path.join(HERE, 'route.sh'), exe, secs, 'none', '--racenow=race=0,ai=1'], env=env, capture_output=True, text=True).stdout
+        got = [int(x) for x in re.findall(r'"frame": (\d+)', out)]
+        n = got[-1] if got else 0
+        b = n < int(frames)
+        print('%-16s n=%-5d frame %d at %s s -> %s' % (tag, len(addrs), n, secs, 'BAD' if b else 'ok'), flush=True)
+        return b
+    if test == 'raceshot':
+        # the kept build's --racenow AI race, a screenshot <seconds> in: bad when the box's mean brightness is over <max>
+        # (1 Dec: white glows under the cars instead of their shadows; under the player's car 480,640,800,710: 15-18
+        # right, 80-182 wrong; 32:480,640,800,710:50)
+        secs, box, most = arg.split(':')
+        run = subprocess.Popen([os.path.join(HERE, 'route.sh'), exe, str(int(secs) + 15), 'none', '--racenow=race=0,ai=1'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import time
+        time.sleep(int(secs) + 1)
+        png = os.path.join(tmp, tag + '.png'); ctl = os.path.join(HERE, '../../fm2ctl.py')
+        subprocess.run(['python3', '-I', ctl, 'shot', png], capture_output=True)
+        subprocess.run(['python3', '-I', ctl, 'quit'], capture_output=True); run.wait()
+        x0, y0, x1, y1 = map(int, box.split(','))
+        code = ('from PIL import Image; im = Image.open(%r).convert("L").crop((%d, %d, %d, %d)); '
+                'print(sum(im.getdata()) / im.width / im.height)' % (png, x0, y0, x1, y1))
+        out = subprocess.run(['distrobox', 'enter', 'regpu', '--', 'python3', '-I', '-c', code], capture_output=True, text=True).stdout
+        v = float(out.split()[-1]) if out.split() else 999.0
+        b = v > float(most)
+        print('%-16s n=%-5d brightness %.0f -> %s' % (tag, len(addrs), v, 'BAD' if b else 'ok'), flush=True)
+        return b
+    if test == 'racefps':
+        # the kept build's --racenow AI race: bad when it draws more than <frames> frames from <t0> to <t1> s (1 Dec: a
+        # kept build ~10% faster than plain, so something skipped work; plain ~3,480 from 30 to 60 s)
+        t0, t1, most = arg.split(':')
+        out = subprocess.run([os.path.join(HERE, 'route.sh'), exe, t1, 'none', '--racenow=race=0,ai=1'], env=dict(env, ROUTE_STEP='5'), capture_output=True, text=True).stdout
+        fr = {int(t): int(f) for t, f in re.findall(r'^(\d+) s: .*?"frame": (\d+)', out, re.M)}
+        n = fr.get(int(t1), 0) - fr.get(int(t0), 0)
+        b = n > int(most) or n <= 0
+        print('%-16s n=%-5d frames %d from %s to %s s -> %s' % (tag, len(addrs), n, t0, t1, 'BAD' if b else 'ok'), flush=True)
         return b
     if test == 'tourshot':
         tourfile, profile, box, least = arg.split(':')

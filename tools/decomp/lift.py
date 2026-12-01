@@ -716,6 +716,13 @@ class Lifter:
         if dropped:
             raise Reject('call drops an argument the original passes: %s to %s' % (
                 ' '.join(sorted(dropped, key=lambda r: (r[0], int(r[1:])))), key if isinstance(key, str) else '%08X' % key))
+        # an argument Ghidra typed 32-bit computed from a 64-bit constant: the upper half is lost (825D0100 built a
+        # 64-bit register mask from 0x8000000000000000 and passed it as an int; its checks passed, and every car's
+        # shadow was drawn as a white glow, 1 Dec, bisect.py raceshot)
+        for st in sets:
+            m = re.match(r'ctx\.r\d+\.u64 = uint64_t\(int64_t\(int32_t\((.*)\)\)\);$', st)
+            if m and re.search(r'0x[0-9a-fA-F]{9,}', m.group(1)):
+                raise Reject('a 64-bit value passed as a 32-bit argument')
         frame_in = 'ctx.r1.u32 = uint32_t(sp - %d); ' % self.frame if self.frame else ''
         frame_out = ' ctx.r1.u32 = sp;' if self.frame else ''
         body = '%s %s%s;%s' % (' '.join(sets), frame_in, how, frame_out)
@@ -1031,6 +1038,11 @@ QUALIFIED = re.compile(r'[A-Za-z_~][\w~]*(?:::[A-Za-z_~][\w~]*)+')
 # Lifted functions a check run can't survive (the game dies without a log line), found with bisect.py's boot test:
 # 827FBCC8 only with the stack poisoned, even 0x100 bytes deep (30 Nov; its callees fill a buffer in its frame).
 CHECK_CRASHES = {'827FBCC8'}
+# Pass their checks but break a kept build (found with bisect.py): 8252E0F0 froze the AI race 13 s in (1 Dec,
+# racefreeze; a loop over 4x3 calls, its checks raced with other threads, so they can't judge it)
+# and 8252B4B0..8252C340 (8252BEB0 found, the 8 together clear it) made the AI race 10% faster than the original (1 Dec,
+# bisect.py racefps 30:120: 10,200 frames against ~9,000): skipped work. Same module; some of their checks raced too.
+KEPT_BAD = {'8252E0F0', '8252B4B0', '8252BB20', '8252BE28', '8252BEB0', '8252BF20', '8252BF68', '8252C330', '8252C340'}
 # `buf[0] = buf;`: Ghidra's reading of MSVC std::string's "short string? use the inline buffer" choice. The original
 # keeps the chosen pointer in a register; this writes it over the string's first 4 characters. Checks miss it when
 # only non-matching names reach it: 824494A8 (CCompressedVolume::vf37, a _stricmp) passed 20 check runs, then hung
@@ -1233,6 +1245,8 @@ def main(argv):
                 raise Reject('hooks in its calls')
             if f['addr'] in CHECK_CRASHES:
                 raise Reject('crashes a check run')
+            if f['addr'] in KEPT_BAD:
+                raise Reject('breaks a kept build (KEPT_BAD)')
             c = f['c']
             if SELF_POINTER.search(c):
                 raise Reject('Ghidra stores a string buffer pointer into the buffer')

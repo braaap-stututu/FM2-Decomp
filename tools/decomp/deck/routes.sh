@@ -13,10 +13,10 @@ PROFILES="${FM2_PREFIX:-$HOME/.local/share/fm2-regpu/prefix}/pfx/drive_c/users/s
 tour() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import checks_routes; print(checks_routes.ROUTES[sys.argv[2]])' "$HERE/../fx" "$1"; }
 # name | seconds (a tour quits by itself before that) | fm2 arguments | tour name | profile copied to TU-run (TU)
 ROUTES='title|70||
-race|150|--racenow=race=0,ai=1|
-race3|150|--racenow=race=3,ai=1|
-race7|150|--racenow=race=7,ai=1|
-drive5|150|--racenow=race=5|
+race|330|--racenow=race=0,ai=1|
+race3|330|--racenow=race=3,ai=1|
+race7|330|--racenow=race=7,ai=1|
+drive5|330|--racenow=race=5|
 menus|300||menus
 options|240||options
 career|300||career
@@ -42,6 +42,9 @@ echo "$ROUTES" | while IFS='|' read -r name secs args tourname base; do
   if [ "$MODE" = cov ]; then
     "$HERE/route.sh" "$D/build/deck-tu-cov/fm2.exe" "$secs" "cov_$name" $args < /dev/null | grep -v "large read" | tail -6
   else
+    # --racenow runs: no nested checks. With them the check build's race load deadlocks (every loader thread waits
+    # on an event, 1 Dec), so those check runs never reached the race: 12 of 749 race-only functions checked, 542 now
+    case "$args" in --racenow*) export FM2_LIFT_NESTED=0 ;; *) unset FM2_LIFT_NESTED ;; esac
     "$HERE/check.sh" "$secs" "$name$TAG" $args < /dev/null | tail -8
   fi
 done

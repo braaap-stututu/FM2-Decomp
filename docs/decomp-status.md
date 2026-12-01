@@ -1,30 +1,29 @@
 # FM2 decomp: status
 
-Last updated 2026-12-01, midday (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
+Last updated 2026-12-01, evening (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
 that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the background is
 [decomp-research.md](decomp-research.md).
 
 ## Start here (next session)
 
-State on 1 Dec (11:30): **7,181 kept, fifteen routes (five on career profiles, one a whole career race), 14,620
-lifted.** `build/deck-tu-kept` (from `out/lift` = `out/lift-kept38c`, kept over rounds 37 and 38's checks) starts
-the race in 13 s like plain, draws the vinyl editor right, and races at the plain build's frame rate (115.6 against
-115.9 fps).
+State on 1 Dec (19:15): **7,649 kept, fifteen routes, 14,617 lifted.** `build/deck-tu-kept` (from `out/lift` =
+`out/lift-kept39d`, kept over rounds 37-39's 88 check runs) starts the race in 13 s like plain, doesn't freeze in it,
+draws car shadows and the vinyl editor right, and races at the plain build's frame rate (114.3 against 115.5 fps).
 
-**Check first (found 1 Dec, not yet looked at):** the race routes' check runs (`race`, `race3`, `race7`, `drive5`:
-`--racenow`, 150 s) call only 9,257 of the 12,290 lifted functions the same route runs in coverage, and 12 of the
-749 that only a race runs; the same in every round since 29 Nov. The check build probably doesn't reach the race in
-150 s. Look with screenshots (`fm2ctl shot` during a `check.sh` run); if so, longer limits or a `TITLE`-like wait.
+**Gates after changing the kept set (all of them; 1 Dec showed each one catching something the others passed):**
+`racestart.sh` (~13 s); `bisect.py <kept exe> <empty file> <test>` with `BISECT_BASE=<kept list>` for each of
+`racefreeze 40:4000` (frames at 40 s; a freeze stops near 2,800), `raceshot 32:480,640,800,710:50` (the shadow under
+the player's car: 15-18 right, 80-180 a white glow), `racefps 30:120:9500` (plain ~8,900-9,450; a kept build that
+skips work draws 10,000+), `tourshot <cpaint tour>:TU-career:450,240,610,360:133` (the vinyl shape); then `ab.sh 4`.
+A kept build faster than plain is a bug until shown otherwise.
 
-**New gate, use it:** the kept build passed race start and frame rate on 30 Nov while drawing no vinyl shapes in the
-paint editor (below). A screen the checks don't judge can still be wrong: after changing the kept set, also run
-`bisect.py ... tourshot` once on the full kept list (one run; "the whole set is fine" = pass). Better: a pixel gate
-over several menus (the frozen-grid benchmark of the ReGPU work, not on this base).
+**Every kept set from 30 Nov (round 34) to 1 Dec 11:30 (commit 4cfd5a1, 7,181) drew car shadows as white glows**
+(`825D0100`, below). Nothing checked shadows then; `raceshot` does now.
 
 Next, by expected yield:
 
 1. (Done 1 Dec: the 49 thunks the frame fix changed were checked in round 35; `LIFT_STALE` is no longer needed.)
-2. **The 3,109 functions that pass but have a branch no route ran** (the biggest limiter): more routes. (A career
+2. **The 3,455 functions that pass but have a branch no route ran** (the biggest limiter): more routes. (A career
    race doesn't ignore input: it opens on a Starting Grid menu, see 1 Dec.) Next: a career race finished on the
    track (the results of a race run to the end, money, a level-up), a second car, the replay of a career race.
 3. **"call drops an argument" (950 on 1 Dec, 1,070 before the live-in fix)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
@@ -49,8 +48,8 @@ After changing the kept set: rebuild `build/deck-tu-kept`, run `tools/decomp/dec
 else running, the Deck shares 15 W between CPU and GPU). A new symptom: bisect it (`tools/decomp/deck/bisect.py`),
 profile it (`profile.sh`, `profile_cmp.py`); README "On the Steam Deck".
 
-Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept38c` (the 7,181
-kept), `out/lift-kept38` (6,649, round 38 alone), `out/lift-kept37` (7,131), `out/lift-kept36` (6,622), `out/lift-kept35` (6,566, 1 Dec, before the live-in fix), `out/lift-kept34` (6,559), `out/lift-kept32` (6,475, before the career routes), `out/lift-kept31` (6,181, 29 Nov), `out/lift-all10` (all 14,620 lifted,
+Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept39d` (the 7,649
+kept), `out/lift-kept38c` (7,181, with the shadow bug), `out/lift-kept38` (6,649, round 38 alone), `out/lift-kept37` (7,131), `out/lift-kept36` (6,622), `out/lift-kept35` (6,566, 1 Dec, before the live-in fix), `out/lift-kept34` (6,559), `out/lift-kept32` (6,475, before the career routes), `out/lift-kept31` (6,181, 29 Nov), `out/lift-all11` (all 14,617 lifted, after the 64-bit argument rule), `out/lift-all10` (14,620,
 with `out/lift-info8`: 18,758 functions), `out/lift-all9` (14,475, `out/lift-info7`), `out/lift-all8` (14,246 after the live-in fix, `out/lift-info6`), `out/lift-all7` (14,113, with the thunk fixes; `out/lift-all6` = the set the career checks ran, before them), `out/lift-info5`
 (LiftInfo for the 18,268 functions the fourteen routes ran; `stale-thunks.txt`), `out/check_<route>_a|_b.tsv` (the 28
 runs of 30 Nov), the career profile `TU-career` in the prefix (backup `~/fm2-profiles-backup/TU-career`),
@@ -99,6 +98,27 @@ runs of 30 Nov), the career profile `TU-career` in the prefix (backup `~/fm2-pro
   and `lift-all10` kept out (`LIFT_STALE`, `tools/decomp/funcdiff.py`): **7,181**. Race start 13 s; vinyl 134;
   `ab.sh 4`: kept 115.8, 115.4, 117.3, 113.7 (mean 115.6), plain 117.1, 112.9, 117.0, 116.7 (mean 115.9). An
   Exhibition race route would bring the Arcade race code back into the checks.
+
+## 1 Dec (afternoon): race checks that never raced, a freeze, white shadows, a 10% "gain"
+
+- **The race routes' check runs never reached the race** (every round since 29 Nov): `fm2ctl threads` showed every
+  loader thread waiting on an event, with nested checks on. With `FM2_LIFT_NESTED=0` the check build reaches the race
+  (~180 s in): 542 of the 749 race-only lifted functions checked instead of 12. `routes.sh` turns nested checks off for
+  `--racenow` runs and gives them 330 s. Why nested checks deadlock that load is not known.
+- **Round 39** (`out/lift-all10`; keep over rounds 37-39, 88 runs, `LIFT_STALE` for the 145 changed since round 37):
+  7,659 kept. Race start and vinyl fine, but `ab.sh` showed no frames: the race froze 13 s in. `bisect.py racefreeze`
+  (new) over the 536 new ones (`BISECT_BASE` = the 7,181): `8252E0F0`, a loop over 4x3 calls whose checks raced with
+  other threads. `lift.py` `KEPT_BAD`.
+- Then 7,658 kept, racing 11.6% faster than plain. Screenshots: every car's shadow a white glow, and the race playing
+  out differently. `bisect.py raceshot` (new): not in the new functions at all, but in the 7,181 base: **`825D0100`**
+  builds a 64-bit register mask from `0x8000000000000000` and passes it as an `int` (Ghidra's type): the upper half is
+  lost. Its checks passed (the callee ran as the original in both runs). `lift.py` rejects "a 64-bit value passed as a
+  32-bit argument" (only that function, of all lifted).
+- Still 9.8% faster. `bisect.py racefps` (new, frames from 30 to 120 s): `8252BEB0`, with the step before it clearer
+  for its group of 8 (`8252B4B0`..`8252C340`, the same module as `8252E0F0`): all 8 into `KEPT_BAD`. Then: **7,649**,
+  every gate right, 114.3 against 115.5 fps (kept 113.8, 115.7, 111.4, 116.2; plain 113.2, 117.1, 116.7, 115.1).
+- Watch: 379 kept functions had at least one raced check (36 of the 535 new); both culprits here were among them. A
+  rule "raced = not kept" would drop all 379; not done, the gates found these two.
 
 ## 30 Nov (late): career routes, a vinyl editor drawing nothing, thunks
 
