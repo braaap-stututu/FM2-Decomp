@@ -1,14 +1,20 @@
 # FM2 decomp: status
 
-Last updated 2026-12-01, early morning (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
+Last updated 2026-12-01, midday (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
 that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the background is
 [decomp-research.md](decomp-research.md).
 
 ## Start here (next session)
 
-State on 1 Dec (07:20): **7,131 kept, fourteen routes (four on a career profile, one through a career race), 14,475
-lifted.** `build/deck-tu-kept` (from `out/lift` = `out/lift-kept37`) starts the race in 13 s like plain, draws the
-vinyl editor right, and races at the plain build's frame rate (115.8 against 115.1 fps).
+State on 1 Dec (11:30): **7,181 kept, fifteen routes (five on career profiles, one a whole career race), 14,620
+lifted.** `build/deck-tu-kept` (from `out/lift` = `out/lift-kept38c`, kept over rounds 37 and 38's checks) starts
+the race in 13 s like plain, draws the vinyl editor right, and races at the plain build's frame rate (115.6 against
+115.9 fps).
+
+**Check first (found 1 Dec, not yet looked at):** the race routes' check runs (`race`, `race3`, `race7`, `drive5`:
+`--racenow`, 150 s) call only 9,257 of the 12,290 lifted functions the same route runs in coverage, and 12 of the
+749 that only a race runs; the same in every round since 29 Nov. The check build probably doesn't reach the race in
+150 s. Look with screenshots (`fm2ctl shot` during a `check.sh` run); if so, longer limits or a `TITLE`-like wait.
 
 **New gate, use it:** the kept build passed race start and frame rate on 30 Nov while drawing no vinyl shapes in the
 paint editor (below). A screen the checks don't judge can still be wrong: after changing the kept set, also run
@@ -18,10 +24,10 @@ over several menus (the frozen-grid benchmark of the ReGPU work, not on this bas
 Next, by expected yield:
 
 1. (Done 1 Dec: the 49 thunks the frame fix changed were checked in round 35; `LIFT_STALE` is no longer needed.)
-2. **The 3,081 functions that pass but have a branch no route ran** (the biggest limiter): more routes. (A career
+2. **The 3,109 functions that pass but have a branch no route ran** (the biggest limiter): more routes. (A career
    race doesn't ignore input: it opens on a Starting Grid menu, see 1 Dec.) Next: a career race finished on the
    track (the results of a race run to the end, money, a level-up), a second car, the replay of a career race.
-3. **"call drops an argument" (945 on 1 Dec, 1,070 before the live-in fix)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
+3. **"call drops an argument" (950 on 1 Dec, 1,070 before the live-in fix)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
    call-site prototypes in Ghidra (the vtable slot's signature), not more lifter rules.
 4. **The functions that differ** (513 on 30 Nov: memory 196, too much written 143, a register a caller reads 88,
    escaped 45, return 28, stack 13) and Ghidra's own mistakes among them (first agent queue, plan Phase 2): e.g.
@@ -43,9 +49,9 @@ After changing the kept set: rebuild `build/deck-tu-kept`, run `tools/decomp/dec
 else running, the Deck shares 15 W between CPU and GPU). A new symptom: bisect it (`tools/decomp/deck/bisect.py`),
 profile it (`profile.sh`, `profile_cmp.py`); README "On the Steam Deck".
 
-Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept37` (the 7,131
-kept), `out/lift-kept36` (6,622), `out/lift-kept35` (6,566, 1 Dec, before the live-in fix), `out/lift-kept34` (6,559), `out/lift-kept32` (6,475, before the career routes), `out/lift-kept31` (6,181, 29 Nov), `out/lift-all9` (all 14,475 lifted,
-with `out/lift-info7`: 18,587 functions), `out/lift-all8` (14,246 after the live-in fix, `out/lift-info6`), `out/lift-all7` (14,113, with the thunk fixes; `out/lift-all6` = the set the career checks ran, before them), `out/lift-info5`
+Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept38c` (the 7,181
+kept), `out/lift-kept38` (6,649, round 38 alone), `out/lift-kept37` (7,131), `out/lift-kept36` (6,622), `out/lift-kept35` (6,566, 1 Dec, before the live-in fix), `out/lift-kept34` (6,559), `out/lift-kept32` (6,475, before the career routes), `out/lift-kept31` (6,181, 29 Nov), `out/lift-all10` (all 14,620 lifted,
+with `out/lift-info8`: 18,758 functions), `out/lift-all9` (14,475, `out/lift-info7`), `out/lift-all8` (14,246 after the live-in fix, `out/lift-info6`), `out/lift-all7` (14,113, with the thunk fixes; `out/lift-all6` = the set the career checks ran, before them), `out/lift-info5`
 (LiftInfo for the 18,268 functions the fourteen routes ran; `stale-thunks.txt`), `out/check_<route>_a|_b.tsv` (the 28
 runs of 30 Nov), the career profile `TU-career` in the prefix (backup `~/fm2-profiles-backup/TU-career`),
 `out/check-29nov-late/` (the 16 of 29 Nov), `out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in
@@ -75,6 +81,24 @@ runs of 30 Nov), the career profile `TU-career` in the prefix (backup `~/fm2-pro
   bound is the stick's timing, not exactly 134 every time). `ab.sh 4`: kept 110.0, 116.8, 105.5, 116.4, plain 116.4,
   114.3, 117.7, 117.2; again: kept 116.9, 116.7, 115.7, 114.0 (mean 115.8), plain 115.0, 114.6, 117.2, 113.6 (mean
   115.1). Two slow kept runs in the first, none in the second (round 36 had one at 110.8): watch.
+- **A whole career race: `crace`** (profile `TU-career2`). Hire Driver is only on the Starting Grid menu once the
+  profile has raced against free AI drivers (`Flows/CareerCircuitRace.xml`: `AIHistory`). Made once by hand: a mod
+  (`Documents/fm2/mods/_hireall`, now off: a leading `_` skips it) listed every free driver; the hired J. Davis
+  finished a career race 3rd; that save is `TU-career2` (backup `~/fm2-profiles-backup/TU-career2`). The route uses
+  the real menu: Hire Driver, the AI races 2 laps, Race Results, the Winnings tabs (the hired driver's cut), the save,
+  Quick Status. 171 functions ran for the first time (18,758 in all).
+- **The check build lost the career routes' presses.** It shows the title late and loads the profile for ~35 s
+  ("Saving Game Data..."); presses then were lost, and the career routes' check runs ended up in Arcade (an
+  Exhibition race at Nissan Speedway) while their coverage runs, on the fast build, went to the career. New tour step
+  `TITLE` (`imports_xam.cpp`): A until the game opens the profile's saves, then 35 s; nine routes start with it.
+  Route limits raised. Also: `build/deck-tu` (the plain build `ab.sh` compares against) was from 28 Nov: its
+  hashed-names step called `py` literally (`CMakeLists.txt`, now `${FM2_PYTHON}`); rebuilt.
+- **Round 38** (`out/lift-all10`, 15 routes x 2): 6,649 kept, 540 fewer: those were checked only by round 37's
+  `cevent` runs, the ones that wandered into an Exhibition race. Those checks are still valid (the code didn't change),
+  so the keep went over both rounds' 58 runs, with the 145 functions whose lifted code changed between `lift-all9`
+  and `lift-all10` kept out (`LIFT_STALE`, `tools/decomp/funcdiff.py`): **7,181**. Race start 13 s; vinyl 134;
+  `ab.sh 4`: kept 115.8, 115.4, 117.3, 113.7 (mean 115.6), plain 117.1, 112.9, 117.0, 116.7 (mean 115.9). An
+  Exhibition race route would bring the Arcade race code back into the checks.
 
 ## 30 Nov (late): career routes, a vinyl editor drawing nothing, thunks
 

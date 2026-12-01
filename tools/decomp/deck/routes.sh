@@ -5,7 +5,8 @@
 #   routes.sh list
 # Without route names: all of them. Menu tours (FM2_TOUR, the button routes of fx/checks_routes.py) play on a copy
 # of the TU profile (TU-run), since a run killed while the game saves loses the save. The career routes start from
-# TU-career, a TU copy with a career (made by hand on 30 Nov; back it up, the routes need it).
+# TU-career, a TU copy with a career (made by hand on 30 Nov; back it up, the routes need it); crace from TU-career2
+# (TU-career after one career race a hired driver finished, 1 Dec; backup ~/fm2-profiles-backup).
 set -u
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"; D="$(cd "$HERE/../../.." && pwd)"
 PROFILES="${FM2_PREFIX:-$HOME/.local/share/fm2-regpu/prefix}/pfx/drive_c/users/steamuser/Documents/fm2/profiles"
@@ -16,15 +17,16 @@ race|150|--racenow=race=0,ai=1|
 race3|150|--racenow=race=3,ai=1|
 race7|150|--racenow=race=7,ai=1|
 drive5|150|--racenow=race=5|
-menus|240||menus
+menus|300||menus
 options|240||options
 career|300||career
-trial|260||trial
-newcareer|200||newcareer
-cgarage|300||cgarage|TU-career
-cupgrade|300||cupgrade|TU-career
-cpaint|300||cpaint|TU-career
-cevent|300||cevent|TU-career'
+trial|320||trial
+newcareer|260||newcareer
+cgarage|360||cgarage|TU-career
+cupgrade|360||cupgrade|TU-career
+cpaint|360||cpaint|TU-career
+cevent|360||cevent|TU-career
+crace|640||crace|TU-career2'
 MODE=${1:-list}; shift || true
 if [ "$MODE" = list ]; then echo "$ROUTES"; exit 0; fi
 TAG=""; if [ "$MODE" = check ]; then TAG=$1; shift; fi

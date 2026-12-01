@@ -166,7 +166,7 @@ list(APPEND FM2_SOURCES "${FM2_GENERATED}/smaa_cs.h")
 if(FM2_TITLE_UPDATE)
     # Native replacements for the game's HashedName start-up constants, found in your own image (src/decomp/hashed_names.cpp).
     add_custom_command(OUTPUT "${FM2_GENERATED}/hashed_names.cpp"
-        COMMAND py -3 -I "${CMAKE_SOURCE_DIR}/tools/decomp/gen_hashed_names.py" "${FM2_TU_DIR}/image.bin"
+        COMMAND ${FM2_PYTHON} -I "${CMAKE_SOURCE_DIR}/tools/decomp/gen_hashed_names.py" "${FM2_TU_DIR}/image.bin"
                 "${FM2_PPC_DIR}/ppc_func_mapping.cpp" "${FM2_GENERATED}/hashed_names.cpp"
         DEPENDS "${FM2_TU_DIR}/image.bin" "${FM2_PPC_DIR}/ppc_func_mapping.cpp" "${CMAKE_SOURCE_DIR}/tools/decomp/gen_hashed_names.py"
         COMMENT "Finding the HashedName constants")

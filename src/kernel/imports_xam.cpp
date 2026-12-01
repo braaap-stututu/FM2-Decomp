@@ -889,6 +889,9 @@ bool ReadDevice(uint32_t user, PadState& s)
     return connected;
 }
 
+// The player's own saves opened (XamContentCreate, not shared/DLC): the tour's TITLE step waits for it.
+static std::atomic<int> g_profileContentOpens{ 0 };
+
 // Returns false if nothing is connected for this user.
 bool ReadPad(uint32_t user, PadState& s)
 {
@@ -956,7 +959,7 @@ bool ReadPad(uint32_t user, PadState& s)
         // FM2_TOUR=<steps>: hands-off route through the menus and races (shader tour).
         // Steps (comma separated): a button name (A, B, X, Y, START, BACK, UP, DOWN, LEFT,
         // RIGHT, LB, RB), "WAIT:<seconds>", "IDLE" (wait until the renderer has no compile
-        // running; at least 2 s), "CAPTURE" (dump the next frame and wait for it), "RT:<seconds>" (hold the right trigger), "STEER:<seconds>" (throttle,
+        // running; at least 2 s), "TITLE" (A on the title screen until the profile opens, then 35 s for it to load), "CAPTURE" (dump the next frame and wait for it), "RT:<seconds>" (hold the right trigger), "STEER:<seconds>" (throttle,
         // steering right then left), "RACE:<seconds>"
         // (the benchmark: the right trigger held, A tapped every 2 s for the first 10 s in case a slow
         // PC was still loading when the race start was pressed, measured from 12 s), "QUIT" (save
@@ -1040,6 +1043,24 @@ bool ReadPad(uint32_t user, PadState& s)
                 else if (step == "IDLE")
                 {
                     advance = elapsed >= 2.0 && RendererCompileIdle();
+                }
+                else if (step == "TITLE")
+                {
+                    // The title screen: A tapped every 2.5 s until the game opens the profile's saves, then 35 s
+                    // for the load ("Saving Game Data..."): a slow build (the lifted check build) shows the title
+                    // late and loads the profile for ~35 s, and fixed waits lost presses there (1 Dec).
+                    static double openedAt = -1;
+                    if (g_profileContentOpens.load() == 0)
+                    {
+                        if (fmod(elapsed, 2.5) < 0.3)
+                            s.buttons |= XINPUT_GAMEPAD_A;
+                    }
+                    else if (openedAt < 0)
+                    {
+                        openedAt = elapsed;
+                        Log("tour: profile opened %.1f s into TITLE", elapsed);
+                    }
+                    advance = openedAt >= 0 && elapsed - openedAt >= 35.0;
                 }
                 else if (step == "CAPTURE")
                 {
@@ -1340,6 +1361,8 @@ GUEST_EXPORT(XamContentCreateEx)
                                       : "\\Device\\Content\\" + dir.parent_path().filename().string() + "\\" + fileName;
     VfsAddLink(root + ":", device);
     Log("content: %s: -> %s", root.c_str(), dir.string().c_str());
+    if (!shared)
+        g_profileContentOpens++; // the tour's TITLE step: the profile is loading
     StoreIfNonNull(ctx.r7.u32, existed ? 2 : 1); // XCONTENT_OPENED_EXISTING : XCONTENT_CREATED_NEW
     // The license mask of a downloadable package: titles skip content that is not licensed. All bits
     // are set: the header's mask (<package>.license, tools/stfs.py) depends on how and where the
