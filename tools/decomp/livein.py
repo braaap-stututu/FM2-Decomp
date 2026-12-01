@@ -34,6 +34,9 @@ ALL = (1 << 21) - 1
 INTS = (1 << 8) - 1  # r3-r10
 REG = re.compile(r'\bctx\.([rf])(\d+)\.')
 WRITE = re.compile(r'^\s*ctx\.([rf])(\d+)\.\w+\s*=[^=]')
+# `mr r8,r8` / `or r8,r8,r8`: a no-op (the compiler's padding or a priority hint), not a read: 8242A730 (the heap free)
+# has one, which made r8 an input of every function that frees memory, and 53 calls "drop" it (30 Nov)
+SELF_MOVE = re.compile(r'^(?:mr\.? (r\d+),\1|or\.? (r\d+),\2,\2)\s*$')
 CALL = re.compile(r'\b(sub_[0-9A-F]{8}|__imp__\w+)\(ctx, base\)')
 
 
@@ -59,10 +62,13 @@ def parse(body):
             labels[m.group(1)] = len(instrs)
             continue
         if s.startswith('// '):
-            cur = {'reads': 0, 'writes': 0, 'calls': [], 'gotos': [], 'ends': False, 'cond': False, 'indirect': False}
+            cur = {'reads': 0, 'writes': 0, 'calls': [], 'gotos': [], 'ends': False, 'cond': False, 'indirect': False,
+                   'nop': bool(SELF_MOVE.match(s[3:]))}
             instrs.append(cur)
             continue
         if cur is None or not s:
+            continue
+        if cur['nop']:
             continue
         w = WRITE.match(s)
         rhs = s.split('=', 1)[1] if w else s
@@ -212,7 +218,9 @@ def main():
         if not changed:
             break
     out = os.path.join(ROOT, 'out', 'decomp', 'livein.json')
-    json.dump({'%08X' % a: names(v) for a, v in summary.items()}, open(out, 'w'))
+    # every function, those that read nothing too: lift.py takes a missing one as reading r3-r10 (825DF928, whose only
+    # input was the self-move's r8, then "dropped" r3-r10 at 68 call sites)
+    json.dump({'%08X' % a: names(summary.get(a, 0)) for a in funcs}, open(out, 'w'))
     # for ghidra/ApplyParamsFm2.java
     with open(os.path.join(ROOT, 'out', 'decomp', 'livein.txt'), 'w') as f:
         for a, v in sorted(summary.items()):

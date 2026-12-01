@@ -1,14 +1,14 @@
 # FM2 decomp: status
 
-Last updated 2026-11-30, evening (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
+Last updated 2026-12-01, early morning (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
 that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the background is
 [decomp-research.md](decomp-research.md).
 
 ## Start here (next session)
 
-State at the end of 30 Nov (late): **6,559 kept, fourteen routes (four on a career profile), 14,113 lifted.**
-`build/deck-tu-kept` (from `out/lift` = `out/lift-kept34`) starts the race in 13 s like plain, draws the vinyl editor
-right, and races at the plain build's frame rate (116.2 against 115.8 fps). Nothing is running.
+State on 1 Dec (04:30): **6,622 kept, fourteen routes (four on a career profile), 14,246 lifted.**
+`build/deck-tu-kept` (from `out/lift` = `out/lift-kept36`) starts the race in 13 s like plain, draws the vinyl editor
+right (134), and races at the plain build's frame rate (114.8 against 115.0 fps).
 
 **New gate, use it:** the kept build passed race start and frame rate on 30 Nov while drawing no vinyl shapes in the
 paint editor (below). A screen the checks don't judge can still be wrong: after changing the kept set, also run
@@ -17,12 +17,11 @@ over several menus (the frozen-grid benchmark of the ReGPU work, not on this bas
 
 Next, by expected yield:
 
-1. **Check the 49 thunks the frame fix changed** (`out/lift-info5/stale-thunks.txt`, kept out with `LIFT_STALE`):
-   the next check round covers them; drop `LIFT_STALE` then.
+1. (Done 1 Dec: the 49 thunks the frame fix changed were checked in round 35; `LIFT_STALE` is no longer needed.)
 2. **The 2,672 functions that pass but have a branch no route ran** (the biggest limiter): more routes. A career race
    ignores the tour's input (the car stays on the grid, START doesn't pause; not looked into), so a route can't drive
    one yet. Find out why (the race's input path, `imports_xam.cpp` tour) and add a career race with results.
-3. **"call drops an argument" (1,070)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
+3. **"call drops an argument" (922 on 1 Dec, 1,070 before the live-in fix)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
    call-site prototypes in Ghidra (the vtable slot's signature), not more lifter rules.
 4. **The functions that differ** (513 on 30 Nov: memory 196, too much written 143, a register a caller reads 88,
    escaped 45, return 28, stack 13) and Ghidra's own mistakes among them (first agent queue, plan Phase 2): e.g.
@@ -44,13 +43,28 @@ After changing the kept set: rebuild `build/deck-tu-kept`, run `tools/decomp/dec
 else running, the Deck shares 15 W between CPU and GPU). A new symptom: bisect it (`tools/decomp/deck/bisect.py`),
 profile it (`profile.sh`, `profile_cmp.py`); README "On the Steam Deck".
 
-Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept34` (the 6,559
-kept), `out/lift-kept32` (6,475, before the career routes), `out/lift-kept31` (6,181, 29 Nov), `out/lift-all7` (all
-14,113 lifted, with the thunk fixes; `out/lift-all6` = the set the career checks ran, before them), `out/lift-info5`
+Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept36` (the 6,622
+kept), `out/lift-kept35` (6,566, 1 Dec, before the live-in fix), `out/lift-kept34` (6,559), `out/lift-kept32` (6,475, before the career routes), `out/lift-kept31` (6,181, 29 Nov), `out/lift-all8` (all 14,246 lifted
+after the live-in fix, with `out/lift-info6`), `out/lift-all7` (14,113, with the thunk fixes; `out/lift-all6` = the set the career checks ran, before them), `out/lift-info5`
 (LiftInfo for the 18,268 functions the fourteen routes ran; `stale-thunks.txt`), `out/check_<route>_a|_b.tsv` (the 28
 runs of 30 Nov), the career profile `TU-career` in the prefix (backup `~/fm2-profiles-backup/TU-career`),
 `out/check-29nov-late/` (the 16 of 29 Nov), `out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in
 `~/fm2-ghidra`.
+
+## 1 Dec: thunks rechecked, a no-op that looked like an argument
+
+- **Round 35** (check set `out/lift-all7`, all fourteen routes x 2, the thunks' new code included): 6,566 kept; race
+  start 13 s; vinyl 134; `ab.sh 4`: kept 114.7, 115.7, 115.6, 115.5 (mean 115.4), plain 118.0, 117.2, 116.4, 118.0
+  (mean 117.4). Kept 1.7% slower in that run, not faster; the next round's numbers (below) are even.
+- **`livein.py`: `mr r8,r8` is not a read.** `8242A730` (the heap free) has one (`or r8,r8,r8`, padding or a priority
+  hint), so r8 looked like an input of every function that frees memory and 53 calls "dropped" it. Self-moves are now
+  no-ops. And `livein.json` now lists every function, those that read no register too: `lift.py` takes a missing one
+  as reading r3-r10 (`825DF928`, whose only input was that r8, then "dropped" r3-r10 at 68 call sites). The new
+  `livein.txt` went into Ghidra (`ApplyParamsFm2.java`: 33,322 functions), then LiftInfo again (`out/lift-info6`):
+  14,246 lifted (was 14,113), "call drops an argument" 922 (was 1,070).
+- **Round 36** (check set `out/lift-all8`, 14 routes x 2): 6,622 kept (of 9,396 that passed; 2,774 have a branch no
+  route ran); race start 13 s; vinyl 134; `ab.sh 4`: kept 115.2, 110.8, 116.7, 116.3 (mean 114.8), plain 115.3,
+  112.5, 115.8, 116.3 (mean 115.0); race start 13 s in all eight.
 
 ## 30 Nov (late): career routes, a vinyl editor drawing nothing, thunks
 
