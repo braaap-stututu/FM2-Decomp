@@ -27,7 +27,8 @@ Next, by expected yield:
    racefps and `ab.sh` right (113.8 against 113.9 fps), but its vinyl shape came out yellow, pale yellow, then nearly
    white (tourshot 107, 129, 133; 7,649 gives 134-136). The 82 new functions on the 7,649 base give 136, and round 40
    drops 45 of the 7,649. The colour is picked by holding a stick for a fixed time, so it may follow the menu's frame
-   rate rather than a bug: pick the colour with D-pad presses in the tour, then judge round 40 again.
+   rate rather than a bug, but the plain build gave 134 twice in a row (1 Dec 23:00), so more likely a real,
+   intermittent one: bisect it with each step run twice (or 3x), the 45 dropped functions and the 82 new ones together.
 3. **The 3,455 functions that pass but have a branch no route ran** (the biggest limiter): more routes. (A career
    race doesn't ignore input: it opens on a Starting Grid menu, see 1 Dec.) Next: a career race finished on the
    track (the results of a race run to the end, money, a level-up), a second car, the replay of a career race.
