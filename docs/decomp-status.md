@@ -1,6 +1,6 @@
 # FM2 decomp: status
 
-Last updated 2026-12-01, evening (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
+Last updated 2026-12-01, late evening (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
 that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the background is
 [decomp-research.md](decomp-research.md).
 
@@ -23,19 +23,24 @@ A kept build faster than plain is a bug until shown otherwise.
 Next, by expected yield:
 
 1. (Done 1 Dec: the 49 thunks the frame fix changed were checked in round 35; `LIFT_STALE` is no longer needed.)
-2. **The 3,455 functions that pass but have a branch no route ran** (the biggest limiter): more routes. (A career
+2. **Round 40 is unjudged** (`out/lift-kept40`, 7,686, sixteen routes with `exhib`): race start, freeze, shadows,
+   racefps and `ab.sh` right (113.8 against 113.9 fps), but its vinyl shape came out yellow, pale yellow, then nearly
+   white (tourshot 107, 129, 133; 7,649 gives 134-136). The 82 new functions on the 7,649 base give 136, and round 40
+   drops 45 of the 7,649. The colour is picked by holding a stick for a fixed time, so it may follow the menu's frame
+   rate rather than a bug: pick the colour with D-pad presses in the tour, then judge round 40 again.
+3. **The 3,455 functions that pass but have a branch no route ran** (the biggest limiter): more routes. (A career
    race doesn't ignore input: it opens on a Starting Grid menu, see 1 Dec.) Next: a career race finished on the
    track (the results of a race run to the end, money, a level-up), a second car, the replay of a career race.
-3. **"call drops an argument" (950 on 1 Dec, 1,070 before the live-in fix)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
+4. **"call drops an argument" (950 on 1 Dec, 1,070 before the live-in fix)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
    call-site prototypes in Ghidra (the vtable slot's signature), not more lifter rules.
-4. **The functions that differ** (513 on 30 Nov: memory 196, too much written 143, a register a caller reads 88,
+5. **The functions that differ** (513 on 30 Nov: memory 196, too much written 143, a register a caller reads 88,
    escaped 45, return 28, stack 13) and Ghidra's own mistakes among them (first agent queue, plan Phase 2): e.g.
    `82596E08` truncates a 64-bit constant, `8277C820` is decompiled wrongly, the string-buffer idiom below.
-5. **`82425C28`/`82425C38` with their neighbours** drew the vinyl grey together with two import thunks (now rejected);
+6. **`82425C28`/`82425C38` with their neighbours** drew the vinyl grey together with two import thunks (now rejected);
    alone they pass. Watch with the tourshot test.
-6. **Why `827FBCC8` crashes a check run with the stack poisoned** (any depth; its callees fill a buffer in its frame).
+7. **Why `827FBCC8` crashes a check run with the stack poisoned** (any depth; its callees fill a buffer in its frame).
    Excluded for now (`CHECK_CRASHES` in `lift.py`).
-7. Watch: one kept race start of 26 s in 14 runs on 30 Nov (plain 0 in 10); none since.
+8. Watch: one kept race start of 26 s in 14 runs on 30 Nov (plain 0 in 10); none since.
 
 **Before a new check round:** `out/lift` holds the kept set; `build/deck-tu-lift` and `build/deck-tu-kept` both
 compile whatever is in `out/lift`. Swap the full set in first (`rm -rf out/lift && cp -a out/lift-all7 out/lift`),
@@ -98,6 +103,17 @@ runs of 30 Nov), the career profile `TU-career` in the prefix (backup `~/fm2-pro
   and `lift-all10` kept out (`LIFT_STALE`, `tools/decomp/funcdiff.py`): **7,181**. Race start 13 s; vinyl 134;
   `ab.sh 4`: kept 115.8, 115.4, 117.3, 113.7 (mean 115.6), plain 117.1, 112.9, 117.0, 116.7 (mean 115.9). An
   Exhibition race route would bring the Arcade race code back into the checks.
+
+## 1 Dec (evening): an Exhibition route, round 40
+
+- **`exhib`**: Arcade > Exhibition, Tsukuba, C class, the Eclipse, assists, the grid, a drive, pause, Quit Race, Race
+  Results, Continue (`TU-career`). Only 16 functions new to every route (18,774 in all).
+- **`funcdiff.py` listed new functions as changed**: the 145 `LIFT_STALE` kept out in rounds 38c and 39 were all
+  `crace`'s new functions, not changed ones. It lists only changed functions now.
+- **Round 40** (`out/lift-all12`, 16 routes; keep over rounds 38-40): 7,686; see Start here, item 2. Not taken: the
+  committed set stays 7,649.
+- `cp -a` of a lift set into `out/lift` keeps the files' old times, so ninja may not rebuild them: touch them after
+  copying (the round script does; round 39's check build was fine, its checks saw 12,721 lifted functions).
 
 ## 1 Dec (afternoon): race checks that never raced, a freeze, white shadows, a 10% "gain"
 

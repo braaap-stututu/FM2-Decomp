@@ -1,4 +1,4 @@
-# tools/decomp/funcdiff.py: functions whose lifted body differs between two lift sets: <dirA> <dirB> prints the addresses (and the new ones in B), for LIFT_STALE
+# tools/decomp/funcdiff.py: functions whose lifted body differs between two lift sets: <dirA> <dirB> prints the addresses (not the new ones in B: they have no older checks), for LIFT_STALE
 import sys, glob, re, os
 def bodies(d):
     out = {}
@@ -13,5 +13,5 @@ def bodies(d):
     return {k: ''.join(v) for k, v in out.items()}
 a, b = bodies(sys.argv[1]), bodies(sys.argv[2])
 for k in sorted(b):
-    if a.get(k) != b[k]:
+    if k in a and a[k] != b[k]:  # new ones have no older checks to go stale
         print(k)
