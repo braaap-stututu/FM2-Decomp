@@ -1329,10 +1329,18 @@ def main(argv):
             keep = {}
             failed, covered, branches, judged = set(), collections.Counter(), {}, collections.Counter()
             void_r3 = set()  # void by Ghidra, and r3 came back different from the original's
+            # LIFT_STALE=<file>: addresses whose lifted code changed since some of these checks ran. With LIFT_STALE_IN
+            # (comma-separated path prefixes: the older rounds' files) only those files' lines for them are ignored, so
+            # checks of the new code still count; without it the addresses aren't kept at all (the 30 Nov use)
+            stale = set(open(os.environ['LIFT_STALE']).read().split()) if os.environ.get('LIFT_STALE') else set()
+            stale_in = [x for x in os.environ.get('LIFT_STALE_IN', '').split(',') if x]
             for path in args.pop(0).split(','):
+                old = any(path.startswith(x) for x in stale_in)
                 for line in open(path):
                     f = line.rstrip('\n').split('\t')
                     if f[0] == 'address' or int(f[1]) == 0:
+                        continue
+                    if old and f[0] in stale:
                         continue
                     if int(f[2]):
                         failed.add(f[0])
@@ -1343,9 +1351,8 @@ def main(argv):
                     if len(f) > 6:
                         branches[f[0]] = int(f[5])
                         covered[f[0]] |= int(f[6], 16)
-            # LIFT_STALE=<file>: addresses whose lifted code changed since those checks ran (30 Nov: the 49 thunks
-            # whose frame the thunk fix changed); not kept until a check of the new code
-            stale = set(open(os.environ['LIFT_STALE']).read().split()) if os.environ.get('LIFT_STALE') else set()
+            if stale_in:
+                stale = set()  # (handled per file above)
             for a in list(keep):
                 if a in failed or judged[a] <= 0 or a in stale:
                     del keep[a]
