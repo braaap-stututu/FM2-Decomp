@@ -32,7 +32,9 @@ cupgrade|360||cupgrade|TU-career
 cpaint|360||cpaint|TU-career
 cevent|360||cevent|TU-career
 crace|640||crace|TU-career2
-exhib|360||exhib|TU-career'
+exhib|360||exhib|TU-career
+exA|420||exA|TU-career
+exB|420||exB|TU-career'
 MODE=${1:-list}; shift || true
 if [ "$MODE" = list ]; then echo "$ROUTES"; exit 0; fi
 TAG=""; if [ "$MODE" = check ]; then TAG=$1; shift; fi
