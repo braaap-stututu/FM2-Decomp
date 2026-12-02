@@ -1,20 +1,22 @@
 # FM2 decomp: status
 
-Last updated 2026-12-01, late evening (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
+Last updated 2026-12-02, evening (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
 that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the background is
 [decomp-research.md](decomp-research.md).
 
 ## Start here (next session)
 
-State on 1 Dec (19:15): **7,649 kept, fifteen routes, 14,617 lifted.** `build/deck-tu-kept` (from `out/lift` =
-`out/lift-kept39d`, kept over rounds 37-39's 88 check runs) starts the race in 13 s like plain, doesn't freeze in it,
-draws car shadows and the vinyl editor right, and races at the plain build's frame rate (114.3 against 115.5 fps).
+State on 2 Dec (20:30): **7,767 kept, 21 routes, 15,315 lifted; physics tree 245 of 1,094 kept** (837 run on some
+route). `build/deck-tu-kept` (from `out/lift` = `out/lift-kept46`, kept over rounds 43-46's 164 check runs) passes
+every gate below: race start 13 s, vinyl drawn, no freeze, shadows right, racefps 9,496, `ab.sh` kept 116.1 against
+plain 115.4.
 
 **Gates after changing the kept set (all of them; 1 Dec showed each one catching something the others passed):**
 `racestart.sh` (~13 s); `bisect.py <kept exe> <empty file> <test>` with `BISECT_BASE=<kept list>` for each of
 `racefreeze 40:4000` (frames at 40 s; a freeze stops near 2,800), `raceshot 32:480,640,800,710:50` (the shadow under
-the player's car: 15-18 right, 80-180 a white glow), `racefps 30:120:9500` (plain ~8,900-9,450; a kept build that
-skips work draws 10,000+), `tourshot <cpaint tour>:TU-career:450,240,610,360:133` (the vinyl shape); then `ab.sh 4`.
+the player's car: 15-18 right, 80-180 a white glow), `racefps 30:120:9800` (plain ~8,900-9,500; a kept build that
+skips work draws 10,000+), `tourshot <cpaint tour>:TU-career:450,240,610,360:70` (the vinyl shape: none 16, grey 33-55;
+its colour drifts with frame pacing, 96-136, since the tour picks it by holding a stick); then `ab.sh 4`.
 A kept build faster than plain is a bug until shown otherwise.
 
 **Every kept set from 30 Nov (round 34) to 1 Dec 11:30 (commit 4cfd5a1, 7,181) drew car shadows as white glows**
@@ -25,32 +27,33 @@ car, tyre, brake, physics-world and AI-car classes): 1,094 functions, 837 ran, 2
 work by what they add there: driving routes with other cars, tracks, assists off, damage on, longer AI races (more
 branches); the virtual calls that drop arguments; report the physics figure with the kept count each round.
 
-Next, by expected yield:
+Next, by expected yield (physics first; where the 1,094 physics functions are lost: never ran ~257, lifted with a
+branch no check ran ~190, differ ~89, not lifted ~300 for various reasons):
 
-1. (Done 1 Dec: the 49 thunks the frame fix changed were checked in round 35; `LIFT_STALE` is no longer needed.)
-2. **Round 40 is unjudged** (`out/lift-kept40`, 7,686, sixteen routes with `exhib`): race start, freeze, shadows,
-   racefps and `ab.sh` right (113.8 against 113.9 fps), but its vinyl shape came out yellow, pale yellow, then nearly
-   white (tourshot 107, 129, 133; 7,649 gives 134-136). The 82 new functions on the 7,649 base give 136, and round 40
-   drops 45 of the 7,649. The colour is picked by holding a stick for a fixed time, so it may follow the menu's frame
-   rate rather than a bug, but the plain build gave 134 twice in a row (1 Dec 23:00), so more likely a real,
-   intermittent one: bisect it with each step run twice (or 3x), the 45 dropped functions and the 82 new ones together.
-3. **The 3,455 functions that pass but have a branch no route ran** (the biggest limiter): more routes. (A career
-   race doesn't ignore input: it opens on a Starting Grid menu, see 1 Dec.) Next: a career race finished on the
-   track (the results of a race run to the end, money, a level-up), a second car, the replay of a career race.
-4. **"call drops an argument" (950 on 1 Dec, 1,070 before the live-in fix)**: mostly virtual calls Ghidra decompiles with no arguments at all. Needs
-   call-site prototypes in Ghidra (the vtable slot's signature), not more lifter rules.
-5. **The functions that differ** (513 on 30 Nov: memory 196, too much written 143, a register a caller reads 88,
-   escaped 45, return 28, stack 13) and Ghidra's own mistakes among them (first agent queue, plan Phase 2): e.g.
-   `82596E08` truncates a 64-bit constant, `8277C820` is decompiled wrongly, the string-buffer idiom below.
-6. **`82425C28`/`82425C38` with their neighbours** drew the vinyl grey together with two import thunks (now rejected);
-   alone they pass. Watch with the tourshot test.
-7. **Why `827FBCC8` crashes a check run with the stack poisoned** (any depth; its callees fill a buffer in its frame).
+1. **Single-precision rounding.** 44 of the 89 physics functions that differ have float code. XenonRecomp computes
+   `fmadds` as `float(a*b + c)` in double (two roundings: double, then float); Ghidra's C writes float arithmetic,
+   rounded to float at each step, and a folded `fmuls`+`fadds` looks the same as `fmadds`. Matching it needs the
+   instructions behind each expression (the recompiled code has them, in order), not just Ghidra's C.
+2. **Branches no check ran** (3,555 overall). A call before the untested branch is the usual reason a function can't
+   bail to the original there (2,500 of them). Routes that drive differently help (exA/exB brake, reverse, spin);
+   a speculative mode (run lifted against an overlay, fall back to the original on an unchecked branch) would cover
+   the rest at a run-time cost.
+3. **Float arguments of indirect calls** (82 functions still drop f-registers at a virtual call): `callsites.py` does
+   integer arguments only; how the language allots float arguments next to integer ones needs settling first.
+4. Round 40's vinyl colours were the stick-timing drift (see the gates), not a bug: it can be judged again.
+
+
+
+5. **The functions that differ** overall (and Ghidra's own mistakes among them, plan Phase 2): e.g. `82596E08`
+   truncates a 64-bit constant, `8277C820` is decompiled wrongly.
+6. **Why `827FBCC8` crashes a check run with the stack poisoned** (any depth; its callees fill a buffer in its frame).
    Excluded for now (`CHECK_CRASHES` in `lift.py`).
-8. Watch: one kept race start of 26 s in 14 runs on 30 Nov (plain 0 in 10); none since.
+7. Why nested checks deadlock a race-now load, and why checks during it stall it (worked around: `FM2_LIFT_NESTED=0`,
+   `FM2_LIFT_CHECK_DELAY=40`).
 
 **Before a new check round:** `out/lift` holds the kept set; `build/deck-tu-lift` and `build/deck-tu-kept` both
-compile whatever is in `out/lift`. Swap the full set in first (`rm -rf out/lift && cp -a out/lift-all7 out/lift`),
-build `build/deck-tu-lift`, `routes.sh check _a` and `_b`, `lift.py --keep` (README), then rebuild the kept build.
+compile whatever is in `out/lift`. Swap the full set in first (`rm -rf out/lift && cp -a out/lift-all14 out/lift && touch out/lift/*.cpp`: cp -a keeps
+old times, and ninja then skips them), build `build/deck-tu-lift`, `routes.sh check _a` and `_b`, `lift.py --keep` (README), then rebuild the kept build.
 A check build stalls about 50 s on the title screen (frames stop near 260 until ~60 s): that is normal, it was the
 same on 29 Nov.
 
@@ -59,13 +62,14 @@ After changing the kept set: rebuild `build/deck-tu-kept`, run `tools/decomp/dec
 else running, the Deck shares 15 W between CPU and GPU). A new symptom: bisect it (`tools/decomp/deck/bisect.py`),
 profile it (`profile.sh`, `profile_cmp.py`); README "On the Steam Deck".
 
-Local state the repository doesn't hold (never committed: the game's code): `out/lift` and `out/lift-kept39d` (the 7,649
-kept), `out/lift-kept38c` (7,181, with the shadow bug), `out/lift-kept38` (6,649, round 38 alone), `out/lift-kept37` (7,131), `out/lift-kept36` (6,622), `out/lift-kept35` (6,566, 1 Dec, before the live-in fix), `out/lift-kept34` (6,559), `out/lift-kept32` (6,475, before the career routes), `out/lift-kept31` (6,181, 29 Nov), `out/lift-all11` (all 14,617 lifted, after the 64-bit argument rule), `out/lift-all10` (14,620,
-with `out/lift-info8`: 18,758 functions), `out/lift-all9` (14,475, `out/lift-info7`), `out/lift-all8` (14,246 after the live-in fix, `out/lift-info6`), `out/lift-all7` (14,113, with the thunk fixes; `out/lift-all6` = the set the career checks ran, before them), `out/lift-info5`
-(LiftInfo for the 18,268 functions the fourteen routes ran; `stale-thunks.txt`), `out/check_<route>_a|_b.tsv` (the 28
-runs of 30 Nov), the career profile `TU-career` in the prefix (backup `~/fm2-profiles-backup/TU-career`),
-`out/check-29nov-late/` (the 16 of 29 Nov), `out/cov_<route>.tsv`, `out/decomp/`, and the Ghidra project in
-`~/fm2-ghidra`.
+Local state the repository doesn't hold (never committed: the game's code): `out/lift` = `out/lift-kept46` (the 7,767
+kept), `out/lift-kept41`/`43`/`44`/`45` (7,697 / 7,734 / 7,759 / 7,762), `out/lift-kept39d` (7,649, before the vector
+rules: has the 8 latent vector-argument bugs), `out/lift-all14` (all 15,315 lifted: vector code, call-site overrides),
+`out/lift-all12` (14,620), `out/lift-info10` (LiftInfo for the 18,774 functions the routes ran, the 949 with overrides
+decompiled again), `out/check_*` and `out/check-before<round>/` (each round's runs), `out/decomp/` (symbols, livein,
+`vlivein.json`/`vliveout.json`/`vwrites.json`, `callsites.txt`), the profiles `TU-career`/`TU-career2` (backups
+`~/fm2-profiles-backup`), and the Ghidra project in `~/fm2-ghidra` (call-site overrides applied; the copy before them:
+`~/fm2-ghidra/FM2-before-calloverrides`).
 
 ## 1 Dec: thunks rechecked, a no-op that looked like an argument
 
@@ -109,6 +113,19 @@ runs of 30 Nov), the career profile `TU-career` in the prefix (backup `~/fm2-pro
   and `lift-all10` kept out (`LIFT_STALE`, `tools/decomp/funcdiff.py`): **7,181**. Race start 13 s; vinyl 134;
   `ab.sh 4`: kept 115.8, 115.4, 117.3, 113.7 (mean 115.6), plain 117.1, 112.9, 117.0, 116.7 (mean 115.9). An
   Exhibition race route would bring the Arcade race code back into the checks.
+
+## 2 Dec (day): race checks that reach the race, braking routes, rounds 43-46
+
+- **Race-now check runs stalled on the loading screen** more the more functions the load checked (round 40: 3 of 4
+  race routes raced; round 43: 1 of 6). `FM2_LIFT_CHECK_DELAY=<s>` (`lift.cpp`): a check run runs the originals only
+  until then; `routes.sh` sets 40 for `--racenow` routes: every race route has raced since (7 of 7). The load's own
+  functions are checked by the menu routes. (`FM2_RACENOW_WAIT=150` made it worse; reverted.)
+- **Menu-launched handling routes** `exA` (Exhibition race 1, assists off, manual gears) and `exB` (race 2, assists
+  off), both with rough driving; a new tour step `LT:<s>` (brake; reverse once stopped), used by both from round 46.
+- Rounds (all on `lift-all14`): 43: 7,734 (physics 241); 44: 7,759 (239); 45: 7,762 (243); 46: **7,767 (245)**.
+  The kept count barely moves now: what's left needs new branches (above) or lifter work.
+- The vinyl test's colour drift: 82490CA8 (bisected from a lilac shape) is instruction for instruction the original;
+  the plain build lands on white every time, kept builds on yellow or lilac some of the time. Bound back to 70.
 
 ## 2 Dec (night): physics first: vector code, virtual calls' arguments, handling routes
 
