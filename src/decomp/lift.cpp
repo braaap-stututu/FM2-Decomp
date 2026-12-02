@@ -340,6 +340,19 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         original(ctx, base);
         return;
     }
+    // FM2_LIFT_CHECK_DELAY=<seconds>: a check run runs everything as the original until then (2 Dec: race-now check runs
+    // stalled on the loading screen more often the more functions were checked during the load; their point is the
+    // race, and the load's functions are checked by the menu routes)
+    if (LiftChecking())
+    {
+        static const double delay = getenv("FM2_LIFT_CHECK_DELAY") ? atof(getenv("FM2_LIFT_CHECK_DELAY")) : 0;
+        static const auto t0 = std::chrono::steady_clock::now();
+        if (delay > 0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < delay)
+        {
+            original(ctx, base);
+            return;
+        }
+    }
     if (!LiftChecking())
     {
         if (DecompOff())

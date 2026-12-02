@@ -54,7 +54,9 @@ echo "$ROUTES" | while IFS='|' read -r name secs args tourname base; do
     # on an event, 1 Dec), so those check runs never reached the race: 12 of 749 race-only functions checked, 542 now
     # (Some race-now check runs still stay on the loading screen for good: 4 of 7 race routes in one pass, 7 of 7 in the
     # next with FM2_RACENOW_WAIT=150, so not that. Every thread in an ordinary wait; not understood, 2 Dec.)
-    case "$args" in --racenow*) export FM2_LIFT_NESTED=0 ;; *) unset FM2_LIFT_NESTED ;; esac
+    # and no checks until 40 s after boot (FM2_LIFT_CHECK_DELAY, lift.cpp): the more functions the load checked, the
+    # more often it stalled (1 of 6 race routes raced in round 43, 3 of 4 in round 40)
+    case "$args" in --racenow*) export FM2_LIFT_NESTED=0 FM2_LIFT_CHECK_DELAY=40 ;; *) unset FM2_LIFT_NESTED FM2_LIFT_CHECK_DELAY ;; esac
     "$HERE/check.sh" "$secs" "$name$TAG" $args < /dev/null | tail -8
   fi
 done
