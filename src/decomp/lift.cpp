@@ -373,7 +373,11 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     const uint64_t all = s.branches >= 64 ? ~0ull : (1ull << s.branches) - 1;
     // (and a function whose lifted runs keep reaching imports isn't run lifted again: each costs a whole shadow run)
     static const uint32_t maxUnchecked = getenv("FM2_LIFT_UNCHECKED") ? uint32_t(atoi(getenv("FM2_LIFT_UNCHECKED"))) : 16;
-    if ((s.calls >= 64 && (s.covered & all) == all) || s.calls >= 1024 || s.big || s.escaped || s.unchecked >= maxUnchecked)
+    // FM2_LIFT_MAX_CALLS (default 1,024): the race routes raise it, since a function run every frame reaches 1,024
+    // calls seconds into a race and a branch that first runs later (a spin, a wall) was never checked (2 Dec: 95 of 213
+    // physics functions with an unchecked branch had hit the cap)
+    static const uint32_t maxCalls = getenv("FM2_LIFT_MAX_CALLS") ? uint32_t(atoi(getenv("FM2_LIFT_MAX_CALLS"))) : 1024;
+    if ((s.calls >= 64 && (s.covered & all) == all) || s.calls >= maxCalls || s.big || s.escaped || s.unchecked >= maxUnchecked)
     {
         original(ctx, base);
         return;
@@ -398,8 +402,9 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
             if (limit > 0 && ms > limit)
             {
                 Log("lift: %08X check took %.0f ms (call %u): no more checks of it", s.address, ms, uint32_t(s.calls));
-                if (s.calls < 1024)
-                    s.calls = 1024;
+                static const uint32_t cap = getenv("FM2_LIFT_MAX_CALLS") ? uint32_t(atoi(getenv("FM2_LIFT_MAX_CALLS"))) : 1024;
+                if (s.calls < cap)
+                    s.calls = cap;
             }
         }
     } slowGuard{ s };
