@@ -354,6 +354,7 @@ class Lifter:
         self.wide = {}  # integer parameter never assigned -> its whole register as it came in
         self.extended = set()  # registers the original extends from 32 bits itself
         self.vmx = False  # vector values in it (lift_vmx.h)
+        self.products = {}  # float products emitted for Lifter.fused: code -> the product in double
 
     def fresh(self):
         self.tmp += 1
@@ -637,8 +638,25 @@ class Lifter:
         if op in ('<<', '>>'):
             rt = promote(at, at)
             return ('r', '(%s %s %s)' % (a, op, b), rt)
+        rt = promote(at, bt)
+        if getattr(self, 'fused', False) and rt.kind == 'float' and rt.size == 4 and at.kind == 'float' and bt.kind == 'float':
+            # single-precision multiply-add (fmadds, fmsubs, fnm*s) as XenonRecomp emits it: the product exact in double,
+            # the sum rounded to double, then to float, where C float arithmetic rounds to float twice (2 Dec: 35% of
+            # the float functions that differ have these instructions, 14% of those that pass). In a function with
+            # any of them a float product is float(double(a) * double(b)) (the same value: a product of floats is
+            # exact in double), and a sum or difference with such a product rounds once from double.
+            if op == '*':
+                code = 'float(double(%s) * double(%s))' % (a, b)
+                self.products[code] = 'double(%s) * double(%s)' % (a, b)  # (exactly the codes emitted here)
+                return ('r', code, rt)
+            if op in ('+', '-'):
+                pa, pb = self.products.get(a), self.products.get(b)
+                if pa and not pb:
+                    return ('r', 'float((%s) %s double(%s))' % (pa, op, b), rt)
+                if pb and not pa:
+                    return ('r', 'float(double(%s) %s (%s))' % (a, op, pb), rt)
         if op in ('+', '-', '*', '/', '%', '&', '|', '^'):
-            return ('r', '(%s %s %s)' % (a, op, b), promote(at, bt))
+            return ('r', '(%s %s %s)' % (a, op, b), rt)
         raise Reject('binary ' + op)
 
     def assign(self, n, statement):
@@ -1426,6 +1444,7 @@ def main(argv):
     # only jump within the run), and no hooks (the port's C++). Imports and calls through pointers are caught as they happen (the run is abandoned and
     # the function isn't kept); --strict leaves out functions that reach them at all.
     calls, impure, setups, extended = {}, set(), {}, {}
+    fused = set()  # functions with single-precision multiply-adds (Lifter.fused)
     ppc = ppc_tu4(ROOT)
     for f in os.listdir(ppc):
         if f.startswith('ppc_recomp.') and f.endswith('.cpp'):
@@ -1434,6 +1453,8 @@ def main(argv):
                 a, body = int(m.group(1), 16), m.group(2)
                 calls[a] = {int(c, 16) for c in re.findall(r'\bsub_([0-9A-F]{8})\(ctx, base\)', body)}
                 setups[a] = call_setup(body)
+                if re.search(r'// fn?m(?:add|sub)s ', body):
+                    fused.add(a)
                 # registers the original sign- or zero-extends from 32 bits: where Ghidra's C casts one of those to
                 # 64 bits, the cast is that extension (8263E068's extsw), not a read of the register's top half
                 extended[a] = {int(r) for r in re.findall(r'// (?:extsw|clrldi|rldicl) r\d+,r(\d+)', body)}
@@ -1551,6 +1572,7 @@ def main(argv):
                     break
             lifter = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
             lifter.overridden = f['addr'] in overridden
+            lifter.fused = addr in fused
             lifter.extended = extended.get(addr, set())
             code = lifter.lift(fn[0])
             if f['addr'] in partial:
