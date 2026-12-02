@@ -313,8 +313,15 @@ std::string RaceNowFlow()
         Lobby.activePlayer.Choices.AssistTraction = ProfileManager.Arcade.TCS
         Lobby.activePlayer.Choices.AssistStability = ProfileManager.Arcade.STM
         Lobby.activePlayer.Choices.AssistShifting = ProfileManager.Arcade.Shifting
-        Lobby.gameOptions.DamageType = 0
-        Lobby.gameOptions.TiresAndFuel = 0
+        -- assists=0 (payload): no ABS, traction or stability control, no suggested line (the decomp's handling routes)
+        if @NOASSISTS@ ~= 0 then
+            Lobby.activePlayer.Choices.AssistSuggestedLine = 0
+            Lobby.activePlayer.Choices.AssistBraking = 0
+            Lobby.activePlayer.Choices.AssistTraction = 0
+            Lobby.activePlayer.Choices.AssistStability = 0
+        end
+        Lobby.gameOptions.DamageType = @DAMAGE@
+        Lobby.gameOptions.TiresAndFuel = @WEAR@
         -- FM2_RACENOW_AI=1 (payload ai=1): the game's own driver AI races the player's car, as Career's "Hire Driver"
         -- does (CareerCircuitRace.xml): the most skilled free driver in AIPlayers.
         if @AI@ ~= 0 then
@@ -352,6 +359,9 @@ std::string RaceNowFlow()
     put("@AI@", env("FM2_RACENOW_AI", 0));
     put("@CLASS@", env("FM2_RACENOW_CLASS", 1));
     put("@CAR@", env("FM2_RACENOW_CAR", -1));
+    put("@NOASSISTS@", env("FM2_RACENOW_NOASSISTS", 0));
+    put("@DAMAGE@", env("FM2_RACENOW_DAMAGE", 0));
+    put("@WEAR@", env("FM2_RACENOW_WEAR", 0));
     // FM2_RACENOW_WAIT=<updates> (experiment, 16 Nov 2026): the loading screen stays up for that many updates between
     // setting the race up and launching it. The shortcut launches about 0.3 s after the profile loads; some launches
     // then stay on the loading screen for ever (no track file is read). Does more time before the launch cure that?

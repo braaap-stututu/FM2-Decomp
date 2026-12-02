@@ -11,12 +11,17 @@ set -u
 HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"; D="$(cd "$HERE/../../.." && pwd)"
 PROFILES="${FM2_PREFIX:-$HOME/.local/share/fm2-regpu/prefix}/pfx/drive_c/users/steamuser/Documents/fm2/profiles"
 tour() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import checks_routes; print(checks_routes.ROUTES[sys.argv[2]])' "$HERE/../fx" "$1"; }
+# hvar/hd5/hd2c3 (2 Dec, physics first): damage, tyre/fuel wear, no ABS/TCS/STM; hd* are driven by auto-drive
+# (player input: the Drivatar code learns from it), hvar by the game's AI.
 # name | seconds (a tour quits by itself before that) | fm2 arguments | tour name | profile copied to TU-run (TU)
 ROUTES='title|70||
 race|330|--racenow=race=0,ai=1|
 race3|330|--racenow=race=3,ai=1|
 race7|330|--racenow=race=7,ai=1|
 drive5|330|--racenow=race=5|
+hvar|330|--racenow=race=0,ai=1,damage=2,wear=1,assists=0|
+hd5|330|--racenow=race=5,damage=2,wear=1,assists=0|
+hd2c3|330|--racenow=race=2,class=3,damage=2,wear=1,assists=0|
 menus|300||menus
 options|240||options
 career|300||career
@@ -45,6 +50,8 @@ echo "$ROUTES" | while IFS='|' read -r name secs args tourname base; do
   else
     # --racenow runs: no nested checks. With them the check build's race load deadlocks (every loader thread waits
     # on an event, 1 Dec), so those check runs never reached the race: 12 of 749 race-only functions checked, 542 now
+    # (Some race-now check runs still stay on the loading screen for good: 4 of 7 race routes in one pass, 7 of 7 in the
+    # next with FM2_RACENOW_WAIT=150, so not that. Every thread in an ordinary wait; not understood, 2 Dec.)
     case "$args" in --racenow*) export FM2_LIFT_NESTED=0 ;; *) unset FM2_LIFT_NESTED ;; esac
     "$HERE/check.sh" "$secs" "$name$TAG" $args < /dev/null | tail -8
   fi

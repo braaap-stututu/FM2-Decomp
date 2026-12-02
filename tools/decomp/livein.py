@@ -1,6 +1,7 @@
 """Each recompiled function's real inputs: the argument registers (r3-r10, f1-f13) it reads before writing them.
 
   py -3 tools/decomp/livein.py      -> out/decomp/livein.json {address: [registers]}, and livein.txt for Ghidra
+  livein.py --vectors               -> vlivein.json, vliveout.json, vwrites.json (vector registers, below)
                                        (ghidra/ApplyParamsFm2.java)
 
 Ghidra's C names a call's arguments from its own guess at the callee, and it drops some: lift.py compares a call
@@ -194,6 +195,118 @@ def import_inputs():
     return out
 
 
+# ---- vector registers (v0-v127), for lifting functions with VMX code (2 Dec) -----------------------------------
+# Separate files, so livein.json (and Ghidra's parameters from it) stay as they are: vlivein.json, the vector registers
+# a function reads before writing them (its vector arguments); vliveout.json, the ones some caller's own instructions
+# read after it returns (its vector results); vwrites.json, the ones it writes itself (its callees' not included).
+VREG = re.compile(r'\bctx\.v(\d+)\b')
+VSTORE = re.compile(r'^\s*simde_mm_store_(?:ps|si128)\(\(?(?:simde__m128i\*\))?ctx\.v(\d+)\.\w+,')
+VASSIGN = re.compile(r'^\s*ctx\.v(\d+)\s*=[^=]')
+VALL = (1 << 128) - 1
+
+
+def vparse(body):
+    instrs, labels = [], {}
+    cur = None
+    for line in body.split('\n'):
+        s = line.strip()
+        m = re.match(r'^(loc_[0-9A-F]+):$', s)
+        if m:
+            labels[m.group(1)] = len(instrs)
+            continue
+        if s.startswith('// '):
+            cur = {'reads': 0, 'writes': 0, 'calls': [], 'gotos': [], 'ends': False, 'cond': False, 'indirect': False}
+            instrs.append(cur)
+            continue
+        if cur is None or not s:
+            continue
+        w = VSTORE.match(s) or VASSIGN.match(s)
+        rhs = s[w.end():] if w else s
+        for n in VREG.findall(rhs):
+            cur['reads'] |= (1 << int(n)) & ~cur['writes']
+        if w:
+            cur['writes'] |= 1 << int(w.group(1))
+        # a lane written alone (ctx.v3.u32[1] = ...) is not a whole write: counted as a read above, no kill
+        for c in CALL.findall(s):
+            cur['calls'].append(c)
+        if 'PPC_CALL_INDIRECT_FUNC' in s:
+            cur['indirect'] = True
+        for g in re.findall(r'goto (loc_[0-9A-F]+);', s):
+            cur['gotos'].append(g)
+        if s.startswith('if (') or s.startswith('case ') or s.startswith('switch'):
+            cur['cond'] = True
+        if s == 'return;' or (s.startswith('goto ') and not cur['cond']):
+            cur['ends'] = True
+    return instrs, labels
+
+
+class _NoVectorImports(dict):
+    def get(self, key, default=None):
+        return 0  # kernel imports take no vector arguments
+
+
+NO_VECTOR_IMPORTS = _NoVectorImports()
+
+
+def vnames(bits):
+    return ['v%d' % i for i in range(128) if bits >> i & 1]
+
+
+def vectors(ppc):
+    global VOLATILE, ALL
+    funcs = {}
+    for f in sorted(os.listdir(ppc)):
+        if f.startswith('ppc_recomp.') and f.endswith('.cpp'):
+            t = open(os.path.join(ppc, f), encoding='utf-8', errors='replace').read()
+            for m in re.finditer(r'PPC_FUNC_IMPL\(__imp__sub_([0-9A-F]{8})\) \{(.*?)\n\}', t, re.S):
+                funcs[int(m.group(1), 16)] = vparse(m.group(2))
+    keep = VOLATILE, ALL
+    VOLATILE, ALL = VALL, VALL  # (livein() and clobbers() read these globals)
+    try:
+        clob = clobbers(funcs)
+        summary = {}
+        for rnd in range(40):
+            changed = 0
+            for a, (instrs, labels) in funcs.items():
+                v = livein(instrs, labels, summary, NO_VECTOR_IMPORTS, clob, 0)[0]
+                if v != summary.get(a, 0):
+                    summary[a] = v
+                    changed += 1
+            print('vectors, round %d: %d changed' % (rnd + 1, changed), flush=True)
+            if not changed:
+                break
+        no_reads = collections.defaultdict(int)
+        uses, tails = {}, {}
+        for a, (instrs, labels) in funcs.items():
+            for c, vs in livein(instrs, labels, no_reads, no_reads, clob, 0)[1].items():
+                for v in vs:
+                    if v == 'tail':
+                        tails.setdefault(a, set()).add(c)
+                    else:
+                        uses[c] = uses.get(c, 0) | v
+        changed = True
+        while changed:
+            changed = False
+            for a, cs in tails.items():
+                for c in cs:
+                    v = uses.get(c, 0) | uses.get(a, 0)
+                    if v != uses.get(c, 0):
+                        uses[c] = v
+                        changed = True
+    finally:
+        VOLATILE, ALL = keep
+    own = {a: 0 for a in funcs}
+    for a, (instrs, _) in funcs.items():
+        for ins in instrs:
+            own[a] |= ins['writes']
+    d = os.path.join(ROOT, 'out', 'decomp')
+    json.dump({'%08X' % a: vnames(v) for a, v in summary.items() if v}, open(os.path.join(d, 'vlivein.json'), 'w'))
+    json.dump({'%08X' % a: vnames(v) for a, v in uses.items() if v}, open(os.path.join(d, 'vliveout.json'), 'w'))
+    json.dump({'%08X' % a: vnames(v) for a, v in own.items() if v}, open(os.path.join(d, 'vwrites.json'), 'w'))
+    print('vectors: %d functions read vector arguments, %d have callers that read vector results, %d write vector '
+          'registers' % (sum(1 for v in summary.values() if v), sum(1 for v in uses.values() if v), sum(1 for v in own.values() if v)))
+
+
 def main():
     ppc = ppc_tu4(ROOT)
     funcs = {}
@@ -253,4 +366,6 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--vectors']:  # only the vector files
+        sys.exit(vectors(ppc_tu4(ROOT)))
     sys.exit(main())

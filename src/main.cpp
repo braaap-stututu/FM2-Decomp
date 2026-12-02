@@ -31,6 +31,7 @@ bool VulkanProbe();
 //   class=N   car class id (CarClasses.Id; default 1, the Arcade menu's default)
 //   car=N     a Data_Car id; default the first car of the class in the profile's arcade garage
 //   drive=0   no auto-drive        fps=0   no FPS meter        countdown=1   keep the countdown
+//   damage=N  DamageType (default 0)   wear=1  tyre and fuel wear   assists=0  no ABS/TCS/STM/line (handling routes)
 //   hyper=P   a Hyper preset: mild, low, extreme or potato (gpu/hyper.h)
 static void RaceNow(const std::string& payload)
 {
@@ -53,6 +54,10 @@ static void RaceNow(const std::string& payload)
     set("race", "FM2_RACENOW_RACE");
     set("class", "FM2_RACENOW_CLASS");
     set("car", "FM2_RACENOW_CAR");
+    set("damage", "FM2_RACENOW_DAMAGE"); // Lobby.gameOptions.DamageType (0 = the shortcut's default)
+    set("wear", "FM2_RACENOW_WEAR");     // TiresAndFuel: tyre and fuel wear
+    if (kv.count("assists") && kv["assists"] == "0")
+        _putenv_s("FM2_RACENOW_NOASSISTS", "1");
     set("ai", "FM2_RACENOW_AI"); // ai=1: the game's driver AI races the player's car (zip_overlay.cpp)
     if (kv.count("countdown") && kv["countdown"] == "1")
         _putenv_s("FM2_RACENOW_COUNTDOWN", "1");

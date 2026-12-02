@@ -110,6 +110,47 @@ runs of 30 Nov), the career profile `TU-career` in the prefix (backup `~/fm2-pro
   `ab.sh 4`: kept 115.8, 115.4, 117.3, 113.7 (mean 115.6), plain 117.1, 112.9, 117.0, 116.7 (mean 115.9). An
   Exhibition race route would bring the Arcade race code back into the checks.
 
+## 2 Dec (night): physics first: vector code, virtual calls' arguments, handling routes
+
+The user's priority from 1 Dec: physics and handling. `tools/decomp/physics_cov.py` measures the call tree from the
+car, tyre, brake, physics-world and AI-car classes' virtuals (1,094 functions); where they were lost on 1 Dec: 257
+never ran, 198 lifted with a branch no check ran, 91 "addressed local not on the stack" (vector code), 77 differ.
+
+- **VMX (vector) code lifts** (`lift.py`, `src/decomp/lift_vmx.h`, `livein.py --vectors`). Ghidra writes vector
+  registers as `undefined1[16]` and VMX instructions as helpers (`vmulfp128`, `vectorMultiplyAddFloatingPoint`,
+  `vrlimi128`, `lvlx`, ...). A vector is `lift::V128` (unsigned __int128 in the recompiled code's lane order: PPC word
+  0 on top), so Ghidra's `|`, `<<`, `ZEXT416`, `SUB164`, `._4_4_` are plain integer operations; each helper is
+  XenonRecomp's code for that instruction (FM2: no fused multiply-add, no exact estimates), float ones setting the
+  flush mode through ctx as the recompiled instruction does (and scalar float statements in such functions turning
+  it off). `in_vsN` is VMX register N-32 (in_vs34 = v2), read at entry.
+  - The checks compare r3-r10/f1-f13 only, not vector registers, so vector arguments and results are refused
+    statically: `livein.py --vectors` writes `vlivein.json` (vector registers a function reads first), `vliveout.json`
+    (ones callers read after it returns), `vwrites.json`; a call whose callee reads a vector register the original sets
+    up "drops an argument" (lifted code passes none), and a function whose callers read a volatile vector register it
+    writes (v0-v13, v32-v63) isn't lifted ("vector result").
+  - These rules flagged 8 functions in the 7,649 kept set (calls without the vector arguments their callees read,
+    82576538's vector result): latent bugs the checks couldn't see; the new lifter drops them.
+- **Indirect calls' arguments**: `tools/decomp/callsites.py` matches each `bctrl` to its recompiled call and lists the
+  integer arguments the original sets up (6,191 call sites, 949 functions); `ghidra/ApplyCallOverridesFm2.java`
+  (`ghidra.sh call_overrides`) writes them as call-site signature overrides, and Ghidra's C then passes them. `lift.py`
+  trusts the integer arguments of indirect calls in a function whose every `bctrl` has an override (its call_setup
+  merges all of a function's indirect calls, so one with fewer arguments "dropped" another's). Float call sites aren't
+  done (how this language allots float arguments next to integer ones isn't settled).
+  - Lifted: 14,620 -> 15,315 (physics tree: 545 -> 595). "call drops an argument": 1,086 -> 431.
+- **Handling options for race-now** (`main.cpp`, `zip_overlay.cpp`): `damage=N`, `wear=1`, `assists=0`; routes
+  `hvar` (AI driver), `hd5`, `hd2c3` (auto-drive: player input) with them. They run almost no new functions (driving
+  is saturated at function level; the 257 never-ran physics functions are Drivatar learning, AI track data and such),
+  but new branches.
+- **Race-now check runs often never leave the loading screen**: in round 43's first pass 1 of 6 race routes raced
+  (round 39: most). Every thread in an ordinary wait (`fm2ctl threads`); not nested checks (off for these), not the
+  launch delay (`FM2_RACENOW_WAIT=150` made it worse: 0 of 7), not the critical sections (a shadow run's work on the
+  overlay copy). Not understood. Menu-launched races (`crace`, `cevent`, `exhib`) reach the track: the handling routes
+  should move to the menus (Exhibition with the Assists pop-up), since checks of race code depend on it.
+- Round 41 (19 routes, `lift-all12`, keep over rounds 39-41): **7,697 kept** (physics 235), every gate right (race start
+  13 s, vinyl 134, no freeze, shadows 13, racefps 9,115, `ab.sh` kept 114.1 against plain 114.4): `out/lift-kept41`.
+- Round 43 (`lift-all14`: the vector lifter and trusted overrides; keep over rounds 40, 41, 43, 192 changed functions
+  stale) running.
+
 ## 1 Dec (evening): an Exhibition route, round 40
 
 - **`exhib`**: Arcade > Exhibition, Tsukuba, C class, the Eclipse, assists, the grid, a drive, pause, Quit Race, Race

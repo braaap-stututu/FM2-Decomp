@@ -50,6 +50,8 @@ class T:
             return 'float' if self.size == 4 else 'double'
         if self.kind in ('ptr', 'array'):
             return 'uint32_t'
+        if self.kind == 'vec':
+            return 'lift::V128'
         raise Reject('type ' + self.kind)
 
     def bytes(self):
@@ -61,6 +63,8 @@ class T:
             return 1
         if self.kind == 'ptr':
             return 4
+        if self.kind == 'vec':
+            return 16
         if self.kind == 'array':
             return self.to.bytes() * self.n
         raise Reject('size of ' + self.kind)
@@ -77,6 +81,12 @@ INT = {
     'wchar16': (2, False), 'wchar_t': (2, False),
 }
 U64 = T('int', 8, False)
+VEC = T('vec', 16)  # a VMX register's 128 bits (lift_vmx.h's lift::V128)
+
+
+def is_vec16(t):
+    """Ghidra's undefined1[16]: a vector register's value (in a cast, or a local held in v/vs registers)"""
+    return t.kind == 'vec' or (t.kind == 'array' and t.n == 16 and t.to.kind == 'int' and t.to.size == 1)
 I32 = T('int', 4, True)
 U32 = T('int', 4, False)
 
@@ -110,7 +120,8 @@ def type_of(node):
     if isinstance(node, c_ast.TypeDecl):
         return named_type(node.type.names)
     if isinstance(node, c_ast.PtrDecl):
-        return T('ptr', to=type_of(node.type))
+        to = type_of(node.type)
+        return T('ptr', to=VEC if is_vec16(to) else to)  # (undefined1 (*) [16])p: a vector in guest memory
     if isinstance(node, c_ast.ArrayDecl):
         return T('array', to=type_of(node.type), n=int(node.dim.value, 0))
     if isinstance(node, c_ast.Typename):
@@ -167,6 +178,8 @@ def reg_read(cls, num, t):
 
 
 def reg_write(cls, num, t, code):
+    if t.kind == 'vec':
+        raise Reject('vector argument')  # (vector registers are passed by no lifted call)
     if cls == 'r':
         if t.kind == 'float':
             return 'ctx.r%d.u64 = std::bit_cast<uint%d_t>(%s(%s));' % (num, t.size * 8, t.cpp(), code)
@@ -185,6 +198,7 @@ CTR_FROM = re.compile(r'^\s*(?:ctx\.)?ctr\.u64 = ctx\.r(\d+)\.u64;')
 LOADED_VIA = re.compile(r'^\s*ctx\.r(\d+)\.u64 = PPC_LOAD_U32\(ctx\.r(\d+)\.u32 \+ -?\d+\);')
 REG_READ = re.compile(r'ctx\.([rf])(\d+)\.')
 ARG_WRITE = re.compile(r'^\s*ctx\.([rf])(\d+)\.\w+\s*=[^=]')
+V_WRITE = re.compile(r'^\s*(?:simde_mm_store_(?:ps|si128)\(\(?(?:simde__m128i\*\))?ctx\.v(\d+)\.\w+,|ctx\.v(\d+)\s*=[^=])')
 ARG_CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)|PPC_CALL_INDIRECT_FUNC|\b(__imp__(?!sub_)\w+)\(ctx, base\)')
 # Kernel imports a check's lifted run can follow (src/kernel/imports_rtl.cpp runs them against the overlay): lifted
 # code may call these. Any other import ends the lifted run, so a function calling one could never be judged.
@@ -227,6 +241,11 @@ def call_setup(body):
                 written[r] = line
                 used.discard(r)
             last[w.group(1) + w.group(2)] = line
+        vw = V_WRITE.match(line)
+        if vw:
+            # a vector register the original sets up before a call (the lifter passes none: a callee that reads it,
+            # livein.py --vectors, makes the call "drop an argument")
+            written['v' + (vw.group(1) or vw.group(2))] = line
         st = STACK_STORE.search(line)
         if st:
             n = int(st.group(1))
@@ -265,6 +284,46 @@ def call_setup(body):
     return out
 
 
+# ---- VMX: Ghidra's vector helpers -> lift_vmx.h (each the instruction as XenonRecomp emits it) ------------------
+# name: (helper, vector operands, immediate operands, float: takes ctx and sets the flush mode)
+VMX = {}
+for _names, _h, _nv, _ni, _f in (
+        (('vmulfp128', 'vectorMultiplyFloatingPoint'), 'Mul', 2, 0, True),
+        (('vaddfp128', 'vectorAddFloatingPoint'), 'Add', 2, 0, True),
+        (('vsubfp128', 'vectorSubtractFloatingPoint'), 'Sub', 2, 0, True),
+        (('vmaddfp128', 'vmaddcfp128', 'vectorMultiplyAddFloatingPoint'), 'MAdd', 3, 0, True),
+        (('vnmsubfp128', 'vectorNegativeMultiplySubtractFloatingPoint'), 'NMSub', 3, 0, True),
+        (('vmsum3fp128',), 'Dot3', 2, 0, True),
+        (('vmsum4fp128',), 'Dot4', 2, 0, True),
+        (('vrsqrtefp128', 'vectorReciprocalSquareRootEstimateFloatingPoint'), 'RSqrtE', 1, 0, True),
+        (('vrefp128', 'vectorReciprocalEstimateFloatingPoint'), 'RecipE', 1, 0, True),
+        (('vcmpeqfp128', 'vectorCompareEqualToFloatingPoint'), 'CmpEq', 2, 0, True),
+        (('vcmpgtfp128', 'vectorCompareGreaterThanFloatingPoint'), 'CmpGt', 2, 0, True),
+        (('vcmpgefp128', 'vectorCompareGreaterThanOrEqualToFloatingPoint'), 'CmpGe', 2, 0, True),
+        (('vminfp128', 'vectorMinimumFloatingPoint'), 'Min', 2, 0, True),
+        (('vmaxfp128', 'vectorMaximumFloatingPoint'), 'Max', 2, 0, True),
+        (('vcsxwfp128', 'vectorConvertFromSignedFixedPointWord'), 'CvtS', 1, 1, True),
+        (('vcuxwfp128', 'vectorConvertFromUnsignedFixedPointWord'), 'CvtU', 1, 1, True),
+        (('vsel128', 'vectorConditionalSelect'), 'Sel', 3, 0, False),
+        (('vrlimi128',), 'Rlimi', 2, 2, False),
+        (('vpermwi128',), 'Permwi', 1, 1, False),
+        (('vspltw128', 'vectorSplatWord'), 'Spltw', 1, 1, False),
+        (('vspltisw128', 'vectorSplatImmediateSignedWord'), 'Spltisw', 0, 1, False),
+        (('vectorSplatImmediateSignedByte',), 'Spltisb', 0, 1, False),
+        (('vmrghw128', 'vectorMergeHighWord'), 'MrgH', 2, 0, False),
+        (('vmrglw128', 'vectorMergeLowWord'), 'MrgL', 2, 0, False),
+        (('vslw128', 'vectorShiftLeftIntegerWord'), 'Slw', 2, 0, False),
+        (('vperm128', 'vectorPermute'), 'Perm', 3, 0, False),
+        (('vsldoi128', 'vectorShiftLeftDoubleByOctetImmediate'), 'Sldoi', 2, 1, False),
+        (('vupkd3d128',), 'Upkd3d', 1, 1, False)):
+    for _n in _names:
+        VMX[_n] = (_h, _nv, _ni, _f)
+VMX_BITS = {'vor128': '|', 'vxor128': '^', 'vand128': '&'}
+VMX_LOADS = {'lvlx': 'Lvlx', 'lvlx128': 'Lvlx', 'lvrx': 'Lvrx', 'lvrx128': 'Lvrx'}
+VMX_STORES = {'stvlx': 'Stvlx', 'stvlx128': 'Stvlx', 'stvrx': 'Stvrx', 'stvrx128': 'Stvrx'}
+SCALAR_FLOAT = re.compile(r'\b(?:float|double)\b|__builtin_sqrt|__builtin_fabs')
+
+
 # ---- the function --------------------------------------------------------------------------------------------
 
 REG = re.compile(r'^(r|f)(\d+):(\d+)$')
@@ -294,6 +353,7 @@ class Lifter:
         self.addressed = set()
         self.wide = {}  # integer parameter never assigned -> its whole register as it came in
         self.extended = set()  # registers the original extends from 32 bits itself
+        self.vmx = False  # vector values in it (lift_vmx.h)
 
     def fresh(self):
         self.tmp += 1
@@ -301,7 +361,10 @@ class Lifter:
 
     # values: ('r', code, T) rvalue, ('var', name, T) host variable, ('mem', addr code, T) guest memory
     def rv(self, n):
-        v = self.ex(n)
+        return self.rv_of(self.ex(n))
+
+    def rv_of(self, v):
+        """(code, T) of an evaluated value (self.ex's tuple)"""
         if v[0] == 'r':
             if v[2].kind == 'void' and not getattr(self, 'void_ok', False):
                 raise Reject('value of a call without a known return')
@@ -309,6 +372,13 @@ class Lifter:
         if v[0] == 'fn':  # a function as a value: its address
             return '0x%08Xu' % v[1], T('ptr', to=T('func'))
         t = v[2]
+        if t.kind == 'vec':
+            if v[0] == 'var':
+                return v[1], t
+            if v[0] == 'mem':
+                self.vmx = True
+                return 'lift::LoadV(base, %s)' % v[1], t
+            raise Reject('vector ' + v[0])
         if t.kind == 'array':
             if v[0] == 'mem':
                 return v[1], T('ptr', to=t.to)
@@ -371,6 +441,9 @@ class Lifter:
                 finally:
                     self.void_ok = keep
                 return ('r', '(void)(%s)' % code, t)
+            if is_vec16(t):
+                code, st = self.vrv(n.expr)
+                return ('r', self.as_vec(code, st), VEC)
             if t.kind == 'float' and isinstance(n.expr, c_ast.FuncCall):
                 # (float)call(): what's in f1 is the float, whatever integer type Ghidra gave the callee's return
                 code, st = self.call(n.expr, T('float', 8), as_float=True)[1:]  # an indirect call has no known return: f1
@@ -429,8 +502,11 @@ class Lifter:
             m = re.fullmatch(r'_(\d+)_(\d+)_', n.field.name) if n.type == '.' else None
             if not m:
                 raise Reject('expression StructRef')
-            code, t = self.rv(n.name)
+            code, t = self.vrv(n.name)
             off, size = int(m.group(1)), int(m.group(2))
+            if t.kind == 'vec' and size in (1, 2, 4, 8) and off + size <= 16:
+                rt = T('int', size, False, raw=True)  # bits of a vector (a float assigned from them takes the bits)
+                return ('r', '%s(%s >> %d)' % (rt.cpp(), code, 8 * (16 - off - size)), rt)
             if t.kind not in ('int', 'ptr') or size not in (1, 2, 4) or off + size > t.bytes():
                 raise Reject('piece of ' + t.kind)
             rt = T('int', size, False)
@@ -501,6 +577,10 @@ class Lifter:
                     a, v[1], t.cpp(), o, t.cpp(), a, t.cpp(), w, t.cpp(), o, d, step, t.cpp(), a, w, o if post else w), t)
             raise Reject('increment of ' + v[0])
         code, t = self.rv(n.expr)
+        if t.kind == 'vec':
+            if op == '~':
+                return ('r', '(~%s)' % code, VEC)
+            raise Reject('vector unary ' + op)
         if op == '!':
             return ('r', '(!(%s))' % code, T('int', 4, True))
         if op in ('-', '~', '+'):
@@ -508,10 +588,34 @@ class Lifter:
             return ('r', '(%s%s(%s))' % (op, rt.cpp(), code), rt)
         raise Reject('unary ' + op)
 
+    def vrv(self, n):
+        """(code, T) of a value used as a vector: a 16-byte array in guest memory (a stack slot) is loaded as one"""
+        v = self.ex(n)
+        if v[0] == 'mem' and is_vec16(v[2]):
+            self.vmx = True
+            return 'lift::LoadV(base, %s)' % v[1], VEC
+        return self.rv_of(v)  # (evaluated once: twice per level is exponential in the nesting)
+
+    def as_vec(self, code, t):
+        """a value as a lift::V128: a vector as it is, an integer zero-extended from its own size (Ghidra's view)"""
+        if t.kind == 'vec':
+            return code
+        if t.kind in ('int', 'bool'):
+            u = 'uint32_t' if t.kind == 'bool' else T('int', t.size, False).cpp()
+            return 'lift::V128(%s(%s))' % (u, code)
+        raise Reject('vector from ' + t.kind)
+
     def binary(self, n):
         op = n.op
-        a, at = self.rv(n.left)
-        b, bt = self.rv(n.right)
+        a, at = self.vrv(n.left)
+        b, bt = self.vrv(n.right)
+        if at.kind == 'vec' or bt.kind == 'vec':
+            self.vmx = True
+            if op in ('&', '|', '^'):
+                return ('r', '(%s %s %s)' % (self.as_vec(a, at), op, self.as_vec(b, bt)), VEC)
+            if op in ('<<', '>>') and at.kind == 'vec' and bt.kind == 'int':
+                return ('r', '(%s %s int(%s))' % (a, op, b), VEC)
+            raise Reject('vector ' + op)
         if op in ('&&', '||'):
             return ('r', '(%s %s %s)' % (a, op, b), T('int', 4, True))
         if op in ('==', '!=', '<', '>', '<=', '>='):
@@ -553,6 +657,22 @@ class Lifter:
             raise Reject('wide store as a value')
         lhs = self.ex(n.lvalue)
         t = lhs[2]
+        if lhs[0] == 'mem' and is_vec16(t):
+            t = VEC  # a vector into a 16-byte stack slot (or array)
+        if t.kind == 'vec' and lhs[0] in ('var', 'mem'):
+            if n.op != '=':
+                raise Reject('vector ' + n.op)
+            if isinstance(n.rvalue, c_ast.FuncCall):
+                rc, rt = self.call(n.rvalue, t)[1:]
+            else:
+                rc, rt = self.vrv(n.rvalue)
+            rc = self.as_vec(rc, rt)
+            self.vmx = True
+            if lhs[0] == 'var':
+                return '(%s = %s)' % (lhs[1], rc), t
+            if statement:
+                return 'lift::StoreV(base, %s, %s)' % (lhs[1], rc), t
+            raise Reject('vector store as a value')
         if lhs[0] not in ('var', 'mem') or not t.scalar():  # (registers read in place are 'r')
             raise Reject('assignment to ' + lhs[0] + ' ' + t.kind)
         if isinstance(n.rvalue, c_ast.FuncCall):
@@ -593,11 +713,32 @@ class Lifter:
         if m:
             code, t = self.rv(args[0])
             src, dst = int(m.group(2)), int(m.group(3))
+            if dst == 16 and src in (1, 2, 4, 8):
+                self.vmx = True
+                if m.group(1) == 'SEXT':
+                    return ('r', 'lift::V128(__int128(%s(%s)))' % (T('int', src, True).cpp(), code), VEC)
+                return ('r', 'lift::V128(%s(%s))' % (T('int', src, False).cpp(), code), VEC)
             if dst > 8 or src > 8:
                 raise Reject('vector-sized ' + name)
             signed = m.group(1) == 'SEXT'
             st, dt = T('int', src, signed), T('int', dst, signed)
             return ('r', '%s(%s(%s))' % (dt.cpp(), st.cpp(), code), dt)
+        if name == 'CONCAT88':
+            a, b = self.rv(args[0])[0], self.rv(args[1])[0]
+            self.vmx = True
+            return ('r', '(lift::V128(uint64_t(%s)) << 64 | lift::V128(uint64_t(%s)))' % (a, b), VEC)
+        m = re.fullmatch(r'SUB16(\d)', name)
+        if m:
+            size = int(m.group(1))
+            if size not in (1, 2, 4, 8):
+                raise Reject('odd-sized ' + name)
+            code, t = self.rv(args[0])
+            off = self.rv(args[1])[0]
+            k = int(off.split('(')[-1].rstrip('u)'), 16) if 'x' in off else None
+            if k is None:
+                raise Reject('SUB with a variable offset')
+            # bits of a vector: raw, so a float assigned from them takes the bits (Ghidra's SUB164(v,0) into a float)
+            return ('r', '%s(%s >> %d)' % (T('int', size, False).cpp(), self.as_vec(code, t), 8 * k), T('int', size, False, raw=True))
         m = re.fullmatch(r'CONCAT(\d)(\d)', name)
         if m:
             hi, lo = int(m.group(1)), int(m.group(2))
@@ -618,6 +759,49 @@ class Lifter:
             src = T('int', int(m.group(1)), False)
             rt = T('int', size, False)
             return ('r', '%s(%s(%s) >> %d)' % (rt.cpp(), src.cpp(), code, 8 * k), rt)
+        if name in VMX:
+            h, nv, ni, fl = VMX[name]
+            if len(args) != nv + ni:
+                raise Reject('%s with %d arguments' % (name, len(args)))
+            vals = [self.vrv(a) for a in args[:nv]] + [self.rv(a) for a in args[nv:]]
+            parts = [self.as_vec(c, t) for c, t in vals[:nv]]
+            for c, t in vals[nv:]:
+                if t.kind != 'int':
+                    raise Reject(name + ' immediate of ' + t.kind)
+                parts.append('int32_t(%s)' % c if h in ('Spltisw', 'Spltisb') else 'uint32_t(%s)' % c)
+            if h == 'Upkd3d':
+                k = re.fullmatch(r'u?int\d+_t\((0x[0-9a-f]+)u\)', vals[1][0])
+                if not k or int(k.group(1), 16) >> 2 not in (0, 1):
+                    raise Reject('vupkd3d128 type')
+            self.vmx = True
+            return ('r', 'lift::vmx::%s(%s)' % (h, ', '.join((['ctx'] if fl else []) + parts)), VEC)
+        if name in VMX_BITS:
+            if len(args) != 2:
+                raise Reject(name + ' arguments')
+            (a, at), (b, bt) = self.vrv(args[0]), self.vrv(args[1])
+            self.vmx = True
+            return ('r', '(%s %s %s)' % (self.as_vec(a, at), VMX_BITS[name], self.as_vec(b, bt)), VEC)
+        if name in VMX_LOADS or name == 'loadVectorForShiftLeft':
+            code, t = self.rv(args[0])
+            if t.kind not in ('int', 'ptr'):
+                raise Reject(name + ' of ' + t.kind)
+            self.vmx = True
+            if name == 'loadVectorForShiftLeft':
+                return ('r', 'lift::vmx::Lvsl(uint32_t(%s))' % code, VEC)
+            return ('r', 'lift::vmx::%s(base, uint32_t(%s))' % (VMX_LOADS[name], code), VEC)
+        if name in VMX_STORES:
+            if len(args) != 2:
+                raise Reject(name + ' arguments')
+            (v, vt), (a, at) = self.vrv(args[0]), self.rv(args[1])
+            if at.kind not in ('int', 'ptr'):
+                raise Reject(name + ' address')
+            self.vmx = True
+            return ('r', 'lift::vmx::%s(base, %s, uint32_t(%s))' % (VMX_STORES[name], self.as_vec(v, vt), a), T('void'))
+        if name == 'dataCacheBlockTouch':
+            return ('r', '(void)0', T('void'))  # dcbt: no op (XenonRecomp emits nothing)
+        if name == 'dataCacheBlockClearToZero':
+            code, t = self.rv(args[-1])
+            return ('r', 'lift::vmx::Dcbz(base, uint32_t(%s))' % code, T('void'))
         if name == 'trapWord':
             return ('r', '(void)0', T('void'))  # XenonRecomp doesn't trap either (twi 31,r0,22 marks the unreachable)
         if name in ('LZCOUNT', 'POPCOUNT'):
@@ -643,6 +827,8 @@ class Lifter:
     def call(self, n, want, as_float=False):
         """a call: ('r', code, T); want = the type the result is assigned to, if it is"""
         b = self.builtin(n)
+        if b is None and want is not None and want.kind == 'vec':
+            raise Reject('vector result of a call')
         if b is not None:
             return b
         self.calls = True
@@ -706,8 +892,13 @@ class Lifter:
         elif key != 'indirect':
             reads = set(self.livein.get('%08X' % key, ['r%d' % i for i in range(3, 11)] + ['f%d' % i for i in range(1, 14)]))
         else:
-            reads = {'r%d' % i for i in range(3, 11)} | {'f%d' % i for i in range(1, 14)}
+            reads = {'r%d' % i for i in range(3, 11)} | {'f%d' % i for i in range(1, 14)} | {'v%d' % i for i in range(128)}
         passed = set(re.findall(r'ctx\.([rf]\d+)\.', ' '.join(sets)))
+        if key == 'indirect' and getattr(self, 'overridden', False):
+            # every indirect call here has its call-site signature in Ghidra (callsites.py, ApplyCallOverridesFm2):
+            # each passes what the original sets up for that call. call_setup merges all of a function's indirect
+            # calls into one, which a call with fewer arguments would "drop" from another.
+            reads = {r for r in reads if r[0] in 'fv'}  # (integer arguments come from the overrides; not float/vector)
         dropped = (self.setup.get(key, set()) & reads) - passed
         stack = sorted(r for r in self.setup.get(key, set()) if r[0] == 's')
         if stack:
@@ -971,8 +1162,24 @@ class Lifter:
                         raise Reject('register input type')
                     self.vars[s.name] = (t, 'reg', (m.group(2), int(m.group(3))))
                     continue
+                vm = re.fullmatch(r'in_(vs?)(\d+)', s.name)
+                if vm and is_vec16(t):
+                    # a vector register as the function found it: Ghidra's vsN is VMX register N - 32 (in_vs34 is
+                    # v2), its vN (N >= 32) the VMX128 register N. Read at entry, before any call can change it.
+                    n = int(vm.group(2)) - 32 if vm.group(1) == 'vs' else int(vm.group(2))
+                    if not 0 <= n < 128:
+                        raise Reject('vector register input ' + s.name)
+                    self.vars[s.name] = (VEC, 'host', 0)
+                    head.append('    lift::V128 v_%s = lift::VGet(ctx.v%d);' % (s.name, n))
+                    self.vmx = True
+                    continue
                 if s.name.startswith(('in_', 'unaff_', 'extraout_')):
                     raise Reject('register input')
+                if is_vec16(t) and re.fullmatch(r'vs?\d+:16', storage):
+                    self.vars[s.name] = (VEC, 'host', 0)
+                    head.append('    lift::V128 v_%s{};' % s.name)
+                    self.vmx = True
+                    continue
                 if t.kind == 'array' or s.name in av.names or (all_guest and STK.match(storage)):
                     m = STK.match(storage)
                     if not m:
@@ -996,6 +1203,17 @@ class Lifter:
             # a local's constant through such a call in 826209B0, before it had the real parameters). Left to the check
             # since 2026-11-29; LIFT_STACK_CALLS=0 leaves these functions out again.
             raise Reject('stack locals and calls')
+        if self.vmx:
+            # the recompiled code turns flush-to-zero on before each vector float instruction (lift_vmx.h does too)
+            # and off before each scalar one: after vector code, a scalar float statement turns it off first
+            fixed = []
+            for line in out:
+                body = line.lstrip()
+                if (SCALAR_FLOAT.search(line) and 'lift::vmx::' not in line
+                        and body.startswith(('v_', 'lift::Store', '(', 'return')) and not body.startswith('(void)')):
+                    line = line[:len(line) - len(body)] + 'ctx.fpscr.disableFlushMode(); ' + body
+                fixed.append(line)
+            out = fixed
         lines = ['static void lifted_%s(PPCContext& __restrict ctx, uint8_t* base)' % self.info['addr'], '{',
                  '    const uint32_t sp = ctx.r1.u32; (void)sp;'] + head + out + ['}']
         return '\n'.join(lines)
@@ -1081,7 +1299,7 @@ def main(argv):
     keep = None
     partial = {}  # kept functions with branches no check ran: address -> the ones that did
     follow = True
-    out_dir = os.path.join(ROOT, 'out', 'lift')
+    out_dir = os.environ.get('LIFT_OUT') or os.path.join(ROOT, 'out', 'lift')  # LIFT_OUT: elsewhere (a trial)
     while args:
         a = args.pop(0)
         if a == '--keep':
@@ -1124,6 +1342,18 @@ def main(argv):
 
     symbols = json.load(open(os.path.join(ROOT, 'out', 'decomp', 'symbols.json')))
     livein = json.load(open(os.path.join(ROOT, 'out', 'decomp', 'livein.json')))  # livein.py
+    # vector registers (livein.py --vectors): a callee's vector arguments join its registers, so a call the lifter
+    # makes without them "drops an argument"; a function whose callers read a volatile vector register it writes
+    # (v0-v13, v32-v63: a vector result) isn't lifted
+    vpath = os.path.join(ROOT, 'out', 'decomp', 'vlivein.json')
+    vresult = set()
+    if os.path.exists(vpath):
+        for a, vs in json.load(open(vpath)).items():
+            livein[a] = livein.get(a, ['r%d' % i for i in range(3, 11)] + ['f%d' % i for i in range(1, 14)]) + vs
+        vout = json.load(open(os.path.join(ROOT, 'out', 'decomp', 'vliveout.json')))
+        vwr = json.load(open(os.path.join(ROOT, 'out', 'decomp', 'vwrites.json')))
+        volatile = {'v%d' % i for i in list(range(0, 14)) + list(range(32, 64))}
+        vresult = {a for a in vout if set(vout[a]) & set(vwr.get(a, [])) & volatile}
     # the registers besides r3 and f1 that callers read after each function returns (livein.py), for the check to
     # compare: bits r3-r10 0-7, f1-f13 8-20, as LiftStats::outs
     liveout = {}
@@ -1224,6 +1454,21 @@ def main(argv):
     known = {int(a, 16) for a in re.findall(r'\{ 0x([0-9A-F]+), sub_', mapping)}
     imports = {int(a, 16): n for a, n in re.findall(r'\{ 0x([0-9A-F]+), (__imp__(?!sub_)\w+) \}', mapping) if n in FOLLOWED_IMPORTS}
     import_stubs = {int(a, 16) for a in re.findall(r'\{ 0x([0-9A-F]+), __imp__(?!sub_)\w+ \}', mapping)}
+    # functions whose every indirect call has a call-site signature override (callsites.txt, applied in Ghidra)
+    overridden = set()
+    cs_path = os.path.join(ROOT, 'out', 'decomp', 'callsites.txt')
+    if os.path.exists(cs_path):
+        sites = collections.defaultdict(set)
+        for l in open(cs_path):
+            p = l.split()
+            if len(p) >= 3:
+                sites[p[0]].add(int(p[1], 16))
+        for a, ss in sites.items():
+            if a in symbols:
+                st, size = int(a, 16), symbols[a]['size']
+                bctrl = {st + i for i in range(0, size, 4) if struct.unpack_from('>I', img, st + i - IMAGE_BASE)[0] == 0x4E800421}
+                if bctrl and bctrl <= ss:
+                    overridden.add(a)
     parser = c_parser.CParser()
     reasons = collections.Counter()
     why = {}
@@ -1247,6 +1492,8 @@ def main(argv):
                 raise Reject('crashes a check run')
             if f['addr'] in KEPT_BAD:
                 raise Reject('breaks a kept build (KEPT_BAD)')
+            if f['addr'] in vresult:
+                raise Reject('vector result')
             c = f['c']
             if SELF_POINTER.search(c):
                 raise Reject('Ghidra stores a string buffer pointer into the buffer')
@@ -1303,6 +1550,7 @@ def main(argv):
                 if w in (0x4E800020, 0x4E800420) or (w >> 26 == 18 and not w & 1):
                     break
             lifter = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
+            lifter.overridden = f['addr'] in overridden
             lifter.extended = extended.get(addr, set())
             code = lifter.lift(fn[0])
             if f['addr'] in partial:
@@ -1324,7 +1572,7 @@ def main(argv):
     for i in range(0, len(done), per):
         with open(os.path.join(out_dir, 'lift_%03d.cpp' % (i // per)), 'w', encoding='utf-8') as out:
             out.write('// Lifted by tools/decomp/lift.py from Ghidra\'s C: the game\'s own code, keep out of the repository.\n')
-            out.write('#include <bit>\n\n#include "decomp/lift.h"\n#include "ppc_recomp_shared.h"\n\n')
+            out.write('#include <bit>\n\n#include "decomp/lift.h"\n#include "ppc_recomp_shared.h"\n#include "decomp/lift_vmx.h"\n\n')
             if i == 0:
                 # what a check's lifted run can't follow a call through a pointer into: hooks, vector and block
                 # stores, and whatever calls those
