@@ -34,6 +34,8 @@ branch no check ran ~190, differ ~89, not lifted ~300 for various reasons):
    `fmadds` as `float(a*b + c)` in double (two roundings: double, then float); Ghidra's C writes float arithmetic,
    rounded to float at each step, and a folded `fmuls`+`fadds` looks the same as `fmadds`. Matching it needs the
    instructions behind each expression (the recompiled code has them, in order), not just Ghidra's C.
+   Measured (2 Dec): of lifted float functions that differ in checks, 35% (96 of 274) contain fmadds/fmsubs/fnm*s;
+   of those that pass, 14% (112 of 790). Up to ~96 functions, not all of them physics.
 2. **Branches no check ran** (3,555 overall). A call before the untested branch is the usual reason a function can't
    bail to the original there (2,500 of them). Routes that drive differently help (exA/exB brake, reverse, spin);
    a speculative mode (run lifted against an overlay, fall back to the original on an unchecked branch) would cover
