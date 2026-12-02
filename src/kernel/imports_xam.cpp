@@ -959,7 +959,7 @@ bool ReadPad(uint32_t user, PadState& s)
         // FM2_TOUR=<steps>: hands-off route through the menus and races (shader tour).
         // Steps (comma separated): a button name (A, B, X, Y, START, BACK, UP, DOWN, LEFT,
         // RIGHT, LB, RB), "WAIT:<seconds>", "IDLE" (wait until the renderer has no compile
-        // running; at least 2 s), "TITLE" (A on the title screen until the profile opens, then 35 s for it to load), "CAPTURE" (dump the next frame and wait for it), "RT:<seconds>" (hold the right trigger), "STEER:<seconds>" (throttle,
+        // running; at least 2 s), "TITLE" (A on the title screen until the profile opens, then 35 s for it to load), "CAPTURE" (dump the next frame and wait for it), "RT:<seconds>" (hold the right trigger), "LT:<seconds>" (the left trigger: brake, reverse), "STEER:<seconds>" (throttle,
         // steering right then left), "RACE:<seconds>"
         // (the benchmark: the right trigger held, A tapped every 2 s for the first 10 s in case a slow
         // PC was still loading when the race start was pressed, measured from 12 s), "QUIT" (save
@@ -1083,6 +1083,12 @@ bool ReadPad(uint32_t user, PadState& s)
                         s.buttons |= XINPUT_GAMEPAD_A;
                     advance = elapsed >= atof(step.c_str() + 5);
                     BenchmarkRecord(!advance && elapsed >= 12.0);
+                }
+                else if (step.rfind("LT:", 0) == 0)
+                {
+                    // "LT:3": the left trigger held (brake; once stopped, reverse), for the decomp's handling routes
+                    s.leftTrigger = 255;
+                    advance = elapsed >= atof(step.c_str() + 3);
                 }
                 else if (step.rfind("RT:", 0) == 0)
                 {
