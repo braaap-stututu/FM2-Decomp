@@ -324,6 +324,60 @@ VMX_STORES = {'stvlx': 'Stvlx', 'stvlx128': 'Stvlx', 'stvrx': 'Stvrx', 'stvrx128
 SCALAR_FLOAT = re.compile(r'\b(?:float|double)\b|__builtin_sqrt|__builtin_fabs')
 
 
+# ---- float sums of products in the instructions' order ---------------------------------------------------------
+INSN = re.compile(r'^\s*// (\w+)\.? ?(.*)$')
+
+
+def float_chains(body):
+    """[[product, ...]] for each fmuls-then-fmadds chain in a recompiled body, in evaluation order; a product is a
+    frozenset of its two loads (base register, offset), the base register unchanged since entry (a dot product of two
+    parameters' vectors: lfs f13,4(r4) ... fmuls f0,f0,f13; fmadds f0,f13,f12,f0; fmadds f1,f11,f10,f0)"""
+    freg, dirty, chains = {}, set(), []
+    for line in body.split('\n'):
+        m = INSN.match(line)
+        if not m:
+            continue
+        op, ops = m.group(1), [x.strip() for x in m.group(2).split(',')]
+        if op == 'lfs' and len(ops) == 2:
+            lm = re.fullmatch(r'(-?\d+)\((r\d+)\)', ops[1])
+            freg[ops[0]] = ('load', (lm.group(2), int(lm.group(1)))) if lm and lm.group(2) not in dirty else None
+            continue
+        if op == 'fmuls' and len(ops) == 3:
+            a, b = freg.get(ops[1]), freg.get(ops[2])
+            ok = a and b and a[0] == 'load' and b[0] == 'load'
+            freg[ops[0]] = ('chain', [frozenset((a[1], b[1]))]) if ok else None
+            continue
+        if op == 'fmadds' and len(ops) == 4:
+            a, b, c = freg.get(ops[1]), freg.get(ops[2]), freg.get(ops[3])
+            if a and b and c and a[0] == 'load' and b[0] == 'load' and c[0] == 'chain':
+                ch = c[1] + [frozenset((a[1], b[1]))]
+                freg[ops[0]] = ('chain', ch)
+                chains.append(ch)
+            else:
+                freg[ops[0]] = None
+            continue
+        if ops and re.fullmatch(r'f\d+', ops[0]) and not op.startswith(('stf', 'fcmp')):
+            freg[ops[0]] = None
+        elif ops and re.fullmatch(r'r\d+', ops[0]) and not op.startswith(('st', 'cmp', 'b', 'tw', 'dcb', 'lfs', 'lfd')):
+            dirty.add(ops[0])
+    return chains
+
+
+LOAD_KEY = (re.compile(r'^lift::Load<float>\(base, v_param_r(\d+)\)$'),
+            re.compile(r'^lift::Load<float>\(base, uint32_t\(\(v_param_r(\d+) \+ int32_t\((0x[0-9a-f]+)u\)\)\)\)$'),
+            re.compile(r'^lift::Load<float>\(base, uint32_t\(v_param_r(\d+) \+ int64_t\(int32_t\((0x[0-9a-f]+)u\)\) \* (\d+)\)\)$'))
+
+
+def load_key(code):
+    """(base register, offset) of a float load from a parameter, as lifted code writes it, or None"""
+    for i, r in enumerate(LOAD_KEY):
+        m = r.match(code)
+        if m:
+            off = 0 if i == 0 else int(m.group(2), 16) * (int(m.group(3)) if i == 2 else 1)
+            return ('r' + m.group(1), off)
+    return None
+
+
 # ---- the function --------------------------------------------------------------------------------------------
 
 REG = re.compile(r'^(r|f)(\d+):(\d+)$')
@@ -355,6 +409,9 @@ class Lifter:
         self.extended = set()  # registers the original extends from 32 bits itself
         self.vmx = False  # vector values in it (lift_vmx.h)
         self.products = {}  # float products emitted for Lifter.fused: code -> the product in double
+        self.prod_ops = {}  # product code -> its two operands' codes
+        self.sums = {}  # '@SUMn@' -> [product code, ...] (a float sum of products, rendered in lift())
+        self.fchains = []  # float_chains() of the recompiled function
 
     def fresh(self):
         self.tmp += 1
@@ -589,6 +646,37 @@ class Lifter:
             return ('r', '(%s%s(%s))' % (op, rt.cpp(), code), rt)
         raise Reject('unary ' + op)
 
+    def render_sums(self, out):
+        """'@SUMn@' -> the sum's products in the order of a matching fmuls/fmadds chain, rounded as each instruction
+        rounds (float after the multiply, after each multiply-add from double); else in Ghidra's order, float
+        arithmetic, as before"""
+        def keys(term):
+            a, b = self.prod_ops[term]
+            ka, kb = load_key(a), load_key(b)
+            return frozenset((ka, kb)) if ka and kb else None
+
+        def render(ph):
+            terms = self.sums[ph]
+            ks = [keys(t) for t in terms]
+            if all(ks):
+                for ch in self.fchains:
+                    if sorted(map(sorted, ch)) == sorted(map(sorted, ks)) and len(set(ch)) == len(ch):
+                        by = dict(zip(ks, terms))
+                        code = 'float(%s)' % self.products[by[ch[0]]]
+                        for k in ch[1:]:
+                            code = 'float(%s + double(%s))' % (self.products[by[k]], code)
+                        self.matched_sums += 1
+                        return code
+            return '(' + ' + '.join(terms) + ')'
+        self.matched_sums = 0
+        rendered = {ph: render(ph) for ph in self.sums}
+        fixed = []
+        for line in out:
+            while '@SUM' in line:
+                line = re.sub(r'@SUM\d+@', lambda m: rendered[m.group(0)], line)
+            fixed.append(line)
+        return fixed
+
     def vrv(self, n):
         """(code, T) of a value used as a vector: a 16-byte array in guest memory (a stack slot) is loaded as one"""
         v = self.ex(n)
@@ -648,7 +736,16 @@ class Lifter:
             if op == '*':
                 code = 'float(double(%s) * double(%s))' % (a, b)
                 self.products[code] = 'double(%s) * double(%s)' % (a, b)  # (exactly the codes emitted here)
+                self.prod_ops[code] = (a, b)
                 return ('r', code, rt)
+            if op == '+':
+                ta = self.sums.get(a) or ([a] if a in self.products else None)
+                tb = self.sums.get(b) or ([b] if b in self.products else None)
+                if ta and tb:
+                    # a sum of products: written out at the end, in the instructions' order if a chain matches
+                    ph = '@SUM%d@' % len(self.sums)
+                    self.sums[ph] = ta + tb
+                    return ('r', ph, rt)
             if op in ('+', '-'):
                 pa, pb = self.products.get(a), self.products.get(b)
                 if pa and not pb:
@@ -1221,6 +1318,8 @@ class Lifter:
             # a local's constant through such a call in 826209B0, before it had the real parameters). Left to the check
             # since 2026-11-29; LIFT_STACK_CALLS=0 leaves these functions out again.
             raise Reject('stack locals and calls')
+        if self.sums:
+            out = self.render_sums(out)
         if self.vmx:
             # the recompiled code turns flush-to-zero on before each vector float instruction (lift_vmx.h does too)
             # and off before each scalar one: after vector code, a scalar float statement turns it off first
@@ -1452,6 +1551,7 @@ def main(argv):
     # the function isn't kept); --strict leaves out functions that reach them at all.
     calls, impure, setups, extended = {}, set(), {}, {}
     fused = set()  # functions with single-precision multiply-adds (Lifter.fused)
+    fchains = {}  # their fmuls/fmadds chains (float_chains)
     ppc = ppc_tu4(ROOT)
     for f in os.listdir(ppc):
         if f.startswith('ppc_recomp.') and f.endswith('.cpp'):
@@ -1462,6 +1562,7 @@ def main(argv):
                 setups[a] = call_setup(body)
                 if re.search(r'// fn?m(?:add|sub)s ', body):
                     fused.add(a)
+                    fchains[a] = float_chains(body)
                 # registers the original sign- or zero-extends from 32 bits: where Ghidra's C casts one of those to
                 # 64 bits, the cast is that extension (8263E068's extsw), not a read of the register's top half
                 extended[a] = {int(r) for r in re.findall(r'// (?:extsw|clrldi|rldicl) r\d+,r(\d+)', body)}
@@ -1580,6 +1681,7 @@ def main(argv):
             lifter = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
             lifter.overridden = f['addr'] in overridden
             lifter.fused = addr in fused
+            lifter.fchains = fchains.get(addr, [])
             lifter.extended = extended.get(addr, set())
             code = lifter.lift(fn[0])
             if f['addr'] in partial:
