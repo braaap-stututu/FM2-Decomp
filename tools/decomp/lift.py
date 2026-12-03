@@ -1290,6 +1290,12 @@ class Lifter:
                     # register): its value where it's used, which the lifted code's same calls leave the same
                     if not t.scalar():
                         raise Reject('register input type')
+                    if s.name in assigned.names and m.group(1) == 'in':
+                        # Ghidra reuses the register's variable as a local after assigning it (786 times in 297
+                        # functions on 3 Dec): the register as the function found it, then an ordinary local
+                        self.vars[s.name] = (t, 'host', 0)
+                        head.append('    %s v_%s = %s;' % (t.cpp(), s.name, reg_read(m.group(2), int(m.group(3)), t)))
+                        continue
                     self.vars[s.name] = (t, 'reg', (m.group(2), int(m.group(3))))
                     continue
                 km = re.fullmatch(r'in_stack_([0-9a-f]{8})', s.name)
