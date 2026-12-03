@@ -1,15 +1,14 @@
 # FM2 decomp: status
 
-Last updated 2026-12-02, evening (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
+Last updated 2026-12-03, afternoon (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
 that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the background is
 [decomp-research.md](decomp-research.md).
 
 ## Start here (next session)
 
-State on 2 Dec (20:30): **7,767 kept, 21 routes, 15,315 lifted; physics tree 245 of 1,094 kept** (837 run on some
-route). `build/deck-tu-kept` (from `out/lift` = `out/lift-kept46`, kept over rounds 43-46's 164 check runs) passes
-every gate below: race start 13 s, vinyl drawn, no freeze, shadows right, racefps 9,496, `ab.sh` kept 116.1 against
-plain 115.4.
+State on 3 Dec (14:00): **7,850 kept (round 50), physics tree 250 of 1,094 kept**, `out/lift` = `out/lift-kept50`, every
+gate right (`ab.sh` kept 114.2 against plain 116.3). Round 51 (`out/lift-all19`, 15,814 lifted: stack arguments, float
+call overrides) running; 649 kept functions changed code in it, so expect a dip before they're checked again.
 
 **Gates after changing the kept set (all of them; 1 Dec showed each one catching something the others passed):**
 `racestart.sh` (~13 s); `bisect.py <kept exe> <empty file> <test>` with `BISECT_BASE=<kept list>` for each of
@@ -115,6 +114,34 @@ decompiled again), `out/check_*` and `out/check-before<round>/` (each round's ru
   and `lift-all10` kept out (`LIFT_STALE`, `tools/decomp/funcdiff.py`): **7,181**. Race start 13 s; vinyl 134;
   `ab.sh 4`: kept 115.8, 115.4, 117.3, 113.7 (mean 115.6), plain 117.1, 112.9, 117.0, 116.7 (mean 115.9). An
   Exhibition race route would bring the Arcade race code back into the checks.
+
+## 3 Dec: rounding as the instructions round, checks past 1,024 calls, hooks, float and stack arguments
+
+- **Single-precision multiply-adds** (`lift.py`, functions whose recompiled code has `fmadds`/`fmsubs`/`fnm*s`): a
+  float product is `float(double(a) * double(b))` (exact in double), and a sum or difference with one product rounds
+  once from double, as XenonRecomp emits `fmadds`. Then **sums of products** (dot products): `float_chains()` reads
+  the recompiled fmuls/fmadds chain and its loads (parameter register + offset); a Ghidra sum whose products match
+  those loads is emitted in the chain's order and rounding (Ghidra's C reassociates it): 31 functions. Changed
+  functions differing on the same routes: 58 -> 49; multiply-add functions kept: 29 -> 37.
+- **`FM2_LIFT_MAX_CALLS`** (`lift.cpp`): checks stopped at 1,024 calls of a function, which per-frame physics reached
+  seconds into a race (95 of 213 physics functions with an unchecked branch had hit it). `routes.sh` gives race-now
+  routes 16,384. Not the menu-launched races: they then crawled at 1-2 fps through the menus and never raced.
+- **`lift.py --keep` with `LIFT_STALE_IN`**: stale addresses only in the older rounds' files (before, a changed
+  function couldn't be kept at all until `LIFT_STALE` was dropped: round 47 kept none of the 192 it changed).
+- **perf_probe's wait-loop counter** (8238D0B8) was the one hook in the calls of 50 physics functions (275 in all):
+  it's a pass-through inside checks now (`FM2_SHADOW_ORIGINAL`, which must be the hook's first statement for lift.py
+  to see it). Lifted 15,315 -> 15,590.
+- **Float arguments of indirect calls**: a float argument takes an integer slot too (r3, f1, r5 = int, float, int at
+  38 call sites; r3, f1-f3, r7 at 6), but Ghidra's convention for this language keeps the lists apart, so
+  `callsites.py` gives every integer slot up to the last integer argument, then the floats: 2,811 more call sites.
+  15,669 lifted.
+- **Stack arguments** (`stackparams.py`, `ghidra/ApplyStackParamsFm2.java`, `ghidra.sh stack_params`): callees get
+  the 32-bit stack arguments callers store (r1+0x54, ...) as parameters (439 functions; ones with 64-bit or float slots
+  left out); `lift.py` stores them into the outgoing slot (`sp - frame + offset`) and reads them at entry, and lifts
+  Ghidra's `in_stack_<offset>` (a slot read before written: callers that don't pass the argument) as stack memory.
+  LiftInfo was run again for all 18,774 (`out/lift-info12`): 15,814 lifted (physics 659); 1,274 lifted functions'
+  code changed with it.
+- Rounds: 47 7,704 (the keep bug above), 48 7,749 (physics 248), 49 7,784, 50 **7,850 (physics 250)**.
 
 ## 2 Dec (day): race checks that reach the race, braking routes, rounds 43-46
 
