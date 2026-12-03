@@ -11,15 +11,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lift  # noqa: E402
 from ppcdir import ppc_tu4  # noqa: E402
 
-slots = collections.defaultdict(set)
+# Only the slots every caller passes: a caller that calls without storing one (the slot is a local of its own, loaded or
+# addressed, so call_setup doesn't count it) gets Ghidra C that drops the local's own initialisation once the callee
+# has the parameter (round 51, 3 Dec: 164 functions read such a slot unwritten in their checks)
+slots = {}
 ppc = ppc_tu4(lift.ROOT)
 for f in sorted(os.listdir(ppc)):
     if f.startswith('ppc_recomp.') and f.endswith('.cpp'):
         t = open(os.path.join(ppc, f), encoding='utf-8', errors='replace').read()
         for m in re.finditer(r'PPC_FUNC_IMPL\(__imp__sub_([0-9A-F]{8})\) \{(.*?)\n\}', t, re.S):
-            for target, regs in lift.call_setup(m.group(2)).items():
-                if isinstance(target, int):
-                    slots[target] |= {r for r in regs if r[0] == 's'}
+            setup = lift.call_setup(m.group(2))
+            for c in set(re.findall(r'\bsub_([0-9A-F]{8})\(ctx, base\)', m.group(2))):
+                target = int(c, 16)
+                these = {r for r in setup.get(target, set()) if r[0] == 's'}
+                slots[target] = these if target not in slots else slots[target] & these
 n = 0
 for a in sorted(slots):
     if slots[a]:
