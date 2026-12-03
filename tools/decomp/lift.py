@@ -975,6 +975,7 @@ class Lifter:
                 sets.append(reg_write('r', 3, t, code))
                 ri = 4
         sig = self.sigs.get(target[1]) if target[0] == 'fn' and not imp else None
+        stack_passed = set()
         for i, arg in enumerate(n.args.exprs if n.args else []):
             v = self.ex(arg)
             if v[0] == 'fn':
@@ -982,6 +983,14 @@ class Lifter:
             else:
                 code, t = self.rv(arg)
             m = REG.match(sig[i]) if sig and i < len(sig) else None
+            sm = re.fullmatch(r'Stack\[(0x[0-9a-fA-F]+)\]:4', sig[i]) if sig and i < len(sig) else None
+            if sm and t.kind in ('int', 'ptr', 'bool'):
+                # a stack argument: into the outgoing slot of this function's frame, which the callee finds above its
+                # entry r1 (the frame the call is made with: ctx.r1 = sp - frame)
+                off = int(sm.group(1), 16)
+                sets.append('lift::Store<uint32_t>(base, uint32_t(sp - %d + %d), uint32_t(%s));' % (self.frame, off, code))
+                stack_passed.add('s%d' % off)
+                continue
             if m:  # where the callee reads it
                 sets.append(reg_write(m.group(1), int(m.group(2)), t, code))
                 # arguments past what the callee's signature lists go in the registers after these
@@ -1015,7 +1024,7 @@ class Lifter:
             # calls into one, which a call with fewer arguments would "drop" from another.
             reads = {r for r in reads if r[0] in 'fv'}  # (integer arguments come from the overrides; not float/vector)
         dropped = (self.setup.get(key, set()) & reads) - passed
-        stack = sorted(r for r in self.setup.get(key, set()) if r[0] == 's')
+        stack = sorted(r for r in self.setup.get(key, set()) if r[0] == 's' and r not in stack_passed)
         if stack:
             raise Reject('call drops a stack argument the original passes: %s to %s' % (
                 ' '.join(stack), key if isinstance(key, str) else '%08X' % key))
@@ -1244,6 +1253,12 @@ class Lifter:
             if not info:
                 raise Reject('parameter without storage')
             m = REG.match(info['storage'])
+            sm = re.fullmatch(r'Stack\[(0x[0-9a-fA-F]+)\]:4', info['storage'])
+            if sm and t.scalar() and t.kind != 'float' and t.bytes() == 4:
+                # a stack argument (ghidra/ApplyStackParamsFm2): in the caller's frame, above this function's entry r1
+                self.vars[p.name] = (t, 'host', 0)
+                head.append('    %s v_%s = lift::Load<%s>(base, uint32_t(sp + %d));' % (t.cpp(), p.name, t.cpp(), int(sm.group(1), 16)))
+                continue
             if not m:
                 raise Reject('parameter in ' + info['storage'])
             if p.name in av.names:
@@ -1276,6 +1291,15 @@ class Lifter:
                     if not t.scalar():
                         raise Reject('register input type')
                     self.vars[s.name] = (t, 'reg', (m.group(2), int(m.group(3))))
+                    continue
+                km = re.fullmatch(r'in_stack_([0-9a-f]{8})', s.name)
+                if km and t.scalar():
+                    # a stack slot read before this function writes it (Ghidra's in_stack_<offset from the entry r1>):
+                    # memory, read where it's used, as the original reads it (a caller's stack argument the callee's
+                    # signature now has, which this caller doesn't store, among them)
+                    off = int(km.group(1), 16)
+                    off = off - (1 << 32) if off & 0x80000000 else off
+                    self.vars[s.name] = (t, 'guest', off)
                     continue
                 vm = re.fullmatch(r'in_(vs?)(\d+)', s.name)
                 if vm and is_vec16(t):
