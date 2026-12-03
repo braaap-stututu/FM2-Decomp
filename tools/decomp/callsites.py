@@ -1,13 +1,12 @@
 """Indirect call sites whose Ghidra C drops arguments (lift.py's "call drops an argument ... to indirect"), with the
-integer argument registers the original sets up for each, for ghidra/ApplyCallOverridesFm2.java:
+argument registers the original sets up for each (integer slots, then floats), for ghidra/ApplyCallOverridesFm2.java:
 
   python3 -I tools/decomp/callsites.py <lift reasons.tsv> > out/decomp/callsites.txt   (lines "CALLER CALLSITE r3 r4 ...")
 
 Ghidra decompiles a virtual call with only the arguments it can see in its own model of the vtable slot (often just
 `this`), and the C then lacks the values the original passes; a call-site signature override makes it pass them all.
 Each bctrl in a function is matched to its recompiled call (the same order: XenonRecomp emits one indirect call per
-bctrl), and its arguments come from lift.call_setup's rules, per call. Only calls whose arguments are all integers:
-how this language allots float arguments next to integer ones isn't settled (2 Dec).
+bctrl), and its arguments come from lift.call_setup's rules, per call. Calls with vector arguments are left out.
 """
 import json, os, re, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -62,10 +61,15 @@ def main():
             continue
         for site, regs in zip(sites, calls):
             ints = sorted((r for r in regs if r[0] == 'r'), key=lambda r: int(r[1:]))
-            if any(r[0] in 'fvs' for r in regs) or not ints:
+            floats = sorted((r for r in regs if r[0] == 'f'), key=lambda r: int(r[1:]))
+            if any(r[0] in 'vs' for r in regs) or not (ints or floats):
                 continue
-            top = int(ints[-1][1:])
-            print('%s %08X %s' % (a, site, ' '.join('r%d' % i for i in range(3, top + 1))))
+            # A float argument takes an integer slot too (r3, f1, r5 is int, float, int: 38 call sites; r3, f1-f3, r7
+            # 6), but Ghidra's convention for this language keeps the two lists apart: every integer slot up to the
+            # last integer argument is given (the float ones as unused integers), then the floats.
+            top = int(ints[-1][1:]) if ints else 2
+            nf = int(floats[-1][1:]) if floats else 0
+            print('%s %08X %s' % (a, site, ' '.join(['r%d' % i for i in range(3, top + 1)] + ['f%d' % i for i in range(1, nf + 1)])))
             n += 1
     print('%d call sites; %d functions skipped (no body, or bctrl and calls not matched)' % (n, skipped), file=sys.stderr)
 

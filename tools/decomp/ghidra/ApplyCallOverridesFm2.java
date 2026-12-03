@@ -2,8 +2,8 @@
 // signature overrides: Ghidra's C for `(**(code **)(*this + 0x10))(this)` then passes r4, r5, ... too, instead of
 // dropping them (lift.py's "call drops an argument ... to indirect", 1,002 functions on 2 Dec).
 //
-// Arguments: a file of lines "CALLER CALLSITE r3 r4 ..." (tools/decomp/callsites.py): integer arguments only, each
-// an undefined4, in order from r3. The return is an undefined4: a caller that reads r3 after the call gets a value,
+// Arguments: a file of lines "CALLER CALLSITE r3 r4 ... f1 ..." (tools/decomp/callsites.py): integer arguments (each an
+// undefined4, from r3) then float ones (doubles, from f1). The return is an undefined4: a caller that reads r3 after the call gets a value,
 // one that doesn't ignores it. Writes to the project.
 //@category FM2
 
@@ -13,6 +13,7 @@ import java.util.List;
 
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
+import ghidra.program.model.data.DoubleDataType;
 import ghidra.program.model.data.FunctionDefinitionDataType;
 import ghidra.program.model.data.ParameterDefinition;
 import ghidra.program.model.data.ParameterDefinitionImpl;
@@ -41,7 +42,8 @@ public class ApplyCallOverridesFm2 extends GhidraScript {
                     FunctionDefinitionDataType sig = new FunctionDefinitionDataType("fm2_call_" + f[1]);
                     ParameterDefinition[] params = new ParameterDefinition[f.length - 2];
                     for (int i = 2; i < f.length; i++)
-                        params[i - 2] = new ParameterDefinitionImpl("param_" + f[i], Undefined4DataType.dataType, null);
+                        params[i - 2] = new ParameterDefinitionImpl("param_" + f[i],
+                            f[i].startsWith("f") ? DoubleDataType.dataType : Undefined4DataType.dataType, null);
                     sig.setArguments(params);
                     sig.setReturnType(Undefined4DataType.dataType);
                     sig.setCallingConvention(convention);
