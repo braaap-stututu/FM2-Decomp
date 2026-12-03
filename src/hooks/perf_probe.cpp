@@ -66,9 +66,12 @@ PPC_FUNC(sub_82369340)
 
 PPC_FUNC_IMPL(__imp__sub_82373E38);
 
-// The wait loop's timeout path: count how often it fires.
+// The wait loop's timeout path: count how often it fires. A counter only, so inside a check the original runs as it is
+// (FM2_SHADOW_ORIGINAL, first thing: lift.py looks for it there and then follows the hook; it was the one hook in the
+// calls of 50 physics functions, which kept them from being lifted, 3 Dec).
 PPC_FUNC(sub_82373E38)
 {
+    FM2_SHADOW_ORIGINAL(__imp__sub_82373E38);
     static LiveSwitch probe("FM2_PROBE_WAIT");
     static std::atomic<uint64_t> calls{ 0 };
     if (probe && (++calls % 200) == 1)
