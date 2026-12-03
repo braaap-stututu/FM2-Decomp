@@ -202,7 +202,11 @@ V_WRITE = re.compile(r'^\s*(?:simde_mm_store_(?:ps|si128)\(\(?(?:simde__m128i\*\
 ARG_CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)|PPC_CALL_INDIRECT_FUNC|\b(__imp__(?!sub_)\w+)\(ctx, base\)')
 # Kernel imports a check's lifted run can follow (src/kernel/imports_rtl.cpp runs them against the overlay): lifted
 # code may call these. Any other import ends the lifted run, so a function calling one could never be judged.
-FOLLOWED_IMPORTS = {'__imp__RtlEnterCriticalSection', '__imp__RtlLeaveCriticalSection'}
+# imports lifted code may call: inside a check they work on the overlay (src/kernel/imports_rtl.cpp: the critical
+# sections, their initialisation too since 3 Dec: 70 functions only initialise one, 50 of them with a spin count, which
+# the port ignores). Each reads only r3 (the section).
+FOLLOWED_IMPORTS = {'__imp__RtlEnterCriticalSection', '__imp__RtlLeaveCriticalSection', '__imp__RtlInitializeCriticalSection',
+                    '__imp__RtlInitializeCriticalSectionAndSpinCount'}
 
 
 def arg_names(kind, n):
@@ -489,6 +493,13 @@ class Lifter:
                 return ('mem', '0x%08Xu' % addr, t)
             if name in ('true', 'false'):
                 return ('r', name, T('bool'))
+            sk = re.fullmatch(r'_([iu])Stack([0-9a-f]{8})', name)
+            if sk:
+                # Ghidra's _iStack00000010: the stack slot at that offset from the entry r1, read at another size than
+                # it declared (here: a 32-bit int)
+                off = int(sk.group(2), 16)
+                off = off - (1 << 32) if off & 0x80000000 else off
+                return ('mem', 'uint32_t(sp + %d)' % off, T('int', 4, sk.group(1) == 'i'))
             raise Reject('unknown name ' + name)
         if isinstance(n, c_ast.Cast):
             t = type_of(n.to_type)
@@ -1549,6 +1560,10 @@ def main(argv):
     # names Ghidra prints for functions: FUN_xxxxxxxx, and the symbol names (unique ones only)
     count = collections.Counter(s['name'] for s in symbols.values())
     names_by_raw = {s['name']: int(a, 16) for a, s in symbols.items() if count[s['name']] == 1}
+    ambiguous = collections.defaultdict(list)  # sanitized name several functions share -> their addresses
+    for a, sy in symbols.items():
+        if count[sy['name']] > 1:
+            ambiguous[sanitize(sy['name'])].append(int(a, 16))
     rets = {int(f['addr'], 16): (f['ret']['storage'], f['ret']['type'], f['ret']['size']) for f in funcs if 'ret' in f}
     sigs = {int(f['addr'], 16): [p['storage'] for p in f['params']] for f in funcs if 'params' in f}
 
@@ -1670,6 +1685,11 @@ def main(argv):
             for ident in set(re.findall(r'\b[A-Za-z_]\w*\b', src)):
                 if ident in names_by_raw:
                     names[ident] = names_by_raw[ident]
+                elif ident in ambiguous:
+                    # a name several functions share (shared::vf4_2_classes): the one this function's code calls
+                    cands = [x for x in ambiguous[ident] if x in calls.get(addr, ())]
+                    if len(cands) == 1:
+                        names[ident] = cands[0]
             names.update(found)
             # opaque type names in casts and declarations
             extra = set(re.findall(r'\(\s*(\w+)\s*\*+\s*\)', src)) | set(re.findall(r'^\s*(\w+)\s+\**\w+\s*(?:\[\w+\])?\s*;', src, re.M))
