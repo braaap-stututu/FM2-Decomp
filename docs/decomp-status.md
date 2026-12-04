@@ -1,14 +1,40 @@
 # FM2 decomp: status
 
-Last updated 2026-12-03, afternoon (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
+Last updated 2026-12-04, evening (Steam Deck). All addresses TU4. "Checked" means "agreed with the original on the calls
 that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the background is
 [decomp-research.md](decomp-research.md).
 
 ## Start here (next session)
 
-State on 3 Dec (14:00): **7,850 kept (round 50), physics tree 250 of 1,094 kept**, `out/lift` = `out/lift-kept50`, every
-gate right (`ab.sh` kept 114.2 against plain 116.3). Round 51 (`out/lift-all19`, 15,814 lifted: stack arguments, float
-call overrides) running; 649 kept functions changed code in it, so expect a dip before they're checked again.
+State on 4 Dec (18:00): **8,035 kept (round 58), physics tree 271 of 1,094 kept (25%)**, `out/lift` =
+`out/lift-kept58`, every gate right (`ab.sh` kept 115.5 against plain 115.4). Lifted: `out/lift-all25` (16,357, with
+the read-back fix and vector arguments); LiftInfo `out/lift-info14`. Rounds now run in ledger mode (4 Dec section):
+`ledger.py` + `unverified.py` + `tools/decomp/deck/round2.sh` (state in `~/fm2-round-state`: `ledger_rounds.txt`,
+`cpaint_stop.txt`, `empty.txt`, `progress.md`, logs; run it as `ALL=out/lift-allNN TAG=NN INFO=out/lift-info14
+tools/decomp/deck/round2.sh`; its steps: copy the set to
+`out/lift`, build `deck-tu-lift`, archive `out/check_*`, rebuild the ledger, `FM2_LIFT_ENABLE` = the unverified list,
+`routes.sh check _a` then `_b` for the 12 race routes, ledger again, `lift.py --keep out/ledger.tsv`, kept build, gates).
+Running the same set again adds nothing (56: -2, 58: -2): **a round needs a lifter or analysis change to gain.**
+
+**Where the physics tree stands (ledger, 4 Dec):** 216 verified by the ledger (271 kept), 163 differ in some check
+(47 always), 189 lack a branch, 99 escaped or too big; ~257 never ran.
+
+**Next, by expected yield:**
+
+1. **Red-zone stores Ghidra drops (61 functions failing "stack", 14 of the 47 always-failing physics ones).** They
+   store floats below r1 and load them back as a vector (`stfs f1,-32(r1)` ... `lvlx v0,r1,-32`: scalars into vector
+   lanes). In `vmx128.sinc` `lvlx`/`lvrx`/`lvx`... are opaque `pcodeop`s, so Ghidra can't see they read memory and
+   drops the stores as dead. Give the vector loads real `LOAD` semantics in the sinc (and stores `STORE`), re-process
+   the project (back it up first), LiftInfo, lift. Example `82572C00` (2.2 M calls, always wrong).
+2. **Proofs into the keep** (`prove.py`, 4 Dec): proved functions need no branch coverage (`822A90F0`). Run it capped
+   (`ulimit -v 3000000`), one function per process, outside game runs; extend to calls (treat a callee as an
+   uninterpreted function of its inputs, same in both) and loops (bounded unrolling); then a `proved.txt` the keep
+   accepts in place of coverage. Find out why `8249B7A0` differs in the proof but passed 756 checks.
+3. **The 163 physics functions that differ**: by kind memory 88, big 19, stack 18, register 17 (most fixed by the
+   read-back fix: re-measure), escaped 13, return 8; 87 differ rarely (<20% of calls: rounding, races), 47 always.
+4. **Record and replay** (not started): record a function's inputs (registers, the memory it reads) in the game,
+   replay lifted and original outside it, thousands of checks a second, and vary the inputs for the rare branches.
+5. The earlier list below (single-precision rounding, branches no check ran, float arguments of indirect calls).
 
 **Gates after changing the kept set (all of them; 1 Dec showed each one catching something the others passed):**
 `racestart.sh` (~13 s); `bisect.py <kept exe> <empty file> <test>` with `BISECT_BASE=<kept list>` for each of
@@ -71,6 +97,52 @@ decompiled again), `out/check_*` and `out/check-before<round>/` (each round's ru
 `vlivein.json`/`vliveout.json`/`vwrites.json`, `callsites.txt`), the profiles `TU-career`/`TU-career2` (backups
 `~/fm2-profiles-backup`), and the Ghidra project in `~/fm2-ghidra` (call-site overrides applied; the copy before them:
 `~/fm2-ghidra/FM2-before-calloverrides`).
+
+## 4 Dec: faster verification (ledger, unverified-only checks, overlay), proofs, the read-back fix, rounds 54-58
+
+**Vector arguments** (`ghidra/ApplyVecParamsFm2.java`, `ghidra.sh vec_params`): the 401 functions that read a vector
+register first (`vlivein.json`) get it as a parameter (`param_vN` in Ghidra's `vs(N+32)` below 32); `lift.py` loads it
+from `ctx.vN` at entry and a caller stores its argument with `lift::VSet`. 16,355 lifted (+66, -9), physics lifted 690.
+Ghidra project before it: `~/fm2-ghidra/FM2-before-vecparams`; LiftInfo `out/lift-info14`.
+
+**The ledger** (`tools/decomp/ledger.py`): every check line of a function for as long as its lifted body and its
+`LiftStats` terms (return kind, branches, registers compared after the call) are unchanged, over every round since 39
+(`~/fm2-round-state/ledger_rounds.txt`: `set:glob` pairs; `round2.sh` appends each round). It replaces the rounds window and `LIFT_STALE`: evidence of
+unchanged code never expires. `lift.py --keep out/ledger.tsv` reads it like one check file.
+
+**Unverified-only checks** (`tools/decomp/deck/unverified.py`, `FM2_LIFT_ENABLE`): a round enables only the lifted
+functions the ledger hasn't verified (~8,800 of 16,357), and the second pass runs the 12 race routes only (the menu
+routes are scripted: a second pass repeats the first). Race routes check 1.4-2x the calls in the same time (`race`
+3.8 M -> 7.6 M), and a round takes ~3 h 20 min instead of ~4 h 30. The round script is `tools/decomp/deck/round2.sh`
+(the steps as README's, with the ledger before the keep).
+
+**The overlay** (`lift.cpp`, `ShadowOverlay`): a check's private memory, 4 KB pages with a written-bit per byte, in place
+of an `unordered_map` of bytes (7.4% of a check run's samples, the largest single cost; `Fm2ShadowLoad` another 4.4%).
+
+**Proofs** (`tools/decomp/prove.py`, prototype): clang -O2 IR of the lifted function and of the recompiled original
+(both built without `FM2_STORE_LOG`; the lifted ones made non-static, noinline), executed symbolically over every path
+(no loops, no calls yet) and handed to z3: memory outside the dead stack, `r3.u32`/`f1` by the return kind, and the
+`outs` registers. Models the SSE control word (`ldmxcsr`: DAZ/FTZ), lane-wise vector ops, constant tables. Of the 77
+physics functions without calls or loops, 16 proved, 7 differ (6 already failing checks: real bugs; `8249B7A0` passed
+756 checks: unexplained), the rest IR it doesn't take yet. Two injected bugs were caught. `822A90F0` is proved though
+no check ran one of its branches. **z3 used several GB on the vector functions** and Claude Code reaped the run with
+the game in a check: run it capped (`ulimit -v`), one at a time, outside game runs. z3 lives in a venv
+(`pip install z3-solver`). Not yet wired into the keep.
+
+**The read-back fix** (`livein.py`): `liveout.json` (registers callers read after a call; the check compares them) is
+meant to hold the callers' own reads, but the pass looked imports up with `.get(name, ALL)` on an empty dict, so any
+later import call (`RtlLeaveCriticalSection`, ...) "read" every argument register: 667 functions had r4-r10 and f1-f13
+compared, and a compiled replacement can't leave scratch registers as the original does. Now 0 (21,930 registers -> 6,967;
+vector read-backs 943 functions -> 179). 289 functions' check terms changed (122 of them failing on "register"); in
+round 57, 110 of the 117 called passed. The ledger restarts those functions' evidence.
+
+**Gates:** the tourshot reached the Starting Grid again until round 55 (round 54's "80, ok" was that screen); with
+`TITLE` it shows the vinyl editor: a white layer (134). Round 55 read 60 once (a purple layer); plain twice and kept
+twice read 133-134: the colour drift. The gate retries once before failing.
+
+Rounds: 54 (`lift-all23`): 7,862 kept, physics 263. 55 (`lift-all24`, first in ledger mode): 7,998, physics 269.
+56 (same set): 7,996 (same routes again add nothing). 57 (`lift-all25`, read-back fix): 8,037, physics 271. 58 (same set):
+8,035, physics 271 (tourshot 55, retry 134). All gates right; `ab.sh` kept and plain within noise every round.
 
 ## 1 Dec: thunks rechecked, a no-op that looked like an argument
 

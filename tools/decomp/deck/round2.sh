@@ -1,0 +1,44 @@
+#!/bin/bash
+# A check round, 4 Dec: the ledger (tools/decomp/ledger.py) holds every check of unchanged code, so check runs enable
+# only the functions it hasn't verified (FM2_LIFT_ENABLE, unverified.py); the second pass is for the race routes only
+# (menu routes are deterministic); the keep reads the ledger. Then the kept build and the gates as before.
+# Env: ALL (lift set), TAG, INFO. $S/ledger_rounds.txt lists "set:glob" for the earlier rounds.
+S=${ROUND_STATE:-$HOME/fm2-round-state}; mkdir -p "$S"  # progress.md, logs, kept lists, ledger_rounds.txt
+D="/home/deck/claude projects/FM2-decomp"; cd "$D"
+P(){ echo "$(date +%H:%M) round: $*" >> $S/progress.md; }
+P "start (set $ALL, ledger mode)"
+rm -rf out/lift && cp -a $ALL out/lift && touch out/lift/*.cpp
+distrobox enter regpu -- cmake --build build/deck-tu-lift --target fm2 > $S/round_build.log 2>&1 || { P "FAILED check build"; exit 1; }
+P "check build done"
+mkdir -p out/check-before$TAG && mv out/check_*_[ab].tsv out/check-before$TAG/ 2>/dev/null
+python3 -I tools/decomp/ledger.py $ALL out/ledger.tsv $(cat $S/ledger_rounds.txt) > $S/ledger.log 2>&1
+python3 -I tools/decomp/deck/unverified.py $ALL out/ledger.tsv out/unverified.txt >> $S/ledger.log 2>&1
+P "$(tail -2 $S/ledger.log | paste -sd' ')"
+RACES="race race3 race7 drive5 hvar hd5 hd2c3 crace cevent exhib exA exB"
+(
+  export FM2_LIFT_ENABLE="Z:$(printf %s "$D/out/unverified.txt" | tr / '\\')"
+  tools/decomp/deck/routes.sh check _a >> $S/round_checks.log 2>&1
+  echo "$(date +%H:%M) round: checks _a done: $(ls out/check_*_a.tsv | wc -l) files" >> $S/progress.md
+  tools/decomp/deck/routes.sh check _b $RACES >> $S/round_checks.log 2>&1
+  echo "$(date +%H:%M) round: checks _b (races) done: $(ls out/check_*_b.tsv | wc -l) files" >> $S/progress.md
+)
+echo "$ALL:out/check-before$((TAG + 1))/check_*_[ab].tsv" > $S/ledger_this.txt  # (where this round's files will be archived)
+python3 -I tools/decomp/ledger.py $ALL out/ledger.tsv $(cat $S/ledger_rounds.txt) "$ALL:out/check_*_[ab].tsv" > $S/ledger.log 2>&1
+P "$(tail -1 $S/ledger.log)"
+distrobox enter regpu -- python3 -I tools/decomp/lift.py $INFO/info.jsonl --keep out/ledger.tsv > $S/round_keep.log 2>&1
+P "keep: $(tail -1 $S/round_keep.log | cut -c1-120)"
+echo " $(cat $S/ledger_this.txt)" >> $S/ledger_rounds.txt  # later rounds count this one's files where they'll be archived
+rm -rf out/lift-kept$TAG; cp -a out/lift out/lift-kept$TAG
+distrobox enter regpu -- cmake --build build/deck-tu-kept --target fm2 >> $S/round_build.log 2>&1 || { P "FAILED kept build"; exit 1; }
+P "racestart: $(tools/decomp/deck/racestart.sh build/deck-tu-kept/fm2.exe)"
+grep -oh 'lifted_[0-9A-F]*' out/lift/lift_*.cpp | sed 's/lifted_//' | sort -u > $S/kept$TAG.txt
+# the tourshot: a new vinyl layer's colour can drift with run timing (white 134 usually; purple 60 once, 4 Dec, not
+# reproducible): bad only if a second try is bad too
+TS(){ BISECT_BASE=$S/kept$TAG.txt timeout 400 python3 -I tools/decomp/deck/bisect.py build/deck-tu-kept/fm2.exe $S/kept$TAG.txt tourshot "$S/cpaint_stop.txt:TU-career:450,240,610,360:70" 2>&1 | head -1; pkill -f "deck/bisect.py build"; sleep 2; }
+T1=$(TS); case "$T1" in *BAD*) T1="$T1; retry: $(TS)";; esac
+P "tourshot: $T1"
+for g in "racefreeze 40:3600" "raceshot 32:480,640,800,710:50"; do P "$g: $(BISECT_BASE=$S/kept$TAG.txt python3 -I tools/decomp/deck/bisect.py build/deck-tu-kept/fm2.exe $S/empty.txt ${g} 2>&1 | head -1)"; done
+P "racefps: $(BISECT_BASE=$S/kept$TAG.txt python3 -I tools/decomp/deck/bisect.py build/deck-tu-kept/fm2.exe $S/empty.txt racefps 30:120:9800 2>&1 | head -1)"
+tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe > $S/ab$TAG.log 2>&1
+P "ab: $(awk '{print $1,$2}' $S/ab$TAG.log | paste -sd' ')"
+P "DONE"

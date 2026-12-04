@@ -1,4 +1,4 @@
-# tools/decomp/funcdiff.py: functions whose lifted body differs between two lift sets: <dirA> <dirB> prints the addresses (not the new ones in B: they have no older checks), for LIFT_STALE
+# Functions whose lifted body differs between two lift sets: funcdiff.py <dirA> <dirB> -> addresses (also new ones in B)
 import sys, glob, re, os
 def bodies(d):
     out = {}
