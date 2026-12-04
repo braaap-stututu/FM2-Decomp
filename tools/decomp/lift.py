@@ -988,6 +988,14 @@ class Lifter:
         sig = self.sigs.get(target[1]) if target[0] == 'fn' and not imp else None
         stack_passed = set()
         for i, arg in enumerate(n.args.exprs if n.args else []):
+            vp = re.fullmatch(r'(?:vs(\d+)|v(\d+)):16', sig[i]) if sig and i < len(sig) else None
+            if vp:
+                # a vector argument: into the VMX register the callee reads it from
+                vn = int(vp.group(1)) - 32 if vp.group(1) else int(vp.group(2))
+                vc, vt = self.vrv(arg)
+                sets.append('lift::VSet(ctx.v%d.u8, %s);' % (vn, self.as_vec(vc, vt)))
+                self.vmx = True
+                continue
             v = self.ex(arg)
             if v[0] == 'fn':
                 code, t = '0x%08Xu' % v[1], U32
@@ -1028,7 +1036,7 @@ class Lifter:
             reads = set(self.livein.get('%08X' % key, ['r%d' % i for i in range(3, 11)] + ['f%d' % i for i in range(1, 14)]))
         else:
             reads = {'r%d' % i for i in range(3, 11)} | {'f%d' % i for i in range(1, 14)} | {'v%d' % i for i in range(128)}
-        passed = set(re.findall(r'ctx\.([rf]\d+)\.', ' '.join(sets)))
+        passed = set(re.findall(r'ctx\.([rfv]\d+)\.', ' '.join(sets)))
         if key == 'indirect' and getattr(self, 'overridden', False):
             # every indirect call here has its call-site signature in Ghidra (callsites.py, ApplyCallOverridesFm2):
             # each passes what the original sets up for that call. call_setup merges all of a function's indirect
@@ -1263,6 +1271,14 @@ class Lifter:
             info = params.get(p.name)
             if not info:
                 raise Reject('parameter without storage')
+            vp = re.fullmatch(r'(?:vs(\d+)|v(\d+)):16', info['storage'])
+            if vp and is_vec16(t):
+                # a vector argument (ghidra/ApplyVecParamsFm2): Ghidra's vsN is VMX register N - 32, its vN register N
+                n = int(vp.group(1)) - 32 if vp.group(1) else int(vp.group(2))
+                self.vars[p.name] = (VEC, 'host', 0)
+                head.append('    lift::V128 v_%s = lift::VGet(ctx.v%d);' % (p.name, n))
+                self.vmx = True
+                continue
             m = REG.match(info['storage'])
             sm = re.fullmatch(r'Stack\[(0x[0-9a-fA-F]+)\]:4', info['storage'])
             if sm and t.scalar() and t.kind != 'float' and t.bytes() == 4:
