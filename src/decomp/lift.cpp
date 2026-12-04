@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <memory>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -35,7 +36,75 @@ struct Logged
     uint8_t old[16]; // up to a vector
 };
 thread_local std::vector<Logged>* t_log = nullptr;
-thread_local std::unordered_map<uint32_t, uint8_t>* t_overlay = nullptr;
+// A check's private copy of the memory its runs write, 4 KB pages of data with a bit per byte saying it was written
+// (4 Dec: the std::unordered_map of single bytes this replaces was a third of a check run's time in the game's code)
+class ShadowOverlay
+{
+    struct Page
+    {
+        uint8_t data[4096];
+        uint64_t set[64];
+    };
+    std::unordered_map<uint32_t, std::unique_ptr<Page>> pages_;
+    uint32_t lastKey_ = ~0u;
+    Page* last_ = nullptr;
+    size_t n_ = 0;
+    Page* Find(uint32_t a) const
+    {
+        const uint32_t k = a >> 12;
+        if (k == lastKey_)
+            return last_;
+        auto it = pages_.find(k);
+        if (it == pages_.end())
+            return nullptr;
+        auto* self = const_cast<ShadowOverlay*>(this);
+        self->lastKey_ = k, self->last_ = it->second.get();
+        return last_;
+    }
+
+public:
+    const uint8_t* get(uint32_t a) const
+    {
+        const Page* p = Find(a);
+        const uint32_t o = a & 4095;
+        return p && (p->set[o >> 6] >> (o & 63) & 1) ? &p->data[o] : nullptr;
+    }
+    uint8_t& operator[](uint32_t a)
+    {
+        Page* p = Find(a);
+        if (!p)
+        {
+            auto np = std::make_unique<Page>();
+            memset(np->set, 0, sizeof(np->set));
+            p = np.get();
+            pages_.emplace(a >> 12, std::move(np));
+            lastKey_ = a >> 12, last_ = p;
+        }
+        const uint32_t o = a & 4095;
+        if (!(p->set[o >> 6] >> (o & 63) & 1))
+        {
+            p->set[o >> 6] |= 1ull << (o & 63);
+            n_++;
+        }
+        return p->data[o];
+    }
+    size_t size() const { return n_; }
+    size_t count(uint32_t a) const { return get(a) != nullptr; }
+    std::vector<std::pair<uint32_t, uint8_t>> items() const
+    {
+        std::vector<std::pair<uint32_t, uint8_t>> out;
+        out.reserve(n_);
+        for (const auto& [k, p] : pages_)
+            for (uint32_t w = 0; w < 64; w++)
+                for (uint64_t m = p->set[w]; m; m &= m - 1)
+                {
+                    const uint32_t o = w * 64 + uint32_t(__builtin_ctzll(m));
+                    out.emplace_back(k << 12 | o, p->data[o]);
+                }
+        return out;
+    }
+};
+thread_local ShadowOverlay* t_overlay = nullptr;
 // real memory a lifted run read, each byte as it was read (repeats and all: a map of first reads made checks too
 // slow to boot)
 struct ReadByte
@@ -233,10 +302,9 @@ uint64_t Fm2ShadowLoad(const uint8_t* base, uint32_t addr, uint32_t size)
     for (uint32_t i = 0; i < size; i++)
     {
         const uint32_t a = addr + i;
-        auto it = t_overlay->find(a);
         uint8_t b;
-        if (it != t_overlay->end())
-            b = it->second;
+        if (const uint8_t* ov = t_overlay->get(a))
+            b = *ov;
         else if (Poisoned(a))
         {
             b = t_poison;
@@ -261,9 +329,8 @@ void Fm2ShadowRead(const uint8_t* base, uint32_t addr, void* out, uint32_t size)
     for (uint32_t i = 0; i < size; i++)
     {
         const uint32_t a = addr + i;
-        auto it = t_overlay->find(a);
-        if (it != t_overlay->end())
-            o[i] = it->second;
+        if (const uint8_t* ov = t_overlay->get(a))
+            o[i] = *ov;
         else if (Poisoned(a))
         {
             o[i] = t_poison;
@@ -423,7 +490,7 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     // the lifted version, against the overlay
     t_depth++;
     g_fm2StoreLog = false;
-    std::unordered_map<uint32_t, uint8_t> overlay;
+    ShadowOverlay overlay;
     std::vector<ReadByte> reads;
     std::vector<uint32_t> jmpbufs;
     t_overlay = &overlay;
@@ -460,7 +527,8 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     // says whether the two saw the same inputs. If the original's run can't be followed (an import, a hook) the check
     // falls back to comparing with the original's real run below. FM2_LIFT_TWIN=0: always that.
     static const bool useTwin = !getenv("FM2_LIFT_TWIN") || atoi(getenv("FM2_LIFT_TWIN"));
-    std::unordered_map<uint32_t, uint8_t> twinOverlay, twinBefore;
+    ShadowOverlay twinOverlay;
+    std::unordered_map<uint32_t, uint8_t> twinBefore;
     std::vector<ReadByte> twinReads;
     std::vector<uint32_t> twinPoisonReads;
     PPCContext o = entry;
@@ -492,10 +560,10 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         // what was there before, where only one of the two wrote (the real original is about to change it)
         if (twin)
         {
-            for (const auto& [a, v] : overlay)
+            for (const auto& [a, v] : overlay.items())
                 if (!twinOverlay.count(a))
                     twinBefore.emplace(a, base[a]);
-            for (const auto& [a, v] : twinOverlay)
+            for (const auto& [a, v] : twinOverlay.items())
                 if (!overlay.count(a))
                     twinBefore.emplace(a, base[a]);
         }
@@ -603,16 +671,15 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
                     s.calls++;
                     return;
                 }
-        auto value = [&](const std::unordered_map<uint32_t, uint8_t>& m, uint32_t a) {
-            auto it = m.find(a);
-            if (it != m.end())
-                return it->second;
+        auto value = [&](const ShadowOverlay& m, uint32_t a) {
+            if (const uint8_t* ov = m.get(a))
+                return *ov;
             auto r = seen.find(a);
             return r != seen.end() ? r->second : twinBefore[a];
         };
         for (const auto* m : { &overlay, &twinOverlay })
         {
-            for (const auto& [a, v] : *m)
+            for (const auto& [a, v] : m->items())
                 if (!dead(a) && value(overlay, a) != value(twinOverlay, a))
                 {
                     memSame = false, at = a, was = value(twinOverlay, a), now = value(overlay, a);
@@ -624,7 +691,7 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     }
     else
     {
-        for (const auto& [a, v] : overlay)
+        for (const auto& [a, v] : overlay.items())
             if (!dead(a) && base[a] != v)
             {
                 memSame = false, at = a, was = base[a], now = v;
@@ -674,7 +741,8 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     static const uint32_t trace = getenv("FM2_LIFT_TRACE") ? uint32_t(strtoul(getenv("FM2_LIFT_TRACE"), nullptr, 16)) : 0;
     if (trace == s.address && !memSame && s.wrong < 2)
     {
-        std::map<uint32_t, uint8_t> sorted(overlay.begin(), overlay.end());
+        const auto items = overlay.items();
+        std::map<uint32_t, uint8_t> sorted(items.begin(), items.end());
         std::string line;
         for (const auto& [a, v] : sorted)
             if (!dead(a))
