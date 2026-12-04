@@ -141,7 +141,7 @@ def livein(instrs, labels, summary, imports, clob=None, indirect_reads=INTS):
                 k |= clob.get(int(c[4:], 16), VOLATILE) if clob is not None else VOLATILE
             else:
                 if c.startswith('__imp__') and not c.startswith('__imp__sub_'):
-                    g |= imports.get(c[7:], ALL) & ~k
+                    g |= (imports.get(c[7:], ALL) if imports is not None else 0) & ~k  # (None: the read-back pass, an import's reads aren't the caller's)
                 k |= VOLATILE
         if ins['indirect']:
             g |= indirect_reads & ~k
@@ -278,7 +278,7 @@ def vectors(ppc):
         no_reads = collections.defaultdict(int)
         uses, tails = {}, {}
         for a, (instrs, labels) in funcs.items():
-            for c, vs in livein(instrs, labels, no_reads, no_reads, clob, 0)[1].items():
+            for c, vs in livein(instrs, labels, no_reads, None, clob, 0)[1].items():
                 for v in vs:
                     if v == 'tail':
                         tails.setdefault(a, set()).add(c)
@@ -346,7 +346,7 @@ def main():
     no_reads = collections.defaultdict(int)
     uses, tails = {}, {}
     for a, (instrs, labels) in funcs.items():
-        for c, vs in livein(instrs, labels, no_reads, no_reads, clob, 0)[1].items():
+        for c, vs in livein(instrs, labels, no_reads, None, clob, 0)[1].items():
             for v in vs:
                 if v == 'tail':
                     tails.setdefault(a, set()).add(c)

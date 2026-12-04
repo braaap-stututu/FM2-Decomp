@@ -16,10 +16,15 @@ import sys
 
 
 def bodies(d):
+    """address -> hash of its lifted body and its check's terms (LiftStats: the return kind, the branch count and the
+    registers compared after the call), so evidence gathered under other terms doesn't count (4 Dec: livein.py's
+    read-back fix changed the registers compared for 289 functions)"""
     out = {}
     for f in sorted(glob.glob(os.path.join(d, 'lift_*.cpp'))):
-        for m in re.finditer(r'static \w+ lifted_([0-9A-F]{8})\(.*?\n\}', open(f, encoding='utf-8', errors='replace').read(), re.S):
-            out[m.group(1)] = hashlib.sha1(m.group(0).encode()).hexdigest()
+        t = open(f, encoding='utf-8', errors='replace').read()
+        terms = dict(re.findall(r'LiftStats s\(0x([0-9A-F]{8}), ([^)]*)\)', t))
+        for m in re.finditer(r'static \w+ lifted_([0-9A-F]{8})\(.*?\n\}', t, re.S):
+            out[m.group(1)] = hashlib.sha1((m.group(0) + terms.get(m.group(1), '')).encode()).hexdigest()
     return out
 
 
