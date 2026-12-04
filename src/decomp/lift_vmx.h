@@ -22,6 +22,11 @@ inline V128 VGet(const PPCVRegister& r)
     return v;
 }
 
+inline void VSet(uint8_t* r, V128 v) // a vector argument into ctx.vN (lift.py: VSet(ctx.vN.u8, ...))
+{
+    memcpy(r, &v, 16);
+}
+
 // lvx/stvx: 16 bytes in guest (big-endian) order, through the check's overlay like every lifted load and store
 inline V128 LoadV(const uint8_t* base, uint32_t a)
 {
