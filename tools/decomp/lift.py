@@ -781,6 +781,49 @@ class Lifter:
             if statement:
                 return 'lift::Store<%s>(base, %s, %s(%s))' % (rt.cpp(), addr, rt.cpp(), rc), rt
             raise Reject('wide store as a value')
+        pm = re.fullmatch(r'_(\d+)_(\d+)_', lv.field.name) if isinstance(lv, c_ast.StructRef) and lv.type == '.' else None
+        if pm:
+            # Ghidra's piece of a vector, assigned (auVar7._8_4_ = local_10: a vector built from the floats a load
+            # reads): bytes off..off+size in memory order, the rest kept
+            vv = self.ex(lv.name)
+            off, size = int(pm.group(1)), int(pm.group(2))
+            whole = 16 if vv[2].kind == 'vec' or is_vec16(vv[2]) else vv[2].bytes() if vv[2].scalar() else 0
+            if vv[0] == 'var' and vv[2].kind == 'vec' and n.op == '=' and size not in (1, 2, 4, 8) and off + size <= 16:
+                # a wider piece (auVar3._4_12_ = auStack_1c: 12 bytes of a stack array): the bytes in memory order
+                src = self.ex(n.rvalue)
+                if src[0] != 'mem' or src[2].kind != 'array' or src[2].bytes() != size:
+                    raise Reject('assignment to a wide piece')
+                self.vmx = True
+                return '(%s = lift::vmx::SetPiece(%s, %d, %d, lift::vmx::LoadBytes(base, %s, %d)))' % (
+                    vv[1], vv[1], 8 * (16 - off - size), 8 * size, src[1], size), VEC
+            if n.op != '=' or size not in (1, 2, 4, 8) or off + size > whole:
+                raise Reject('assignment to a piece')
+            mem = vv[0] == 'mem'
+            if not mem and (vv[0] != 'var' or vv[2].kind not in ('vec', 'int')):
+                raise Reject('assignment to a piece')
+            rc, rt = self.rv(n.rvalue)
+            u = 'uint%d_t' % (8 * size)
+            if rt.kind == 'float':
+                if rt.size != size:
+                    raise Reject('piece of a float between sizes')
+                bits = 'std::bit_cast<%s>(%s(%s))' % (u, rt.cpp(), rc)
+            elif rt.kind in ('int', 'ptr', 'bool'):
+                bits = '%s(%s)' % (u, rc)
+            else:
+                raise Reject('piece from ' + rt.kind)
+            if mem:
+                # a piece of a variable in guest memory (local_100._0_4_ = x): its bytes, big-endian, at their address
+                if not statement:
+                    raise Reject('piece store as a value')
+                return 'lift::Store<%s>(base, uint32_t(%s + %d), %s)' % (u, vv[1], off, bits), T('int', size, False)
+            sh = 8 * (whole - off - size)
+            if vv[2].kind == 'int':
+                t = vv[2]
+                mask = ((1 << (8 * size)) - 1) << sh
+                return '(%s = %s((uint64_t(%s) & ~0x%xull) | (uint64_t(%s) << %d)))' % (
+                    vv[1], t.cpp(), vv[1], mask, bits, sh), t
+            self.vmx = True
+            return '(%s = lift::vmx::SetPiece(%s, %d, %d, lift::V128(%s)))' % (vv[1], vv[1], sh, 8 * size, bits), VEC
         lhs = self.ex(n.lvalue)
         t = lhs[2]
         if lhs[0] == 'mem' and is_vec16(t):
@@ -907,6 +950,14 @@ class Lifter:
             (a, at), (b, bt) = self.vrv(args[0]), self.vrv(args[1])
             self.vmx = True
             return ('r', '(%s %s %s)' % (self.as_vec(a, at), VMX_BITS[name], self.as_vec(b, bt)), VEC)
+        if name in VMX_LOADS and len(args) == 2:
+            # vmx128.sinc since 4 Dec: (the address's low 4 bits, the 16 bytes from EA for lvlx, from EA - 16 for lvrx),
+            # so Ghidra sees the read and keeps the stores feeding it
+            (lo, lt), (m, mt) = self.rv(args[0]), self.vrv(args[1])
+            if lt.kind != 'int':
+                raise Reject(name + ' of ' + lt.kind)
+            self.vmx = True
+            return ('r', 'lift::vmx::%sM(uint32_t(%s), %s)' % (VMX_LOADS[name], lo, self.as_vec(m, mt)), VEC)
         if name in VMX_LOADS or name == 'loadVectorForShiftLeft':
             code, t = self.rv(args[0])
             if t.kind not in ('int', 'ptr'):
@@ -1326,7 +1377,7 @@ class Lifter:
                     self.vars[s.name] = (t, 'reg', (m.group(2), int(m.group(3))))
                     continue
                 km = re.fullmatch(r'in_stack_([0-9a-f]{8})', s.name)
-                if km and t.scalar():
+                if km and (t.scalar() or t.kind == 'array'):
                     # a stack slot read before this function writes it (Ghidra's in_stack_<offset from the entry r1>):
                     # memory, read where it's used, as the original reads it (a caller's stack argument the callee's
                     # signature now has, which this caller doesn't store, among them)
@@ -1347,7 +1398,8 @@ class Lifter:
                     continue
                 if s.name.startswith(('in_', 'unaff_', 'extraout_')):
                     raise Reject('register input')
-                if is_vec16(t) and re.fullmatch(r'vs?\d+:16', storage):
+                if is_vec16(t) and re.fullmatch(r'vs?\d+:16|HASH:[0-9a-f]+:16', storage):
+                    # (a HASH one: a temporary, 4 Dec: the vectors Ghidra builds from the floats an lvlx reads)
                     self.vars[s.name] = (VEC, 'host', 0)
                     head.append('    lift::V128 v_%s{};' % s.name)
                     self.vmx = True

@@ -183,9 +183,16 @@ def sleigh(out):
             # accumulating forms read their destination too
             if name.startswith(('vmaddfp128', 'vnmsubfp128', 'vrlimi128', 'vmaddcfp128')) and 'vD128' not in args:
                 args = ['vD128'] + args
+            if name in MEMREAD:
+                # the bytes it reads, as a second input: an opaque pcodeop hides the read, and Ghidra then drops the
+                # stores feeding it as dead (82572C00: stfs f1,-32(r1) ... lvlx v0,r1,-32; 4 Dec)
+                pre, rd = memread(name, 'EA128')
+                args = [rd] + [a for a in args if a != 'EA128']
             ops.add(op)
             call = '%s(%s)' % (op, ', '.join(args))
             body = ('vD128 = %s;' % call) if dest else ('%s;' % call)
+            if name in MEMREAD:
+                body = pre + body
         lines.append(':%s %s is %s { %s }' % (name, ', '.join(disp), ' & '.join(pat), body))
     # the Cell unaligned loads and stores the 360 also has (X-form, the normal 32 registers): in the table as CELL
     # (the "l" forms, lvlxl and co, share encodings with newer ISA instructions Ghidra has, and FM2 doesn't use them)
@@ -196,13 +203,28 @@ def sleigh(out):
                          '{ %s(RA_OR_ZERO + B, vrS); }' % (name, xop, name))
         else:
             lines.append(':%s vrD,RA_OR_ZERO,B is OP=31 & vrD & RA_OR_ZERO & B & XOP_1_10=%d & Rc=0 '
-                         '{ vrD = %s(RA_OR_ZERO + B); }' % (name, xop, name))
+                         '{ ea:$(REGISTER_SIZE) = RA_OR_ZERO + B; %svrD = %s(%s); }' % ((name, xop) + memread(name, 'ea')[:1] + (name,) + memread(name, 'ea')[1:]))
     fields = '\n'.join('  f%d_%d=(%d,%d)' % (lo, hi, lo, hi) for lo, hi in sorted(FIELDS))
     text = '\n'.join(lines)
     text = text.replace('  x_rc=(6,6)\n#@end', '  x_rc=(6,6)\n' + fields + '\n#@end')
     text = text.replace('EA128: (RA_OR_ZERO', '\n'.join('define pcodeop %s;' % o for o in sorted(ops)) + '\n\nEA128: (RA_OR_ZERO')
     open(out, 'w', newline='\n').write(text + '\n')
     print(f'{len(seen)} instructions -> {out}')
+
+
+# loads left opaque (their bytes depend on the address's alignment) read memory as a second input: an opaque pcodeop
+# hides the read, and Ghidra drops the stores feeding it as dead (82572C00: stfs f1,-32(r1) ... lvlx v0,r1,-32; 4 Dec).
+# The first input is then only the address's low 4 bits (all these need), so the stack address doesn't escape.
+# The read is a superset: lvlx reads from EA to the end of its 16 bytes, lvrx from the start of EA's 16 bytes to EA.
+MEMREAD = {n: ('ea', 16) for n in ('lvlx', 'lvlx128', 'lvlxl128')}
+MEMREAD.update({n: ('ea - 16', 16) for n in ('lvrx', 'lvrx128', 'lvrxl128')})
+
+
+def memread(name, ea):
+    """(statements, the inputs) of a load in MEMREAD"""
+    expr, size = MEMREAD[name]
+    return ('ea:$(REGISTER_SIZE) = %s; lo:1 = ea:1 & 0xf; ' % ea if ea != 'ea' else 'lo:1 = ea:1 & 0xf; ',
+            'lo, *:%d (%s)' % (size, expr))
 
 
 def check(dump):

@@ -166,12 +166,12 @@ EA128: (RA_OR_ZERO, B) is RA_OR_ZERO & B { ea:$(REGISTER_SIZE) = RA_OR_ZERO + B;
 :stvx128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=28 & vD128 & EA128 { *:16 (EA128 & ~0xf) = vD128; }
 :lvxl128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=44 & vD128 & EA128 { vD128 = *:16 (EA128 & ~0xf); }
 :stvxl128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=60 & vD128 & EA128 { *:16 (EA128 & ~0xf) = vD128; }
-:lvlx128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=64 & vD128 & EA128 { vD128 = lvlx128(EA128); }
-:lvrx128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=68 & vD128 & EA128 { vD128 = lvrx128(EA128); }
+:lvlx128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=64 & vD128 & EA128 { ea:$(REGISTER_SIZE) = EA128; lo:1 = ea:1 & 0xf; vD128 = lvlx128(lo, *:16 (ea)); }
+:lvrx128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=68 & vD128 & EA128 { ea:$(REGISTER_SIZE) = EA128; lo:1 = ea:1 & 0xf; vD128 = lvrx128(lo, *:16 (ea - 16)); }
 :stvlx128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=80 & vD128 & EA128 { stvlx128(EA128, vD128); }
 :stvrx128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=84 & vD128 & EA128 { stvrx128(EA128, vD128); }
-:lvlxl128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=96 & vD128 & EA128 { vD128 = lvlxl128(EA128); }
-:lvrxl128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=100 & vD128 & EA128 { vD128 = lvrxl128(EA128); }
+:lvlxl128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=96 & vD128 & EA128 { ea:$(REGISTER_SIZE) = EA128; lo:1 = ea:1 & 0xf; vD128 = lvlxl128(lo, *:16 (ea)); }
+:lvrxl128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=100 & vD128 & EA128 { ea:$(REGISTER_SIZE) = EA128; lo:1 = ea:1 & 0xf; vD128 = lvrxl128(lo, *:16 (ea - 16)); }
 :stvlxl128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=112 & vD128 & EA128 { stvlxl128(EA128, vD128); }
 :stvrxl128 vD128, EA128 is x_op=4 & f0_1=3 & f4_10=116 & vD128 & EA128 { stvrxl128(EA128, vD128); }
 :vperm128 vD128, vA128, vB128, vC128 is x_op=5 & f4_4=0 & f9_9=0 & vD128 & vA128 & vB128 & vC128 { vD128 = vperm128(vA128, vB128, vC128); }
@@ -237,7 +237,7 @@ EA128: (RA_OR_ZERO, B) is RA_OR_ZERO & B { ea:$(REGISTER_SIZE) = RA_OR_ZERO + B;
 :vmrglw128 vD128, vA128, vB128 is x_op=6 & f4_4=0 & f6_9=13 & vD128 & vA128 & vB128 { vD128 = vmrglw128(vA128, vB128); }
 :vupkhsb128 vD128, vB128, vA128 is x_op=6 & f4_4=0 & f6_9=14 & vD128 & vB128 & vA128 { vD128 = vupkhsb128(vB128, vA128); }
 :vupklsb128 vD128, vB128, vA128 is x_op=6 & f4_4=0 & f6_9=15 & vD128 & vB128 & vA128 { vD128 = vupklsb128(vB128, vA128); }
-:lvlx vrD,RA_OR_ZERO,B is OP=31 & vrD & RA_OR_ZERO & B & XOP_1_10=519 & Rc=0 { vrD = lvlx(RA_OR_ZERO + B); }
-:lvrx vrD,RA_OR_ZERO,B is OP=31 & vrD & RA_OR_ZERO & B & XOP_1_10=551 & Rc=0 { vrD = lvrx(RA_OR_ZERO + B); }
+:lvlx vrD,RA_OR_ZERO,B is OP=31 & vrD & RA_OR_ZERO & B & XOP_1_10=519 & Rc=0 { ea:$(REGISTER_SIZE) = RA_OR_ZERO + B; lo:1 = ea:1 & 0xf; vrD = lvlx(lo, *:16 (ea)); }
+:lvrx vrD,RA_OR_ZERO,B is OP=31 & vrD & RA_OR_ZERO & B & XOP_1_10=551 & Rc=0 { ea:$(REGISTER_SIZE) = RA_OR_ZERO + B; lo:1 = ea:1 & 0xf; vrD = lvrx(lo, *:16 (ea - 16)); }
 :stvlx vrS,RA_OR_ZERO,B is OP=31 & vrS & RA_OR_ZERO & B & XOP_1_10=647 & Rc=0 { stvlx(RA_OR_ZERO + B, vrS); }
 :stvrx vrS,RA_OR_ZERO,B is OP=31 & vrS & RA_OR_ZERO & B & XOP_1_10=679 & Rc=0 { stvrx(RA_OR_ZERO + B, vrS); }

@@ -221,6 +221,32 @@ inline V128 Lvrx(const uint8_t* base, uint32_t ea)
 {
     return ea & 0xF ? V(simde_mm_shuffle_epi8(Raw(base, ea & ~0xFu), simde_mm_load_si128((simde__m128i*)&VectorMaskR[(ea & 0xF) * 16]))) : V128(0);
 }
+// the forms vmx128.sinc gives since 4 Dec: lo = the address's low 4 bits, m = the 16 bytes from the address (lvlx) or
+// from 16 below it (lvrx), in memory order (the top byte first)
+inline V128 LvlxM(uint32_t lo, V128 m)
+{
+    lo &= 0xF;
+    return lo ? (m >> (8 * lo)) << (8 * lo) : m;
+}
+inline V128 LvrxM(uint32_t lo, V128 m)
+{
+    lo &= 0xF;
+    return lo ? (m << (8 * (16 - lo))) >> (8 * (16 - lo)) : V128(0);
+}
+// n guest bytes from a, in memory order (the first the most significant)
+inline V128 LoadBytes(const uint8_t* base, uint32_t a, int n)
+{
+    V128 r = 0;
+    for (int i = 0; i < n; i++)
+        r = r << 8 | Load<uint8_t>(base, a + i);
+    return r;
+}
+// v with bits sh..sh+bits replaced by x's low bits (a piece of a vector assigned)
+inline V128 SetPiece(V128 v, int sh, int bits, V128 x)
+{
+    const V128 mask = ((V128(1) << bits) - 1) << sh;
+    return (v & ~mask) | ((x << sh) & mask);
+}
 inline V128 Lvsl(uint32_t ea) { return V(simde_mm_load_si128((simde__m128i*)&VectorShiftTableL[(ea & 0xF) * 16])); }
 inline void Stvlx(uint8_t* base, V128 v, uint32_t ea)
 {
