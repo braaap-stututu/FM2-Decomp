@@ -98,6 +98,41 @@ decompiled again), `out/check_*` and `out/check-before<round>/` (each round's ru
 `~/fm2-profiles-backup`), and the Ghidra project in `~/fm2-ghidra` (call-site overrides applied; the copy before them:
 `~/fm2-ghidra/FM2-before-calloverrides`).
 
+## 5 Dec: the red-zone stores, Ghidra's casts, 8-byte stack slots, rounds 59-63
+
+**Red-zone stores** (`vmx128.py`/`.sinc`, 22e9684 + d1edc23): `lvlx`/`lvrx` (and the 128 forms) are now pcodeops of
+(the address's low 4 bits, `*:16 (ea & ~0xf)`): the read is visible, so Ghidra keeps the stores filling those 16 bytes
+and builds the vector from them (`auVar._8_4_ = local_10; lvlx(8, auVar)`). Reading 16 bytes from EA instead (the
+first try) reached stack slots the original only writes later, which the check calls a dropped store (82676140).
+Passing the address itself kept the stores dead (Ghidra doesn't follow a stack pointer through the pcodeop's input).
+`lift.py`: `lift::vmx::LvlxA`/`LvrxA`, assignments to pieces of vectors, stack variables and integers (12-byte pieces
+from stack arrays), `HASH:` vector temporaries, `in_stack_` arrays. 82572C00 (2.2 M calls, always wrong): right in
+every call since. Ghidra project before it: `~/fm2-ghidra/FM2-before-redzone`. LiftInfo `out/lift-info16`.
+
+**`check.sh` keeps every "differs" line** (`out/differs_<route>.txt`, archived with the check files): what the
+always-wrong physics functions get wrong, which found:
+- **Ghidra's casts that aren't conversions** (bdc8e71): a float moved through a pointer Ghidra typed `uint *` prints
+  as `(uint)fVar1` / `(float)param_r4[2]`, the same as a real conversion (82675618: `lfs`/`stfs` only, its stores came
+  out 0). The cast tokens carry no p-code op (`ghidra/TokensFm2.java`), so: where the original has no `fcfid`, an
+  int-to-float cast of the same size is a `bit_cast`; with no `fctiw`/`fctid`, a float-to-int one.
+- **An 8-byte call result in f1** (742a67a): Ghidra's `undefined8` from an indirect call that returns a double
+  (8247B9D0, `stfd f1`); taken from f1 where the original reads only f1 after its calls. 8247B9D0 still differs:
+  in the low bits of its callee's double, which looks like a timer (the check can't match it).
+- **Ghidra's `_uStackNN`** (the slot read or written at another size than declared): read (e55eadf) and written
+  (e826d67) at the size of the value (824BCA20: r6 stored whole, read back as 4 bytes, top half zero).
+- Passing an untyped parameter on as its whole 64-bit register (824BCAD0 hands r6/r7 to 824BCA20) would be right,
+  but changes 9,602 bodies; not done.
+
+**Rounds 61 and 62 kept builds crashed at boot** (race start None, every gate dead): heap corruption, found by
+`bisect.py racestart` in 9 runs: **824481B0** stores `_uStack00000018` (8 bytes, `std r4,24(r1)`) as 4 and, since
+e55eadf, read it back as 8: the low word was whatever an earlier call left. Every check passed on that earlier call's
+word, so the checks now poison the caller's r3-r10 save slots, sp+0x10..0x4F (f4a6383, `FM2_LIFT_POISON_SAVE=0`
+turns it off). Also: round 61's keep ran `lift.py` as changed during the round; `round2.sh` now copies the lifter
+into the state folder at the start (`LIFT_ROOT`).
+
+Rounds: 59 (`lift-all26`) 8,092, physics 280; 60 (`lift-all27`) **8,097**, physics 280, every gate right (the last
+good kept set: `out/lift-kept60`, `~/fm2-round-state/kept60.txt`); 61, 62: crashed (above); 63 (`lift-all31`).
+
 ## 4 Dec: faster verification (ledger, unverified-only checks, overlay), proofs, the read-back fix, rounds 54-58
 
 **Vector arguments** (`ghidra/ApplyVecParamsFm2.java`, `ghidra.sh vec_params`): the 401 functions that read a vector
