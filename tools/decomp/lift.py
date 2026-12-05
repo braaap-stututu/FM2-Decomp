@@ -1496,19 +1496,60 @@ class Lifter:
 EFFECT = re.compile(r'lift::Store|\bsub_[0-9A-F]{8}\(ctx, base\)|\b__imp__\w+\(ctx, base\)|ctx\.[rf]\d+\.\w+ = |PPC_CALL_INDIRECT|\b(while|for|do)\b|goto ')
 
 
-def bail_unchecked(code, covered, nblocks):
+# Stores no caller sees, which the original's run from the start makes again: into this function's own frame (below its
+# entry r1) and into the caller's r3-r10 save slots (sp+0x10..0x4F, which only the called function uses). Not the
+# stack arguments above them, which the original then reads.
+FRAME_STORE = re.compile(r'lift::Store<\w+>\(base, uint32_t\(sp \+ (?:-\d+|1[6-9]|[2-7]\d)\),')
+
+
+def bail_unchecked(code, covered, nblocks, storeless=None):
     if nblocks > 64:
         raise Reject('not every branch ran')
     body = code[code.index('{'):]
+    restore = False
     for i in range(nblocks):
         if covered >> i & 1:
             continue
         marker = 'LIFT_BLOCK(%d);' % i
         k = body.find(marker)
-        if k < 0 or EFFECT.search(body[:k]):
+        pre = FRAME_STORE.sub('frame(', body[:k])
+        if k >= 0 and EFFECT.search(pre) and storeless is not None and 'VGet(ctx.v' not in code:
+            # calls before it into functions that store nothing outside their own frame (storeless_functions), with
+            # the registers they and the argument setup change put back before the original runs (LIFT_DIRECT's
+            # bails == 2, lift.h): the original's run from the start then sees what the lifted one did
+            pre2 = re.sub(r'\bsub_([0-9A-F]{8})\(ctx, base\)', lambda m: 'pure()' if int(m.group(1), 16) in storeless else m.group(0), pre)
+            pre2 = re.sub(r'ctx\.r(?:[0-9]|1[0-2])\.\w+ = |ctx\.f(?:[0-9]|1[0-3])\.\w+ = ', 'reg = ', pre2)
+            if not EFFECT.search(pre2):
+                body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
+                restore = True
+                continue
+        if k < 0 or EFFECT.search(pre):
             raise Reject('not every branch ran')
         body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
-    return code[:code.index('{')] + body
+    return code[:code.index('{')] + (body.replace('{', '{ // LIFT_BAIL_RESTORE', 1) if restore else body)
+
+
+def stores_outside_frame(body):
+    """whether a recompiled function may store outside its own frame: a store not through r1, an indirect call, an
+    import (storeless(): a call to one that doesn't, and calls only such functions, can be made again)"""
+    if re.search(r'__imp__(?!sub_)\w+\(ctx, base\)|PPC_CALL_INDIRECT', body):
+        return True
+    for op, args in re.findall(r'^\t// (\S+) ?(.*)$', body, re.M):
+        if op in ('bctrl', 'bctr', 'sc') or (re.match(r'st|dcbz|dcbf', op) and not re.search(r'\(r1\)|^[^,]*,r1,', args)):
+            return True
+    return False
+
+
+def storeless(calls, clean):
+    ok = set(clean)
+    changed = True
+    while changed:
+        changed = False
+        for a in list(ok):
+            if calls.get(a, set()) - ok:
+                ok.discard(a)
+                changed = True
+    return ok
 
 
 # ---- input --------------------------------------------------------------------------------------------------
@@ -1710,6 +1751,7 @@ def main(argv):
     fused = set()  # functions with single-precision multiply-adds (Lifter.fused)
     fchains = {}  # their fmuls/fmadds chains (float_chains)
     convs = {}  # (has fcfid, has fctiw/fctid) per function
+    frame_only = set()  # functions that store only into their own frame (stores_outside_frame)
     f1only = set()  # functions whose calls' results are read from f1 only (results_after_calls)
     ppc = ppc_tu4(ROOT)
     for f in os.listdir(ppc):
@@ -1718,6 +1760,8 @@ def main(argv):
             for m in re.finditer(r'PPC_FUNC_IMPL\(__imp__sub_([0-9A-F]{8})\) \{(.*?)\n\}', t, re.S):
                 a, body = int(m.group(1), 16), m.group(2)
                 calls[a] = {int(c, 16) for c in re.findall(r'\bsub_([0-9A-F]{8})\(ctx, base\)', body)}
+                if not stores_outside_frame(body):
+                    frame_only.add(a)
                 setups[a] = call_setup(body)
                 if re.search(r'// fn?m(?:add|sub)s ', body):
                     fused.add(a)
@@ -1744,6 +1788,7 @@ def main(argv):
                 impure.add(a)
                 changed = True
     unlogged = impure
+    rerunnable = storeless(calls, frame_only - impure - set(hooked))
 
     mapping = open(os.path.join(ppc, 'ppc_func_mapping.cpp')).read()
     known = {int(a, 16) for a in re.findall(r'\{ 0x([0-9A-F]+), sub_', mapping)}
@@ -1858,7 +1903,7 @@ def main(argv):
             lifter.extended = extended.get(addr, set())
             code = lifter.lift(fn[0])
             if f['addr'] in partial:
-                code = bail_unchecked(code, partial[f['addr']], lifter.nblocks)
+                code = bail_unchecked(code, partial[f['addr']], lifter.nblocks, rerunnable)
             done.append((addr, code, lifter.ret_kind, lifter.nblocks))
             reasons['lifted'] += 1
         except Reject as e:
@@ -1886,7 +1931,7 @@ def main(argv):
                 out.write(code + '\n')
                 out.write('PPC_FUNC_IMPL(__imp__sub_%08X);\n' % addr)
                 out.write('PPC_FUNC(sub_%08X)\n{\n    LIFT_DIRECT(__imp__sub_%08X, lifted_%08X, %d);\n    static LiftStats s(0x%08X, %s, %d, 0x%X);\n    LiftRun(s, ctx, base, __imp__sub_%08X, lifted_%08X);\n}\n\n'
-                          % (addr, addr, addr, 'LIFT_BAIL(' in code, addr, rk, nb, liveout.get(addr, 0), addr, addr))
+                          % (addr, addr, addr, 2 if 'LIFT_BAIL_RESTORE' in code else int('LIFT_BAIL(' in code), addr, rk, nb, liveout.get(addr, 0), addr, addr))
     with open(os.path.join(out_dir, 'reasons.tsv'), 'w') as f:  # each function left out, and why
         for a, r in sorted(why.items()):
             f.write('%s\t%s\n' % (a, r))

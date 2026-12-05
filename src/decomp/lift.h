@@ -144,6 +144,26 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
 // first in each), without LiftRun's switches and statistics. Going through LiftRun on every call cost the kept
 // build 3% of its frame rate on the Deck (103.9 against 107.2 fps, four interleaved AI races each, 2026-11-29).
 // bails: the function has a LIFT_BAIL, so the original may have to make the call.
+// The registers a lifted function and the calls it makes before a LIFT_BAIL can change (r0, r3-r12, f0-f13; r1 is
+// put back after each call), saved for bails == 2: the function bails after calls into functions that store
+// nothing outside their own frame (lift.py storeless), and the original's run from the start needs its inputs back.
+struct LiftArgs
+{
+    uint64_t r[12], f[14];
+    explicit LiftArgs(const PPCContext& c)
+        : r{ c.r0.u64, c.r1.u64, c.r3.u64, c.r4.u64, c.r5.u64, c.r6.u64, c.r7.u64, c.r8.u64, c.r9.u64, c.r10.u64, c.r11.u64, c.r12.u64 },
+          f{ c.f0.u64, c.f1.u64, c.f2.u64, c.f3.u64, c.f4.u64, c.f5.u64, c.f6.u64, c.f7.u64, c.f8.u64, c.f9.u64, c.f10.u64, c.f11.u64, c.f12.u64, c.f13.u64 }
+    {
+    }
+    void Restore(PPCContext& c) const
+    {
+        c.r0.u64 = r[0], c.r1.u64 = r[1], c.r3.u64 = r[2], c.r4.u64 = r[3], c.r5.u64 = r[4], c.r6.u64 = r[5];
+        c.r7.u64 = r[6], c.r8.u64 = r[7], c.r9.u64 = r[8], c.r10.u64 = r[9], c.r11.u64 = r[10], c.r12.u64 = r[11];
+        c.f0.u64 = f[0], c.f1.u64 = f[1], c.f2.u64 = f[2], c.f3.u64 = f[3], c.f4.u64 = f[4], c.f5.u64 = f[5], c.f6.u64 = f[6];
+        c.f7.u64 = f[7], c.f8.u64 = f[8], c.f9.u64 = f[9], c.f10.u64 = f[10], c.f11.u64 = f[11], c.f12.u64 = f[12], c.f13.u64 = f[13];
+    }
+};
+
 #ifdef FM2_STORE_LOG
 #define LIFT_DIRECT(original, lifted, bails) ((void)0)
 #else
@@ -153,6 +173,18 @@ extern bool g_liftDirect;
     {                                               \
         if (__builtin_expect(g_liftDirect, 1))      \
         {                                           \
+            if constexpr ((bails) == 2)             \
+            {                                       \
+                const LiftArgs args_(ctx);          \
+                lifted(ctx, base);                  \
+                if (t_liftBail)                     \
+                {                                   \
+                    t_liftBail = false;             \
+                    args_.Restore(ctx);             \
+                    original(ctx, base);            \
+                }                                   \
+                return;                             \
+            }                                       \
             lifted(ctx, base);                      \
             if ((bails) && t_liftBail)              \
             {                                       \

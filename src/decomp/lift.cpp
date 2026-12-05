@@ -430,10 +430,12 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
             original(ctx, base);
         else
         {
+            const LiftArgs args(ctx); // (a bail after calls that store only in their own frame: lift.h)
             lifted(ctx, base);
-            if (t_liftBail) // a branch no check ran: the original makes the call (nothing was changed yet)
+            if (t_liftBail) // a branch no check ran: the original makes the call (nothing the caller sees was changed)
             {
                 t_liftBail = false;
+                args.Restore(ctx);
                 original(ctx, base);
             }
         }
