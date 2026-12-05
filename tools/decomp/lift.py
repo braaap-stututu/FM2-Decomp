@@ -332,6 +332,28 @@ SCALAR_FLOAT = re.compile(r'\b(?:float|double)\b|__builtin_sqrt|__builtin_fabs')
 INSN = re.compile(r'^\s*// (\w+)\.? ?(.*)$')
 
 
+def results_after_calls(body):
+    """{'r3', 'f1'}: which result registers the instructions after some call (bl/bctrl) read before writing them
+    (up to the next branch or 12 instructions)"""
+    ins = re.findall(r'^\t// (.*)$', body, re.M)
+    seen = set()
+    for i, x in enumerate(ins):
+        if not re.match(r'(?:bl|bctrl)\b', x):
+            continue
+        for reg in ('r3', 'f1'):
+            for y in ins[i + 1:i + 13]:
+                parts = y.split(None, 1)
+                if re.match(r'b', parts[0]) or len(parts) < 2:
+                    break
+                args = [v.strip() for v in re.split(r'[,()]', parts[1]) if v.strip()]
+                if reg in args[1:] or (parts[0].startswith('st') and args and args[0] == reg):
+                    seen.add(reg)
+                    break
+                if args and args[0] == reg:
+                    break
+    return seen
+
+
 def float_chains(body):
     """[[product, ...]] for each fmuls-then-fmadds chain in a recompiled body, in evaluation order; a product is a
     frozenset of its two loads (base register, offset), the base register unchanged since entry (a dot product of two
@@ -417,6 +439,7 @@ class Lifter:
         self.sums = {}  # '@SUMn@' -> [product code, ...] (a float sum of products, rendered in lift())
         self.fchains = []  # float_chains() of the recompiled function
         self.convs = (True, True)  # (has fcfid, has fctiw/fctid): which conversions the original makes
+        self.f1only = False  # the original reads its calls' results from f1, never r3 (results_after_calls)
 
     def fresh(self):
         self.tmp += 1
@@ -1133,7 +1156,9 @@ class Lifter:
                 rt = T('float', int(m.group(3))) if cls == 'f' else T('int', int(m.group(3)), False)
         elif want is not None:
             rt = want
-            cls = 'f' if want.kind == 'float' else 'r'
+            # an untyped (undefinedN) result where the original only ever reads a call's f1 (8247B9D0: a double from
+            # an indirect call, stored with stfd): the float register's bits
+            cls = 'f' if want.kind == 'float' or (want.kind == 'int' and want.raw and want.size == 8 and self.f1only) else 'r'
         if rt is None:
             return ('r', '({ %s })' % body, T('void'))
         return ('r', '({ %s %s; })' % (body, reg_read(cls, 1 if cls == 'f' else 3, rt)), rt)
@@ -1677,6 +1702,7 @@ def main(argv):
     fused = set()  # functions with single-precision multiply-adds (Lifter.fused)
     fchains = {}  # their fmuls/fmadds chains (float_chains)
     convs = {}  # (has fcfid, has fctiw/fctid) per function
+    f1only = set()  # functions whose calls' results are read from f1 only (results_after_calls)
     ppc = ppc_tu4(ROOT)
     for f in os.listdir(ppc):
         if f.startswith('ppc_recomp.') and f.endswith('.cpp'):
@@ -1695,6 +1721,9 @@ def main(argv):
                 # Ghidra's C is a reinterpretation, without fctiw/fctid a float-to-int one (82675618: stfs of a float
                 # through Ghidra's uint *, printed param_r3[3] = (uint)fVar1)
                 convs[a] = (bool(re.search(r'// fcfid', body)), bool(re.search(r'// fcti', body)))
+                after = results_after_calls(body)
+                if 'f1' in after and 'r3' not in after:
+                    f1only.add(a)
                 follows = not follow and re.search(r'PPC_CALL_INDIRECT_FUNC|\b__imp__(?!sub_)\w+\(ctx, base\)', body)
                 # (vector stores, lwarx/stwcx. and dcbz go through the overlay too: tools/patch_mem.py)
                 if re.search(r'setjmp|longjmp|simde_mm_store\w*\(\(\w+\*\)\(base|[^_]memset\(base|memcpy\(base', body) or (a in hooked and a not in passthrough) or follows:
@@ -1817,6 +1846,7 @@ def main(argv):
             lifter.fused = addr in fused
             lifter.fchains = fchains.get(addr, [])
             lifter.convs = convs.get(addr, (True, True))
+            lifter.f1only = addr in f1only
             lifter.extended = extended.get(addr, set())
             code = lifter.lift(fn[0])
             if f['addr'] in partial:
