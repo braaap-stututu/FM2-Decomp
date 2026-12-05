@@ -1523,6 +1523,14 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
                 body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
                 restore = True
                 continue
+            # a loop before it or around it (where a later part of an earlier pass ran first): fine when the whole
+            # function, past this branch too, has no effect but registers
+            whole = re.sub(r'\bsub_([0-9A-F]{8})\(ctx, base\)', lambda m: 'pure()' if int(m.group(1), 16) in storeless else m.group(0), FRAME_STORE.sub('frame(', body))
+            whole = re.sub(r'ctx\.r(?:[0-9]|1[0-2])\.\w+ = |ctx\.f(?:[0-9]|1[0-3])\.\w+ = ', 'reg = ', whole)
+            if not EFFECT.search(re.sub(r'\b(while|for|do)\b', 'loop', whole)):
+                body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
+                restore = True
+                continue
         if k < 0 or EFFECT.search(pre):
             raise Reject('not every branch ran')
         body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
