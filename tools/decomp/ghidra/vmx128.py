@@ -214,10 +214,10 @@ def sleigh(out):
 
 # loads left opaque (their bytes depend on the address's alignment) read memory as a second input: an opaque pcodeop
 # hides the read, and Ghidra drops the stores feeding it as dead (82572C00: stfs f1,-32(r1) ... lvlx v0,r1,-32; 4 Dec).
-# The first input is then only the address's low 4 bits (all these need), so the stack address doesn't escape.
-# The read is a superset: lvlx reads from EA to the end of its 16 bytes, lvrx from the start of EA's 16 bytes to EA.
-MEMREAD = {n: ('ea', 16) for n in ('lvlx', 'lvlx128', 'lvlxl128')}
-MEMREAD.update({n: ('ea - 16', 16) for n in ('lvrx', 'lvrx128', 'lvrxl128')})
+# The first input is then only the address's low 4 bits, so the stack address doesn't escape; the second the aligned 16
+# bytes holding EA, exactly what both read (lvlx from EA to their end, lvrx from their start up to EA). (Reading 16 from
+# EA instead, a superset, read stack slots the original only writes later: the check takes that for a dropped store.)
+MEMREAD = {n: ('ea & ~0xf', 16) for n in ('lvlx', 'lvlx128', 'lvlxl128', 'lvrx', 'lvrx128', 'lvrxl128')}
 
 
 def memread(name, ea):

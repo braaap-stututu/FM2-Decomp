@@ -951,13 +951,13 @@ class Lifter:
             self.vmx = True
             return ('r', '(%s %s %s)' % (self.as_vec(a, at), VMX_BITS[name], self.as_vec(b, bt)), VEC)
         if name in VMX_LOADS and len(args) == 2:
-            # vmx128.sinc since 4 Dec: (the address's low 4 bits, the 16 bytes from EA for lvlx, from EA - 16 for lvrx),
-            # so Ghidra sees the read and keeps the stores feeding it
+            # vmx128.sinc since 5 Dec: (the address's low 4 bits, the aligned 16 bytes holding EA), so Ghidra sees the
+            # read and keeps the stores feeding it
             (lo, lt), (m, mt) = self.rv(args[0]), self.vrv(args[1])
             if lt.kind != 'int':
                 raise Reject(name + ' of ' + lt.kind)
             self.vmx = True
-            return ('r', 'lift::vmx::%sM(uint32_t(%s), %s)' % (VMX_LOADS[name], lo, self.as_vec(m, mt)), VEC)
+            return ('r', 'lift::vmx::%sA(uint32_t(%s), %s)' % (VMX_LOADS[name], lo, self.as_vec(m, mt)), VEC)
         if name in VMX_LOADS or name == 'loadVectorForShiftLeft':
             code, t = self.rv(args[0])
             if t.kind not in ('int', 'ptr'):
