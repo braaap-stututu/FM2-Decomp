@@ -853,6 +853,14 @@ class Lifter:
                     vv[1], t.cpp(), vv[1], mask, bits, sh), t
             self.vmx = True
             return '(%s = lift::vmx::SetPiece(%s, %d, %d, lift::V128(%s)))' % (vv[1], vv[1], sh, 8 * size, bits), VEC
+        if isinstance(lv, c_ast.ID) and n.op == '=' and re.fullmatch(r'_[iu]Stack[0-9a-f]{8}', lv.name):
+            # Ghidra's _uStack00000018 = (longlong)x: the slot written at the value's size, as it's read back (824481B0:
+            # std r4,24(r1) ... ld r11,24(r1); stored as 4 bytes, the 8-byte read took a stale low word, 5 Dec)
+            rc, rt = self.rv(n.rvalue)
+            if rt.kind in ('int', 'float') and rt.size == 8:
+                if not statement:
+                    raise Reject('wide store as a value')
+                return 'lift::Store<%s>(base, %s, %s(%s))' % (rt.cpp(), self.ex(lv)[1], rt.cpp(), rc), rt
         lhs = self.ex(n.lvalue)
         t = lhs[2]
         if lhs[0] == 'mem' and is_vec16(t):
