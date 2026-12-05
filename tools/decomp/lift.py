@@ -24,7 +24,7 @@ from pycparser import c_ast, c_parser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ppcdir import ppc_tu4  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.environ.get('LIFT_ROOT') or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # (a round's snapshot of lift.py runs from elsewhere)
 IMAGE_BASE = 0x82000000
 
 

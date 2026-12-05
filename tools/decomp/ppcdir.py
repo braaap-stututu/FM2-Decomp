@@ -2,7 +2,7 @@
 compiles since the ReXenon switch), else out/ppc_tu4 (older XenonRecomp output)."""
 import os
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.environ.get('LIFT_ROOT') or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def ppc_tu4(root=ROOT):

@@ -7,6 +7,9 @@ S=${ROUND_STATE:-$HOME/fm2-round-state}; mkdir -p "$S"  # progress.md, logs, kep
 D="/home/deck/claude projects/FM2-decomp"; cd "$D"
 P(){ echo "$(date +%H:%M) round: $*" >> $S/progress.md; }
 P "start (set $ALL, ledger mode)"
+# the lifter the set was made with, for the keep at the end: lift.py changing during a round kept bodies no check had
+# run (round 61, 5 Dec: race start None)
+rm -rf $S/lifter && mkdir -p $S/lifter && cp tools/decomp/lift.py tools/decomp/ppcdir.py $S/lifter/
 rm -rf out/lift && cp -a $ALL out/lift && touch out/lift/*.cpp
 distrobox enter regpu -- cmake --build build/deck-tu-lift --target fm2 > $S/round_build.log 2>&1 || { P "FAILED check build"; exit 1; }
 P "check build done"
@@ -25,7 +28,7 @@ RACES="race race3 race7 drive5 hvar hd5 hd2c3 crace cevent exhib exA exB"
 echo "$ALL:out/check-before$((TAG + 1))/check_*_[ab].tsv" > $S/ledger_this.txt  # (where this round's files will be archived)
 python3 -I tools/decomp/ledger.py $ALL out/ledger.tsv $(cat $S/ledger_rounds.txt) "$ALL:out/check_*_[ab].tsv" > $S/ledger.log 2>&1
 P "$(tail -1 $S/ledger.log)"
-distrobox enter regpu -- python3 -I tools/decomp/lift.py $INFO/info.jsonl --keep out/ledger.tsv > $S/round_keep.log 2>&1
+distrobox enter regpu -- env LIFT_ROOT="$D" python3 -I $S/lifter/lift.py $INFO/info.jsonl --keep out/ledger.tsv > $S/round_keep.log 2>&1
 P "keep: $(tail -1 $S/round_keep.log | cut -c1-120)"
 echo " $(cat $S/ledger_this.txt)" >> $S/ledger_rounds.txt  # later rounds count this one's files where they'll be archived
 rm -rf out/lift-kept$TAG; cp -a out/lift out/lift-kept$TAG
