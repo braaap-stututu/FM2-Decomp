@@ -844,8 +844,13 @@ class Lifter:
             raise Reject('vector store as a value')
         if lhs[0] not in ('var', 'mem') or not t.scalar():  # (registers read in place are 'r')
             raise Reject('assignment to ' + lhs[0] + ' ' + t.kind)
+        wide = isinstance(n.rvalue, c_ast.ID) and re.fullmatch(r'_[iu]Stack[0-9a-f]{8}', n.rvalue.name)
         if isinstance(n.rvalue, c_ast.FuncCall):
             rc, rt = self.call(n.rvalue, t)[1:]
+        elif wide and n.op == '=' and t.kind in ('int', 'float') and t.size == 8:
+            # Ghidra's _uStack00000030 read into 8 bytes (824BCA20: *plVar3 = _uStack00000030, the r6 it stored
+            # whole): the slot at the size it's read at, not 32 bits (which zeroed the top half)
+            rc, rt = 'lift::Load<%s>(base, %s)' % (t.cpp(), self.ex(n.rvalue)[1]), t
         else:
             rc, rt = self.rv(n.rvalue)
         if (t.kind == 'int' and t.raw and rt.kind == 'float') or (t.kind == 'float' and rt.kind == 'int' and rt.raw):

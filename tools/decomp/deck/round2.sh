@@ -10,7 +10,7 @@ P "start (set $ALL, ledger mode)"
 rm -rf out/lift && cp -a $ALL out/lift && touch out/lift/*.cpp
 distrobox enter regpu -- cmake --build build/deck-tu-lift --target fm2 > $S/round_build.log 2>&1 || { P "FAILED check build"; exit 1; }
 P "check build done"
-mkdir -p out/check-before$TAG && mv out/check_*_[ab].tsv out/check-before$TAG/ 2>/dev/null
+mkdir -p out/check-before$TAG && mv out/check_*_[ab].tsv out/differs_*_[ab].txt out/check-before$TAG/ 2>/dev/null
 python3 -I tools/decomp/ledger.py $ALL out/ledger.tsv $(cat $S/ledger_rounds.txt) > $S/ledger.log 2>&1
 python3 -I tools/decomp/deck/unverified.py $ALL out/ledger.tsv out/unverified.txt >> $S/ledger.log 2>&1
 P "$(tail -2 $S/ledger.log | paste -sd' ')"
