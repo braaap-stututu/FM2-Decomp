@@ -127,9 +127,13 @@ constexpr uint8_t kPoisons[3] = { 0xA7, 0x58, 0x00 };
 thread_local uint32_t t_poisonLo = 0, t_poisonHi = 0;
 thread_local uint8_t t_poison = 0xA7;
 thread_local std::vector<uint32_t>* t_poisonReads = nullptr; // the poisoned bytes the current shadow run read
+// The caller's save slots for r3-r10 (sp+0x10..0x4F), which only the called function writes (a varargs spill, a
+// register kept in memory): poisoned too, else the lifted run reads what an earlier real call left there (824481B0,
+// 5 Dec: it stored 4 of 8 bytes, read 8, and every check passed on the earlier call's word; the kept build crashed)
+thread_local uint32_t t_saveLo = 0, t_saveHi = 0;
 static inline bool Poisoned(uint32_t a)
 {
-    return a - t_poisonLo < t_poisonHi - t_poisonLo;
+    return a - t_poisonLo < t_poisonHi - t_poisonLo || a - t_saveLo < t_saveHi - t_saveLo;
 }
 
 // A check's lifted run reaching an import, a hook, or memory it can't see: it's abandoned (thrown out of)
@@ -482,10 +486,14 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     static const uint32_t poisonDepth =
         getenv("FM2_LIFT_POISON") ? uint32_t(strtoul(getenv("FM2_LIFT_POISON"), nullptr, 0)) : 0x8000;
     const uint32_t outerPoisonLo = t_poisonLo, outerPoisonHi = t_poisonHi;
+    const uint32_t outerSaveLo = t_saveLo, outerSaveHi = t_saveHi;
     const uint8_t outerPoison = t_poison;
     t_poison = kPoisons[s.calls % 3];
+    static const bool poisonSave = !getenv("FM2_LIFT_POISON_SAVE") || atoi(getenv("FM2_LIFT_POISON_SAVE"));
     if (poisonDepth)
         t_poisonLo = sp - (poisonDepth == 1 ? 0x8000 : poisonDepth), t_poisonHi = sp;
+    if (poisonDepth && poisonSave)
+        t_saveLo = sp + 0x10, t_saveHi = sp + 0x50;
 
     // the lifted version, against the overlay
     t_depth++;
@@ -520,7 +528,9 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     t_reads = nullptr;
     t_jmpbufs = nullptr;
     const uint32_t poisonLo = t_poisonLo, poisonHi = t_poisonHi;
+    const uint32_t saveLo = t_saveLo, saveHi = t_saveHi;
     t_poisonLo = outerPoisonLo, t_poisonHi = outerPoisonHi;
+    t_saveLo = outerSaveLo, t_saveHi = outerSaveHi;
     t_poison = outerPoison;
     // The twin: the original against an overlay of its own, straight after. Both runs read nearly the same memory,
     // so another thread's writes (audio, streaming) no longer read as the lifted function's doing, and what each read
@@ -543,6 +553,7 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         t_reads = &twinReads;
         t_jmpbufs = &twinJmpbufs;
         t_poisonLo = poisonLo, t_poisonHi = poisonHi;
+        t_saveLo = saveLo, t_saveHi = saveHi;
         t_poison = kPoisons[s.calls % 3];
         t_poisonReads = &twinPoisonReads;
         g_fm2Shadow = true;
@@ -552,6 +563,7 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         g_fm2Shadow = false;
         t_poisonReads = nullptr;
         t_poisonLo = outerPoisonLo, t_poisonHi = outerPoisonHi;
+        t_saveLo = outerSaveLo, t_saveHi = outerSaveHi;
         t_poison = outerPoison;
         g_fm2StoreLog = logging;
         t_overlay = nullptr;
