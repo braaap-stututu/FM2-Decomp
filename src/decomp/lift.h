@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
+#include <vector>
 
 #include "kernel/imports.h"
 
@@ -79,6 +80,36 @@ template <typename T> inline void Store(uint8_t* base, uint32_t a, T v)
     else if constexpr (sizeof(T) == 8)
         u = __builtin_bswap64(u);
     *(volatile U*)(base + a) = u;
+}
+
+// A store a kept function may have to take back (lift.py bail_unchecked's undo, LIFT_DIRECT bails == 3): what was
+// there goes into t_liftUndo first, and a LIFT_BAIL puts it back before the original runs.
+struct LiftUndoEntry
+{
+    uint32_t a, n;
+    uint8_t old[8];
+};
+extern thread_local std::vector<LiftUndoEntry> t_liftUndo;
+inline void LiftUndoTo(uint8_t* base, size_t mark)
+{
+    while (t_liftUndo.size() > mark)
+    {
+        const LiftUndoEntry& e = t_liftUndo.back();
+        memcpy(base + e.a, e.old, e.n);
+        t_liftUndo.pop_back();
+    }
+}
+template <typename T> inline void UStore(uint8_t* base, uint32_t a, T v)
+{
+#ifdef FM2_STORE_LOG
+    if (!g_fm2Shadow)
+#endif
+    {
+        LiftUndoEntry e{ a, uint32_t(sizeof(T)), {} };
+        memcpy(e.old, base + a, sizeof(T));
+        t_liftUndo.push_back(e);
+    }
+    Store<T>(base, a, v);
 }
 
 // Ghidra's p-code helpers as they appear in its C
@@ -173,16 +204,21 @@ extern bool g_liftDirect;
     {                                               \
         if (__builtin_expect(g_liftDirect, 1))      \
         {                                           \
-            if constexpr ((bails) == 2)             \
+            if constexpr ((bails) >= 2)             \
             {                                       \
                 const LiftArgs args_(ctx);          \
+                const size_t mark_ = lift::t_liftUndo.size(); \
                 lifted(ctx, base);                  \
                 if (t_liftBail)                     \
                 {                                   \
                     t_liftBail = false;             \
+                    if constexpr ((bails) == 3)     \
+                        lift::LiftUndoTo(base, mark_); \
                     args_.Restore(ctx);             \
                     original(ctx, base);            \
                 }                                   \
+                else if constexpr ((bails) == 3)    \
+                    lift::t_liftUndo.resize(mark_); \
                 return;                             \
             }                                       \
             lifted(ctx, base);                      \

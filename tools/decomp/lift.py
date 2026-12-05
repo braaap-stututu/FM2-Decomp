@@ -1493,7 +1493,7 @@ class Lifter:
 # store, no call, no register written; not in a loop, where an earlier pass could have), the lifted function returns
 # there and the original runs the call from the start instead (LIFT_BAIL, src/decomp/lift.h). Guard clauses at the top
 # of a function are the common case.
-EFFECT = re.compile(r'lift::Store|\bsub_[0-9A-F]{8}\(ctx, base\)|\b__imp__\w+\(ctx, base\)|ctx\.[rf]\d+\.\w+ = |PPC_CALL_INDIRECT|\b(while|for|do)\b|goto ')
+EFFECT = re.compile(r'lift::vmx::St|lift::vmx::Dcbz|lift::Store|\bsub_[0-9A-F]{8}\(ctx, base\)|\b__imp__\w+\(ctx, base\)|ctx\.[rf]\d+\.\w+ = |PPC_CALL_INDIRECT|\b(while|for|do)\b|goto ')
 
 
 # Stores no caller sees, which the original's run from the start makes again: into this function's own frame (below its
@@ -1506,7 +1506,7 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
     if nblocks > 64:
         raise Reject('not every branch ran')
     body = code[code.index('{'):]
-    restore = False
+    restore = undo = False
     for i in range(nblocks):
         if covered >> i & 1:
             continue
@@ -1531,9 +1531,18 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
                 body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
                 restore = True
                 continue
+            # stores before it too: each store in the function then records what it overwrote (lift::UStore), and the
+            # bail puts it back (LIFT_DIRECT bails == 3)
+            if not EFFECT.search(pre2.replace('lift::Store', 'undo')):
+                body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
+                restore = undo = True
+                continue
         if k < 0 or EFFECT.search(pre):
             raise Reject('not every branch ran')
         body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
+    if undo:
+        body = body.replace('lift::Store<', 'lift::UStore<').replace('lift::StoreV(', 'lift::UStoreV(')
+        return code[:code.index('{')] + body.replace('{', '{ // LIFT_BAIL_UNDO', 1)
     return code[:code.index('{')] + (body.replace('{', '{ // LIFT_BAIL_RESTORE', 1) if restore else body)
 
 
@@ -1939,7 +1948,7 @@ def main(argv):
                 out.write(code + '\n')
                 out.write('PPC_FUNC_IMPL(__imp__sub_%08X);\n' % addr)
                 out.write('PPC_FUNC(sub_%08X)\n{\n    LIFT_DIRECT(__imp__sub_%08X, lifted_%08X, %d);\n    static LiftStats s(0x%08X, %s, %d, 0x%X);\n    LiftRun(s, ctx, base, __imp__sub_%08X, lifted_%08X);\n}\n\n'
-                          % (addr, addr, addr, 2 if 'LIFT_BAIL_RESTORE' in code else int('LIFT_BAIL(' in code), addr, rk, nb, liveout.get(addr, 0), addr, addr))
+                          % (addr, addr, addr, 3 if 'LIFT_BAIL_UNDO' in code else 2 if 'LIFT_BAIL_RESTORE' in code else int('LIFT_BAIL(' in code), addr, rk, nb, liveout.get(addr, 0), addr, addr))
     with open(os.path.join(out_dir, 'reasons.tsv'), 'w') as f:  # each function left out, and why
         for a, r in sorted(why.items()):
             f.write('%s\t%s\n' % (a, r))

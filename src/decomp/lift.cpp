@@ -23,6 +23,10 @@ thread_local bool g_fm2StoreLog = false;
 thread_local bool g_fm2Shadow = false;
 thread_local uint64_t* t_liftBranches = nullptr;
 thread_local bool t_liftBail = false;
+namespace lift
+{
+thread_local std::vector<LiftUndoEntry> t_liftUndo;
+}
 #ifndef FM2_STORE_LOG
 bool g_liftDirect = !getenv("FM2_DECOMP_CHECK") && !getenv("FM2_DECOMP_OFF") && !getenv("FM2_LIFT_ENABLE"); // (lift.h)
 #endif
@@ -430,11 +434,15 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
             original(ctx, base);
         else
         {
-            const LiftArgs args(ctx); // (a bail after calls that store only in their own frame: lift.h)
+            const LiftArgs args(ctx); // (a bail after calls that store only in their own frame, or after UStores: lift.h)
+            const size_t mark = lift::t_liftUndo.size();
             lifted(ctx, base);
-            if (t_liftBail) // a branch no check ran: the original makes the call (nothing the caller sees was changed)
+            if (!t_liftBail)
+                lift::t_liftUndo.resize(mark);
+            else // a branch no check ran: the original makes the call (nothing the caller sees was changed)
             {
                 t_liftBail = false;
+                lift::LiftUndoTo(base, mark);
                 args.Restore(ctx);
                 original(ctx, base);
             }

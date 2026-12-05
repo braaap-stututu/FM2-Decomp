@@ -37,6 +37,11 @@ inline void StoreV(uint8_t* base, uint32_t a, V128 v)
     Store<uint64_t>(base, a, uint64_t(v >> 64));
     Store<uint64_t>(base, a + 8, uint64_t(v));
 }
+inline void UStoreV(uint8_t* base, uint32_t a, V128 v) // (UStore: a store a bail may take back)
+{
+    UStore<uint64_t>(base, a, uint64_t(v >> 64));
+    UStore<uint64_t>(base, a + 8, uint64_t(v));
+}
 
 namespace vmx
 {
