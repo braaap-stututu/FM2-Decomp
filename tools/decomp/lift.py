@@ -416,6 +416,7 @@ class Lifter:
         self.prod_ops = {}  # product code -> its two operands' codes
         self.sums = {}  # '@SUMn@' -> [product code, ...] (a float sum of products, rendered in lift())
         self.fchains = []  # float_chains() of the recompiled function
+        self.convs = (True, True)  # (has fcfid, has fctiw/fctid): which conversions the original makes
 
     def fresh(self):
         self.tmp += 1
@@ -544,6 +545,11 @@ class Lifter:
             if (t.kind == 'float' and st.kind == 'int' and st.raw) or (st.kind == 'float' and t.kind == 'int' and t.raw):
                 if t.size != st.size:
                     raise Reject('reinterpret between sizes')
+                return ('r', 'std::bit_cast<%s>(%s(%s))' % (t.cpp(), st.cpp(), code), t)
+            if (t.size == st.size and not isinstance(n.expr, c_ast.Constant)
+                    and ((t.kind == 'float' and st.kind == 'int' and not self.convs[0])
+                         or (t.kind == 'int' and st.kind == 'float' and not self.convs[1]))):
+                # a conversion the original never makes: Ghidra's cast is a reinterpretation of the bits
                 return ('r', 'std::bit_cast<%s>(%s(%s))' % (t.cpp(), st.cpp(), code), t)
             return ('r', '%s(%s)' % (t.cpp(), code), t)
         if isinstance(n, c_ast.UnaryOp):
@@ -1670,6 +1676,7 @@ def main(argv):
     calls, impure, setups, extended = {}, set(), {}, {}
     fused = set()  # functions with single-precision multiply-adds (Lifter.fused)
     fchains = {}  # their fmuls/fmadds chains (float_chains)
+    convs = {}  # (has fcfid, has fctiw/fctid) per function
     ppc = ppc_tu4(ROOT)
     for f in os.listdir(ppc):
         if f.startswith('ppc_recomp.') and f.endswith('.cpp'):
@@ -1684,6 +1691,10 @@ def main(argv):
                 # registers the original sign- or zero-extends from 32 bits: where Ghidra's C casts one of those to
                 # 64 bits, the cast is that extension (8263E068's extsw), not a read of the register's top half
                 extended[a] = {int(r) for r in re.findall(r'// (?:extsw|clrldi|rldicl) r\d+,r(\d+)', body)}
+                # which int <-> float conversions the original has at all: without fcfid an int-to-float cast in
+                # Ghidra's C is a reinterpretation, without fctiw/fctid a float-to-int one (82675618: stfs of a float
+                # through Ghidra's uint *, printed param_r3[3] = (uint)fVar1)
+                convs[a] = (bool(re.search(r'// fcfid', body)), bool(re.search(r'// fcti', body)))
                 follows = not follow and re.search(r'PPC_CALL_INDIRECT_FUNC|\b__imp__(?!sub_)\w+\(ctx, base\)', body)
                 # (vector stores, lwarx/stwcx. and dcbz go through the overlay too: tools/patch_mem.py)
                 if re.search(r'setjmp|longjmp|simde_mm_store\w*\(\(\w+\*\)\(base|[^_]memset\(base|memcpy\(base', body) or (a in hooked and a not in passthrough) or follows:
@@ -1805,6 +1816,7 @@ def main(argv):
             lifter.overridden = f['addr'] in overridden
             lifter.fused = addr in fused
             lifter.fchains = fchains.get(addr, [])
+            lifter.convs = convs.get(addr, (True, True))
             lifter.extended = extended.get(addr, set())
             code = lifter.lift(fn[0])
             if f['addr'] in partial:
