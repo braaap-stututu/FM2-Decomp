@@ -98,6 +98,34 @@ decompiled again), `out/check_*` and `out/check-before<round>/` (each round's ru
 `~/fm2-profiles-backup`), and the Ghidra project in `~/fm2-ghidra` (call-site overrides applied; the copy before them:
 `~/fm2-ghidra/FM2-before-calloverrides`).
 
+## 6 Dec: bails past calls, loops and stores; a bail cut-off; counted reinterpretations; rounds 63-68
+
+**More kept functions bail at a branch no check ran** (`bail_unchecked`, `LIFT_DIRECT` in `lift.h`). Before, a bail
+needed nothing visible before it. Now also allowed before it, each measured on the same ledger:
+- stores into the function's own frame and the caller's r3-r10 save slots (036ebf9);
+- calls into functions whose recompiled code stores nothing outside its own frame (`storeless()`, 2,503), with r0-r12
+  and f0-f13 put back before the original runs (`LiftArgs`, bails == 2): 8,119 -> 8,284, physics 283 -> 298;
+- loops, where the whole function has no effect but registers (dcc2460): -> 8,373, physics 306;
+- stores, through an undo log (`lift::UStore` records what it overwrites, a bail puts it back; bails == 3; 7407bc2,
+  only the stores before the last bail since 08664a6): -> 8,570, physics 329. Vector stores, stvlx/stvrx and dcbz now
+  count as effects (they didn't).
+What's left blocking bails: calls into functions that store (2,281 of the blocks), indirect calls, loops with effects.
+
+**Round 67's kept build was 8% slower than plain** (ab twice; the profile showed nothing of its own). `bisect.py
+raceslow <t0>:<t1>:<frames>` (new, bad when fewer frames; through `FM2_LIFT_ENABLE` every call goes by LiftRun, so
+calibrate: round 65's part 9,360 frames from 30 to 120 s, with the 285 new 8,860) found functions that bail on nearly
+every call in the race: 824E8E08 walks a list and bails at its end, a branch the checks never saw because they stop
+at 1,024 calls a run. A function that has bailed 64 times now runs as the original (cc0fd93): round 67's set then
+drew 8,772/9,031 frames against plain 9,058/8,912.
+
+**Counted reinterpretations** (6a477e2): 82675708 (3.1 M calls, always wrong) has one fcfid, matched by
+`(float)(longlong)(int)uVar3`; its `(float)param_r3[1..4]` are `lfs` of floats through Ghidra's `int *`. Where the casts
+that aren't plain 4-byte memory reads add up to the original's fcfid count, those memory reads' casts are bit_casts.
+
+Rounds: 63 (`lift-all31`) 8,119, physics 283, good; 64 same, with the save-slot poison: flat (2 functions newly caught,
+neither kept); 65 8,285 / 298, good; 66 8,373, good; 67 8,569 / 329, slow (above; good with cc0fd93, `out/lift-kept67`);
+68 (`lift-all32`).
+
 ## 5 Dec: the red-zone stores, Ghidra's casts, 8-byte stack slots, rounds 59-63
 
 **Red-zone stores** (`vmx128.py`/`.sinc`, 22e9684 + d1edc23): `lvlx`/`lvrx` (and the 128 forms) are now pcodeops of
