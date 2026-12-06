@@ -1554,7 +1554,11 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
             raise Reject('not every branch ran')
         body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
     if undo:
-        body = body.replace('lift::Store<', 'lift::UStore<').replace('lift::StoreV(', 'lift::UStoreV(')
+        # only the stores before the last bail: no loop or goto comes before a bail that needs the undo log (checked
+        # above), so a store after it in the text never runs before one (logging every store cost round 67's kept
+        # build 7.6% of its frame rate)
+        cut = body.rindex('LIFT_BAIL(')
+        body = body[:cut].replace('lift::Store<', 'lift::UStore<').replace('lift::StoreV(', 'lift::UStoreV(') + body[cut:]
         return code[:code.index('{')] + body.replace('{', '{ // LIFT_BAIL_UNDO', 1)
     return code[:code.index('{')] + (body.replace('{', '{ // LIFT_BAIL_RESTORE', 1) if restore else body)
 
