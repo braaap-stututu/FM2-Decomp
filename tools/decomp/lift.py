@@ -438,7 +438,9 @@ class Lifter:
         self.prod_ops = {}  # product code -> its two operands' codes
         self.sums = {}  # '@SUMn@' -> [product code, ...] (a float sum of products, rendered in lift())
         self.fchains = []  # float_chains() of the recompiled function
-        self.convs = (True, True)  # (has fcfid, has fctiw/fctid): which conversions the original makes
+        self.convs = (1, 1)  # (fcfid count, fctiw/fctid count): the conversions the original makes
+        self.i2f_mem = self.i2f_other = 0  # int-to-float casts of 4-byte memory reads, and the others
+        self.reinterp_mem = False  # those memory reads' casts are reinterpretations
         self.f1only = False  # the original reads its calls' results from f1, never r3 (results_after_calls)
 
     def fresh(self):
@@ -569,6 +571,17 @@ class Lifter:
                 if t.size != st.size:
                     raise Reject('reinterpret between sizes')
                 return ('r', 'std::bit_cast<%s>(%s(%s))' % (t.cpp(), st.cpp(), code), t)
+            if t.kind == 'float' and st.kind == 'int':
+                # an int-to-float cast of a 4-byte memory read: a reinterpretation where the original's conversions
+                # (fcfid) are all the other casts (82675708: one fcfid, (float)(longlong)(int)uVar3; its
+                # (float)param_r3[1] are lfs). Counted here; lift() runs again with reinterp_mem when they add up.
+                memread = t.size == st.size and (isinstance(n.expr, c_ast.ArrayRef) or (isinstance(n.expr, c_ast.UnaryOp) and n.expr.op == '*'))
+                if memread:
+                    self.i2f_mem += 1
+                    if self.reinterp_mem:
+                        return ('r', 'std::bit_cast<%s>(%s(%s))' % (t.cpp(), st.cpp(), code), t)
+                else:
+                    self.i2f_other += 1
             if (t.size == st.size and not isinstance(n.expr, c_ast.Constant)
                     and ((t.kind == 'float' and st.kind == 'int' and not self.convs[0])
                          or (t.kind == 'int' and st.kind == 'float' and not self.convs[1]))):
@@ -1789,7 +1802,7 @@ def main(argv):
                 # which int <-> float conversions the original has at all: without fcfid an int-to-float cast in
                 # Ghidra's C is a reinterpretation, without fctiw/fctid a float-to-int one (82675618: stfs of a float
                 # through Ghidra's uint *, printed param_r3[3] = (uint)fVar1)
-                convs[a] = (bool(re.search(r'// fcfid', body)), bool(re.search(r'// fcti', body)))
+                convs[a] = (len(re.findall(r'// fcfid', body)), len(re.findall(r'// fcti', body)))
                 after = results_after_calls(body)
                 if 'f1' in after and 'r3' not in after:
                     f1only.add(a)
@@ -1915,10 +1928,16 @@ def main(argv):
             lifter.overridden = f['addr'] in overridden
             lifter.fused = addr in fused
             lifter.fchains = fchains.get(addr, [])
-            lifter.convs = convs.get(addr, (True, True))
+            lifter.convs = convs.get(addr, (1, 1))
             lifter.f1only = addr in f1only
             lifter.extended = extended.get(addr, set())
             code = lifter.lift(fn[0])
+            if lifter.i2f_mem and lifter.convs[0] and lifter.i2f_other >= lifter.convs[0]:
+                again = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
+                for k_ in ('overridden', 'fused', 'fchains', 'convs', 'f1only', 'extended'):
+                    setattr(again, k_, getattr(lifter, k_))
+                again.reinterp_mem = True
+                code, lifter = again.lift(fn[0]), again
             if f['addr'] in partial:
                 code = bail_unchecked(code, partial[f['addr']], lifter.nblocks, rerunnable)
             done.append((addr, code, lifter.ret_kind, lifter.nblocks))
