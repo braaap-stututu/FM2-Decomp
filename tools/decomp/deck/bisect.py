@@ -15,7 +15,7 @@ frames after that many seconds (1 Dec: frozen 13 s into the race; 40:4000).
 'raceshot <seconds>:<x0,y0,x1,y1>:<max>' = a screenshot of that race that many seconds in is bad when the box is
 brighter than <max> (1 Dec: white glows instead of car shadows; 32:480,640,800,710:50).
 'racefps <t0>:<t1>:<frames>' = that race is bad when it draws more than that many frames from t0 to t1 s (1 Dec: a kept
-build 10% faster than plain; 30:60:<plain + 4%>)."""
+build 10% faster than plain; 30:60:<plain + 4%>). 'raceslow <t0>:<t1>:<frames>' = bad when fewer."""
 import os, re, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 exe, listfile, test, arg = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None
@@ -70,6 +70,16 @@ def bad(addrs, tag):
         v = float(out.split()[-1]) if out.split() else 999.0
         b = v > float(most)
         print('%-16s n=%-5d brightness %.0f -> %s' % (tag, len(addrs), v, 'BAD' if b else 'ok'), flush=True)
+        return b
+    if test == 'raceslow':
+        # the reverse of racefps: bad when it draws fewer than <frames> from <t0> to <t1> s (6 Dec: round 67's kept build
+        # ~8% slower than plain)
+        t0, t1, least = arg.split(':')
+        out = subprocess.run([os.path.join(HERE, 'route.sh'), exe, t1, 'none', '--racenow=race=0,ai=1'], env=dict(env, ROUTE_STEP='5'), capture_output=True, text=True).stdout
+        fr = {int(t): int(f) for t, f in re.findall(r'^(\d+) s: .*?"frame": (\d+)', out, re.M)}
+        n = fr.get(int(t1), 0) - fr.get(int(t0), 0)
+        b = n < int(least)
+        print('%-16s n=%-5d frames %d from %s to %s s -> %s' % (tag, len(addrs), n, t0, t1, 'BAD' if b else 'ok'), flush=True)
         return b
     if test == 'racefps':
         # the kept build's --racenow AI race: bad when it draws more than <frames> frames from <t0> to <t1> s (1 Dec: a

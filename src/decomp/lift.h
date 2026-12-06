@@ -199,22 +199,32 @@ struct LiftArgs
 #define LIFT_DIRECT(original, lifted, bails) ((void)0)
 #else
 extern bool g_liftDirect;
+// A function that keeps bailing (a branch the checks never saw that the game takes often: 824E8E08 walks a list
+// past where the checks stopped, round 67, 6 Dec, 5% of the frame rate) runs as the original from its 64th bail on.
 #define LIFT_DIRECT(original, lifted, bails)        \
     do                                              \
     {                                               \
         if (__builtin_expect(g_liftDirect, 1))      \
         {                                           \
-            if constexpr ((bails) >= 2)             \
+            if constexpr ((bails) >= 1)             \
             {                                       \
+                static uint32_t bailed_ = 0;        \
+                if (bailed_ >= 64)                  \
+                {                                   \
+                    original(ctx, base);            \
+                    return;                         \
+                }                                   \
                 const LiftArgs args_(ctx);          \
-                const size_t mark_ = lift::t_liftUndo.size(); \
+                const size_t mark_ = (bails) == 3 ? lift::t_liftUndo.size() : 0; \
                 lifted(ctx, base);                  \
                 if (t_liftBail)                     \
                 {                                   \
                     t_liftBail = false;             \
+                    bailed_++;                      \
                     if constexpr ((bails) == 3)     \
                         lift::LiftUndoTo(base, mark_); \
-                    args_.Restore(ctx);             \
+                    if constexpr ((bails) >= 2)     \
+                        args_.Restore(ctx);         \
                     original(ctx, base);            \
                 }                                   \
                 else if constexpr ((bails) == 3)    \
@@ -222,11 +232,6 @@ extern bool g_liftDirect;
                 return;                             \
             }                                       \
             lifted(ctx, base);                      \
-            if ((bails) && t_liftBail)              \
-            {                                       \
-                t_liftBail = false;                 \
-                original(ctx, base);                \
-            }                                       \
             return;                                 \
         }                                           \
     } while (0)
