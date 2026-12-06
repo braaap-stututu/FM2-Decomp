@@ -1521,6 +1521,10 @@ FRAME_STORE = re.compile(r'lift::Store<\w+>\(base, uint32_t\(sp \+ (?:-\d+|1[6-9
 # puts back what they stored too (7 Dec). LOGGABLE: those functions; LOGGED_USED: the ones kept code calls.
 LOGGABLE = set()
 LOGGED_USED = set()
+# LIFT_LOGGED_INDIRECT=1: a kept function's own calls through pointers before a bail go to logged copies too; then
+# every loggable virtual function that ran gets one (VIRTUALS)
+LOGGED_INDIRECT = os.environ.get('LIFT_LOGGED_INDIRECT') == '1'
+VIRTUALS = set()
 CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
 
 
@@ -1558,6 +1562,8 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
             # stores before it too: each store in the function then records what it overwrote (lift::UStore), and the
             # bail puts it back (LIFT_DIRECT bails == 3); so do the calls' (logged copies, LOGGABLE)
             pre3 = CALL.sub(lambda m: 'logged()' if int(m.group(1), 16) in LOGGABLE else m.group(0), pre2.replace('lift::Store', 'undo'))
+            if LOGGED_INDIRECT:
+                pre3 = pre3.replace('PPC_CALL_INDIRECT_FUNC(', 'logged(')
             if not EFFECT.search(pre3):
                 body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
                 restore = undo = True
@@ -1571,6 +1577,8 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
                 if storeless is not None:
                     rest = rest.replace('lift::Store', 'undo')
                     rest = CALL.sub(lambda m: 'logged()' if int(m.group(1), 16) in LOGGABLE else m.group(0), rest)
+                    if LOGGED_INDIRECT:
+                        rest = rest.replace('PPC_CALL_INDIRECT_FUNC(', 'logged(')
                 m = EFFECT.search(rest)
                 t = m.group(0) if m else ''
                 why = ('call ' + t[4:12]) if t.startswith('sub_') else 'indirect call' if 'INDIRECT' in t else \
@@ -1589,8 +1597,14 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
                 LOGGED_USED.add(a)
                 return 'logged_sub_%08X(ctx, base)' % a
             return m.group(0)
-        body = CALL.sub(logged, body[:cut].replace('lift::Store<', 'lift::UStore<').replace('lift::StoreV(', 'lift::UStoreV(')) + body[cut:]
-        return code[:code.index('{')] + body.replace('{', '{ // LIFT_BAIL_LOGGED' if 'logged_sub_' in body else '{ // LIFT_BAIL_UNDO', 1)
+        pre = CALL.sub(logged, body[:cut].replace('lift::Store<', 'lift::UStore<').replace('lift::StoreV(', 'lift::UStoreV('))
+        if LOGGED_INDIRECT and 'PPC_CALL_INDIRECT_FUNC(' in pre:
+            # a call through a pointer before the bail: to the target's logged copy (a virtual function that ran,
+            # write_logged), or it aborts
+            pre = pre.replace('PPC_CALL_INDIRECT_FUNC(', 'LIFT_LOGGED_INDIRECT(')
+            LOGGED_USED.add('indirect')
+        body = pre + body[cut:]
+        return code[:code.index('{')] + body.replace('{', '{ // LIFT_BAIL_LOGGED' if 'logged_sub_' in body or 'LIFT_LOGGED_INDIRECT(' in body else '{ // LIFT_BAIL_UNDO', 1)
     return code[:code.index('{')] + (body.replace('{', '{ // LIFT_BAIL_RESTORE', 1) if restore else body)
 
 
@@ -1682,7 +1696,10 @@ def write_logged(out_dir, calls, ppc, hooked):
     """logged.h and logged_NNN.cpp: the recompiled bodies of the functions kept code calls before a bail
     (LOGGED_USED) and all they call, as logged_sub_X, each store recording what it overwrites first (LIFT_LOGGED_*,
     lift.h): a bail puts that back too. Stores into the stack below the lifted function aren't recorded."""
-    need, todo = set(LOGGED_USED), list(LOGGED_USED)
+    used = {a for a in LOGGED_USED if a != 'indirect'}
+    if 'indirect' in LOGGED_USED:
+        used |= VIRTUALS & LOGGABLE
+    need, todo = set(used), list(used)
     while todo:
         for c in calls.get(todo.pop(), ()):
             if c not in need:
@@ -1727,7 +1744,7 @@ def write_logged(out_dir, calls, ppc, hooked):
         out.write('};\n}\n\nPPCFunc* lift::LiftLoggedLookup(uint32_t target)\n{\n'
                   '    const Entry* e = std::lower_bound(std::begin(kLogged), std::end(kLogged), target, [](const Entry& x, uint32_t t) { return x.a < t; });\n'
                   '    return e != std::end(kLogged) && e->a == target ? e->f : nullptr;\n}\n')
-    print('logged copies: %d functions (%d called from kept code)' % (len(bodies), len(LOGGED_USED)))
+    print('logged copies: %d functions (%d called from kept code)' % (len(bodies), len(used)))
 
 
 def main(argv):
@@ -2090,6 +2107,13 @@ def main(argv):
                 out.write('PPC_FUNC(sub_%08X)\n{\n    LIFT_DIRECT(__imp__sub_%08X, lifted_%08X, %d);\n    static LiftStats s(0x%08X, %s, %d, 0x%X);\n    LiftRun(s, ctx, base, __imp__sub_%08X, lifted_%08X);\n}\n\n'
                           % (addr, addr, addr, 4 if 'LIFT_BAIL_LOGGED' in code else 3 if 'LIFT_BAIL_UNDO' in code else 2 if 'LIFT_BAIL_RESTORE' in code else int('LIFT_BAIL(' in code), addr, rk, nb, outs_of(liveout.get(addr, 0), rk), addr, addr))
     if LOGGED_USED:
+        if 'indirect' in LOGGED_USED:
+            rt = json.load(open(os.path.join(ROOT, 'out', 'decomp', 'rtti.json')))
+            ran = os.environ.get('LIFT_RAN') or os.path.join(os.path.dirname(os.path.abspath(argv[1])), 'addresses.txt')
+            ran = {int(a, 16) for a in open(ran).read().split()} if os.path.exists(ran) else None
+            for v in (rt.values() if isinstance(rt, dict) else rt):
+                for t in v.get('vtables', []):
+                    VIRTUALS.update(int(f, 16) for f in t['functions'] if ran is None or int(f, 16) in ran)
         write_logged(out_dir, calls, ppc, set(hooked))
     with open(os.path.join(out_dir, 'reasons.tsv'), 'w') as f:  # each function left out, and why
         for a, r in sorted(why.items()):
