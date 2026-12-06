@@ -98,7 +98,7 @@ decompiled again), `out/check_*` and `out/check-before<round>/` (each round's ru
 `~/fm2-profiles-backup`), and the Ghidra project in `~/fm2-ghidra` (call-site overrides applied; the copy before them:
 `~/fm2-ghidra/FM2-before-calloverrides`).
 
-## 6 Dec: bails past calls, loops and stores; a bail cut-off; counted reinterpretations; rounds 63-68
+## 6 Dec: bails past calls, loops and stores; a bail cut-off; f1 the checks didn't compare; rounds 63-70
 
 **More kept functions bail at a branch no check ran** (`bail_unchecked`, `LIFT_DIRECT` in `lift.h`). Before, a bail
 needed nothing visible before it. Now also allowed before it, each measured on the same ledger:
@@ -122,9 +122,19 @@ drew 8,772/9,031 frames against plain 9,058/8,912.
 `(float)(longlong)(int)uVar3`; its `(float)param_r3[1..4]` are `lfs` of floats through Ghidra's `int *`. Where the casts
 that aren't plain 4-byte memory reads add up to the original's fcfid count, those memory reads' casts are bit_casts.
 
+**The slowdown wasn't (only) bailing: rendering.** Round 68 (with the cut-off) still ran 7% slower in `ab.sh`, though
+from launch to 120 s it kept up: the kept build fell behind from ~75 s into the race, and perf showed no function of its
+own costing more (the game's code took fewer samples). The renderer's log did: 2,100-2,600 draws a frame late in the
+race against ~1,700 in plain, GPU-bound. `bisect.py racedraws <t>:<most>` (new: the last renderer lines' draws by <t>
+s; round 65's part 1,864, with the 296 new 2,454) found **82574570**: Ghidra's C is void, the original leaves the
+maximum it finds in f1, its callers read f1, and checks never compared f1 for a function that doesn't return a float
+(`LiftStats::outs` left f1 to the return kind). Now they do (3af3761; 31 lifted, 24 of them kept, start over), and r3
+where a function returns a float (efe0789, 2). Round 69: 8,573 kept, physics 331, **ab 114.2 against plain 113.9**.
+The gates check a race's first ~40 s; this showed later, and only in frame rate: `ab.sh` is the gate that caught it.
+
 Rounds: 63 (`lift-all31`) 8,119, physics 283, good; 64 same, with the save-slot poison: flat (2 functions newly caught,
-neither kept); 65 8,285 / 298, good; 66 8,373, good; 67 8,569 / 329, slow (above; good with cc0fd93, `out/lift-kept67`);
-68 (`lift-all32`).
+neither kept); 65 8,285 / 298, good; 66 8,373, good; 67 8,569 / 329 and 68 (`lift-all32`) 8,580 / 332:
+slow (above); 69 (`lift-all33`) **8,573 / 331, good** (`out/lift-kept69`); 70 (`lift-all34`).
 
 ## 5 Dec: the red-zone stores, Ghidra's casts, 8-byte stack slots, rounds 59-63
 
