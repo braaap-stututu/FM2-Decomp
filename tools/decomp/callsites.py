@@ -62,8 +62,13 @@ def main():
         for site, regs in zip(sites, calls):
             ints = sorted((r for r in regs if r[0] == 'r'), key=lambda r: int(r[1:]))
             floats = sorted((r for r in regs if r[0] == 'f'), key=lambda r: int(r[1:]))
-            if any(r[0] in 'vs' for r in regs) or not (ints or floats):
+            if any(r[0] in 'vs' for r in regs):
                 continue
+            # a call with no argument set up before it still passes r3 (a virtual call's `this`, live since entry):
+            # Ghidra's `(**(code **)(*param_r3 + 0x30))()` then drops it, and lift.py trusts a function's indirect
+            # calls only when every bctrl has an override (7 Dec: 82588140, ...)
+            if not (ints or floats):
+                ints = ['r3']
             # A float argument takes an integer slot too (r3, f1, r5 is int, float, int: 38 call sites; r3, f1-f3, r7
             # 6), but Ghidra's convention for this language keeps the two lists apart: every integer slot up to the
             # last integer argument is given (the float ones as unused integers), then the floats.

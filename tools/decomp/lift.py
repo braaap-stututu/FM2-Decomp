@@ -1147,7 +1147,9 @@ class Lifter:
             # every indirect call here has its call-site signature in Ghidra (callsites.py, ApplyCallOverridesFm2):
             # each passes what the original sets up for that call. call_setup merges all of a function's indirect
             # calls into one, which a call with fewer arguments would "drop" from another.
-            reads = {r for r in reads if r[0] in 'fv'}  # (integer arguments come from the overrides; not float/vector)
+            # (integer and, since the float sites were applied (2,811, 3 Dec), float arguments come from the
+            # overrides; the check kept on floats "dropped" 82673CB0's f1, 7 Dec. Vector calls have no override.)
+            reads = {r for r in reads if r[0] == 'v'}
         dropped = (self.setup.get(key, set()) & reads) - passed
         stack = sorted(r for r in self.setup.get(key, set()) if r[0] == 's' and r not in stack_passed)
         if stack:
