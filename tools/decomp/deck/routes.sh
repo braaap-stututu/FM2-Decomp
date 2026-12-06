@@ -23,6 +23,7 @@ hvar|330|--racenow=race=0,ai=1,damage=2,wear=1,assists=0|
 hd5|330|--racenow=race=5,damage=2,wear=1,assists=0|
 hd2c3|330|--racenow=race=2,class=3,damage=2,wear=1,assists=0|
 aero|330|--racenow=race=0,ai=1,class=9,car=415,damage=2|
+aerowing|330|--racenow=race=0,ai=1,class=8,car=501,damage=2|
 menus|300||menus
 options|240||options
 career|300||career

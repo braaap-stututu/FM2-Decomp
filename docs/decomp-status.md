@@ -36,7 +36,10 @@ functions), an indirect call, a loop with effects.
    hadn't, none in the physics tree; a check of round 70's kept set with it (2,442 functions, 183 physics) found one:
    **82743268** (physics, fused multiply-adds; 5.86 M calls right before) differs in a float's last bits in 3 of
    16,384 calls. Its file is `out/check_aero_a.tsv`, which round 71's ledger counts. The route `aero` is now in
-   `routes.sh` and `round2.sh`'s races. Untuned wings (List_UpgradeRearWing, the downforce sliders) aren't covered yet.
+   `routes.sh` and `round2.sh`'s races. All 13 R1 cars share the R8's aero (821 kg, 205 front/rear); R1 races fill
+   the field with them. `aerowing` (first pass only): the McLaren F1 GTR (car 501, R2, a wing, 600 kg): round 70's kept
+   set (2,435, 184 physics) all right but 8252BB70 (not physics, a hook's global, often raced). Wing upgrades and the
+   downforce sliders (a tuned car in a profile) aren't covered yet.
 6. **Watch:** a kept build that only shows in frame rate (round 67-68: a bail taken on every call, then an f1 the checks
    didn't compare) is caught only by `ab.sh`; `bisect.py raceslow`/`racedraws` find the function.
 
