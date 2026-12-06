@@ -1574,6 +1574,14 @@ def stores_outside_frame(body):
     return False
 
 
+def outs_of(bits, rk):
+    """LiftStats::outs: f1 (bit 8) too where callers read it and the function doesn't return a float (82574570: Ghidra's
+    void, the original leaves a maximum in f1; unchecked, its callers drew more and the kept build ran 7% slower)"""
+    f1 = bits >> 31 & 1
+    bits &= 0x7FFFFFFF
+    return bits | (1 << 8) if f1 and rk != 'LiftReturn::Float' else bits
+
+
 def storeless(calls, clean):
     ok = set(clean)
     changed = True
@@ -1717,6 +1725,8 @@ def main(argv):
                 bits |= 1 << (n - 3)
             elif r[0] == 'f' and 2 <= n <= 13:
                 bits |= 1 << (8 + n - 1)
+            elif r == 'f1':
+                bits |= 1 << 31  # f1: compared where the function doesn't return a float (below)
         liveout[int(a, 16)] = bits
     img = open(os.path.join(ROOT, 'out', 'tu4', 'image.bin'), 'rb').read()
     funcs = [json.loads(l) for l in open(info_path, encoding='utf-8')]
@@ -1971,7 +1981,7 @@ def main(argv):
                 out.write(code + '\n')
                 out.write('PPC_FUNC_IMPL(__imp__sub_%08X);\n' % addr)
                 out.write('PPC_FUNC(sub_%08X)\n{\n    LIFT_DIRECT(__imp__sub_%08X, lifted_%08X, %d);\n    static LiftStats s(0x%08X, %s, %d, 0x%X);\n    LiftRun(s, ctx, base, __imp__sub_%08X, lifted_%08X);\n}\n\n'
-                          % (addr, addr, addr, 3 if 'LIFT_BAIL_UNDO' in code else 2 if 'LIFT_BAIL_RESTORE' in code else int('LIFT_BAIL(' in code), addr, rk, nb, liveout.get(addr, 0), addr, addr))
+                          % (addr, addr, addr, 3 if 'LIFT_BAIL_UNDO' in code else 2 if 'LIFT_BAIL_RESTORE' in code else int('LIFT_BAIL(' in code), addr, rk, nb, outs_of(liveout.get(addr, 0), rk), addr, addr))
     with open(os.path.join(out_dir, 'reasons.tsv'), 'w') as f:  # each function left out, and why
         for a, r in sorted(why.items()):
             f.write('%s\t%s\n' % (a, r))

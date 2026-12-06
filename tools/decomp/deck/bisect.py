@@ -71,6 +71,18 @@ def bad(addrs, tag):
         b = v > float(most)
         print('%-16s n=%-5d brightness %.0f -> %s' % (tag, len(addrs), v, 'BAD' if b else 'ok'), flush=True)
         return b
+    if test == 'racedraws':
+        # the race's draw calls a frame (the renderer's last 'frame N: X draws' line by <t> s): bad when over <most>
+        # (6 Dec: round 68's kept build drew 2,100-2,600 a frame late in the race where plain draws ~1,700, and ran 7%
+        # slower, GPU-bound)
+        t, most = arg.split(':')
+        subprocess.run([os.path.join(HERE, 'route.sh'), exe, t, 'none', '--racenow=race=0,ai=1'], env=dict(env, ROUTE_STEP='5'), capture_output=True, text=True)
+        log = os.path.join(os.environ.get('FM2_RUNNER', os.path.join(HERE, '..', '..', '..', '..', 'FM2-ReGPU')), 'out', 'run', 'fm2.log')
+        d = [int(x) for x in re.findall(r'renderer: frame \d+: (\d+) draws', open(log, errors='replace').read())]
+        n = max(d[-3:]) if d else 0
+        b = n > int(most) or not d
+        print('%-16s n=%-5d draws %d -> %s' % (tag, len(addrs), n, 'BAD' if b else 'ok'), flush=True)
+        return b
     if test == 'raceslow':
         # the reverse of racefps: bad when it draws fewer than <frames> from <t0> to <t1> s (6 Dec: round 67's kept build
         # ~8% slower than plain)
