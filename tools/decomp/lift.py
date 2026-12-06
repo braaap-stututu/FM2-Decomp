@@ -1577,9 +1577,13 @@ def stores_outside_frame(body):
 def outs_of(bits, rk):
     """LiftStats::outs: f1 (bit 8) too where callers read it and the function doesn't return a float (82574570: Ghidra's
     void, the original leaves a maximum in f1; unchecked, its callers drew more and the kept build ran 7% slower)"""
-    f1 = bits >> 31 & 1
-    bits &= 0x7FFFFFFF
-    return bits | (1 << 8) if f1 and rk != 'LiftReturn::Float' else bits
+    f1, r3 = bits >> 31 & 1, bits >> 30 & 1
+    bits &= 0x3FFFFFFF
+    if f1 and rk != 'LiftReturn::Float':
+        bits |= 1 << 8
+    if r3 and rk == 'LiftReturn::Float':
+        bits |= 1
+    return bits
 
 
 def storeless(calls, clean):
@@ -1726,7 +1730,9 @@ def main(argv):
             elif r[0] == 'f' and 2 <= n <= 13:
                 bits |= 1 << (8 + n - 1)
             elif r == 'f1':
-                bits |= 1 << 31  # f1: compared where the function doesn't return a float (below)
+                bits |= 1 << 31  # f1: compared where the function doesn't return a float (outs_of)
+            elif r == 'r3':
+                bits |= 1 << 30  # r3: compared where it returns a float (outs_of; void ones: void_r3)
         liveout[int(a, 16)] = bits
     img = open(os.path.join(ROOT, 'out', 'tu4', 'image.bin'), 'rb').read()
     funcs = [json.loads(l) for l in open(info_path, encoding='utf-8')]
