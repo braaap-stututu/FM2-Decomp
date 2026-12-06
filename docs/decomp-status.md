@@ -6,35 +6,32 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 
 ## Start here (next session)
 
-State on 4 Dec (18:00): **8,035 kept (round 58), physics tree 271 of 1,094 kept (25%)**, `out/lift` =
-`out/lift-kept58`, every gate right (`ab.sh` kept 115.5 against plain 115.4). Lifted: `out/lift-all25` (16,357, with
-the read-back fix and vector arguments); LiftInfo `out/lift-info14`. Rounds now run in ledger mode (4 Dec section):
-`ledger.py` + `unverified.py` + `tools/decomp/deck/round2.sh` (state in `~/fm2-round-state`: `ledger_rounds.txt`,
-`cpaint_stop.txt`, `empty.txt`, `progress.md`, logs; run it as `ALL=out/lift-allNN TAG=NN INFO=out/lift-info14
-tools/decomp/deck/round2.sh`; its steps: copy the set to
-`out/lift`, build `deck-tu-lift`, archive `out/check_*`, rebuild the ledger, `FM2_LIFT_ENABLE` = the unverified list,
-`routes.sh check _a` then `_b` for the 12 race routes, ledger again, `lift.py --keep out/ledger.tsv`, kept build, gates).
-Running the same set again adds nothing (56: -2, 58: -2): **a round needs a lifter or analysis change to gain.**
+State on 6 Dec (21:00): **8,574 kept (round 70), physics tree 331 of 1,094 kept (30%; 40% of those that ran)**,
+`out/lift` = `out/lift-kept70`, every gate right, `ab.sh` kept 113.4 against plain 113.4. Lifted: `out/lift-all34`
+(16,421); LiftInfo `out/lift-info16` (Ghidra with the red-zone sinc; project before it `~/fm2-ghidra/FM2-before-redzone`).
+Rounds run in ledger mode: `ALL=out/lift-allNN TAG=NN INFO=out/lift-info16 tools/decomp/deck/round2.sh` (state in
+`~/fm2-round-state`; the round copies `lift.py` there at its start and keeps with that copy, so `lift.py` can change
+during a round). Each round's every "differs" line: `out/differs_<route>.txt`, archived in `out/check-before<NN+1>/`.
+A round on the same set adds a handful; the gains came from lifter changes (5-6 Dec sections).
 
-**Where the physics tree stands (ledger, 4 Dec):** 216 verified by the ledger (271 kept), 163 differ in some check
-(47 always), 189 lack a branch, 99 escaped or too big; ~257 never ran.
+**Where the physics tree stands (6 Dec):** 699 lifted, 331 kept; what blocks the rest of the lifted ones is mostly
+branches no check ran that a bail can't cover: a call into a function that stores (2,281 of the blocks over all
+functions), an indirect call, a loop with effects.
 
 **Next, by expected yield:**
 
-1. **Red-zone stores Ghidra drops (61 functions failing "stack", 14 of the 47 always-failing physics ones).** They
-   store floats below r1 and load them back as a vector (`stfs f1,-32(r1)` ... `lvlx v0,r1,-32`: scalars into vector
-   lanes). In `vmx128.sinc` `lvlx`/`lvrx`/`lvx`... are opaque `pcodeop`s, so Ghidra can't see they read memory and
-   drops the stores as dead. Give the vector loads real `LOAD` semantics in the sinc (and stores `STORE`), re-process
-   the project (back it up first), LiftInfo, lift. Example `82572C00` (2.2 M calls, always wrong).
-2. **Proofs into the keep** (`prove.py`, 4 Dec): proved functions need no branch coverage (`822A90F0`). Run it capped
-   (`ulimit -v 3000000`), one function per process, outside game runs; extend to calls (treat a callee as an
-   uninterpreted function of its inputs, same in both) and loops (bounded unrolling); then a `proved.txt` the keep
-   accepts in place of coverage. Find out why `8249B7A0` differs in the proof but passed 756 checks.
-3. **The 163 physics functions that differ**: by kind memory 88, big 19, stack 18, register 17 (most fixed by the
-   read-back fix: re-measure), escaped 13, return 8; 87 differ rarely (<20% of calls: rounding, races), 47 always.
-4. **Record and replay** (not started): record a function's inputs (registers, the memory it reads) in the game,
-   replay lifted and original outside it, thousands of checks a second, and vary the inputs for the rare branches.
-5. The earlier list below (single-precision rounding, branches no check ran, float arguments of indirect calls).
+1. **Bails past calls that store**: the undo log (`lift::UStore`) covers the function's own stores; a callee's would
+   need logging in recompiled code too (every store, a cost everywhere), or a list of callees safe to run twice.
+   Measure what that would add before building it (the "ok?" lines of a bail tally: 6 Dec section).
+2. **Proofs into the keep** (`prove.py`, 4 Dec): proved functions need no branch coverage. Run capped (`ulimit -v
+   3000000`), one function per process, outside game runs (memory: the user's OK first); extend to calls and loops.
+3. **The physics functions that differ**: `out/differs_*.txt` has what each gets wrong. Left from 5-6 Dec: 8247B9D0
+   (its callee's double looks like a timer: the check can't match it), 82533658 (shadow matrices, not physics),
+   821E79B8 (a varargs formatter), 82676140/82575A60 (stack), the 824BCAD0 family (an untyped parameter passed on whole:
+   right, but changes 9,602 bodies).
+4. **Record and replay** (not started).
+5. **Watch:** a kept build that only shows in frame rate (round 67-68: a bail taken on every call, then an f1 the checks
+   didn't compare) is caught only by `ab.sh`; `bisect.py raceslow`/`racedraws` find the function.
 
 **Gates after changing the kept set (all of them; 1 Dec showed each one catching something the others passed):**
 `racestart.sh` (~13 s); `bisect.py <kept exe> <empty file> <test>` with `BISECT_BASE=<kept list>` for each of
