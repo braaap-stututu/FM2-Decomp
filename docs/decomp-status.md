@@ -30,7 +30,14 @@ functions), an indirect call, a loop with effects.
    821E79B8 (a varargs formatter), 82676140/82575A60 (stack), the 824BCAD0 family (an untyped parameter passed on whole:
    right, but changes 9,602 bodies).
 4. **Record and replay** (not started).
-5. **Watch:** a kept build that only shows in frame rate (round 67-68: a bail taken on every call, then an f1 the checks
+5. **Downforce** (6 Dec, late): both race cars (Eclipse GT 328, class 1; DB9 322, class 3: the classes' lowest PI)
+   have no downforce and no wing, so the aero code ran with coefficients of 0 (163 of 310 cars have downforce). A
+   coverage run with the Audi R8 LMP (car 415, class 9, 821 kg at 150 mph) ran only 4 functions the other routes
+   hadn't, none in the physics tree; a check of round 70's kept set with it (2,442 functions, 183 physics) found one:
+   **82743268** (physics, fused multiply-adds; 5.86 M calls right before) differs in a float's last bits in 3 of
+   16,384 calls. Its file is `out/check_aero_a.tsv`, which round 71's ledger counts. The route `aero` is now in
+   `routes.sh` and `round2.sh`'s races. Untuned wings (List_UpgradeRearWing, the downforce sliders) aren't covered yet.
+6. **Watch:** a kept build that only shows in frame rate (round 67-68: a bail taken on every call, then an f1 the checks
    didn't compare) is caught only by `ab.sh`; `bisect.py raceslow`/`racedraws` find the function.
 
 **Gates after changing the kept set (all of them; 1 Dec showed each one catching something the others passed):**

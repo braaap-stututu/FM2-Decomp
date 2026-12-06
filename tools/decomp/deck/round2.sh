@@ -17,7 +17,7 @@ mkdir -p out/check-before$TAG && mv out/check_*_[ab].tsv out/differs_*_[ab].txt 
 python3 -I tools/decomp/ledger.py $ALL out/ledger.tsv $(cat $S/ledger_rounds.txt) > $S/ledger.log 2>&1
 python3 -I tools/decomp/deck/unverified.py $ALL out/ledger.tsv out/unverified.txt >> $S/ledger.log 2>&1
 P "$(tail -2 $S/ledger.log | paste -sd' ')"
-RACES="race race3 race7 drive5 hvar hd5 hd2c3 crace cevent exhib exA exB"
+RACES="race race3 race7 drive5 hvar hd5 hd2c3 aero crace cevent exhib exA exB"  # aero: a car with downforce (6 Dec: both race cars have none)
 (
   export FM2_LIFT_ENABLE="Z:$(printf %s "$D/out/unverified.txt" | tr / '\\')"
   tools/decomp/deck/routes.sh check _a >> $S/round_checks.log 2>&1
