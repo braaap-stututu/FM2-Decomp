@@ -112,6 +112,65 @@ template <typename T> inline void UStore(uint8_t* base, uint32_t a, T v)
     Store<T>(base, a, v);
 }
 
+// The logged copies of recompiled functions a kept function calls before a bail (lift.py write_logged, out/lift/
+// logged_*.cpp): each store records what it overwrites, as UStore does, so the bail puts back the callees' stores too.
+// Not stores into the stack below the lifted function's entry (t_liftTop; from the store's own frame, r1 - 1024, up):
+// the original's run from the start makes its own frames again.
+extern thread_local uint32_t t_liftTop;
+inline void LogOld(uint8_t* base, uint32_t a, uint32_t n, uint32_t r1)
+{
+#ifdef FM2_STORE_LOG
+    if (g_fm2Shadow)
+        return;
+#endif
+    if (a - (r1 - 1024) < t_liftTop - (r1 - 1024))
+        return;
+    for (uint32_t o = 0; o < n; o += 8)
+    {
+        LiftUndoEntry e{ a + o, n - o < 8 ? n - o : 8, {} };
+        memcpy(e.old, base + a + o, e.n);
+        t_liftUndo.push_back(e);
+    }
+}
+struct LiftAbort
+{
+};
+[[noreturn]] void LiftLoggedAbort();
+PPCFunc* LiftLoggedLookup(uint32_t target); // a logged copy's address, or null (logged_table.cpp)
+#define LIFT_LOGGED_INDIRECT(x)                                    \
+    do                                                             \
+    {                                                              \
+        PPCFunc* const lf_ = lift::LiftLoggedLookup(x);            \
+        if (!lf_)                                                  \
+            lift::LiftLoggedAbort();                               \
+        lf_(ctx, base);                                            \
+    } while (0)
+#define LIFT_LOGGED_STORE(n, x, y)                       \
+    do                                                   \
+    {                                                    \
+        const uint32_t la_ = (x);                        \
+        lift::LogOld(base, la_, n / 8, ctx.r1.u32);      \
+        PPC_STORE_U##n(la_, y);                          \
+    } while (0)
+#define LIFT_LOGGED_STORE_U8(x, y) LIFT_LOGGED_STORE(8, x, y)
+#define LIFT_LOGGED_STORE_U16(x, y) LIFT_LOGGED_STORE(16, x, y)
+#define LIFT_LOGGED_STORE_U32(x, y) LIFT_LOGGED_STORE(32, x, y)
+#define LIFT_LOGGED_STORE_U64(x, y) LIFT_LOGGED_STORE(64, x, y)
+#define LIFT_LOGGED_VSTORE(p, v)                                                        \
+    do                                                                                  \
+    {                                                                                   \
+        auto const lp_ = (p);                                                           \
+        lift::LogOld(base, uint32_t((const uint8_t*)lp_ - base), 16, ctx.r1.u32);      \
+        PPC_GUEST_VSTORE(lp_, v);                                                       \
+    } while (0)
+#define LIFT_LOGGED_MEMSET(p, c, n)                                                     \
+    do                                                                                  \
+    {                                                                                   \
+        auto const lp_ = (p);                                                           \
+        lift::LogOld(base, uint32_t((const uint8_t*)lp_ - base), uint32_t(n), ctx.r1.u32); \
+        FM2_MEMSET(lp_, c, n);                                                          \
+    } while (0)
+
 // Ghidra's p-code helpers as they appear in its C
 inline uint32_t Lzcount32(uint32_t v) { return v ? __builtin_clz(v) : 32; }
 inline uint32_t Lzcount64(uint64_t v) { return v ? __builtin_clzll(v) : 64; }
@@ -201,6 +260,39 @@ struct LiftArgs
 extern bool g_liftDirect;
 // A function that keeps bailing (a branch the checks never saw that the game takes often: 824E8E08 walks a list
 // past where the checks stopped, round 67, 6 Dec, 5% of the frame rate) runs as the original from its 64th bail on.
+// bails == 4: as 3, and it calls logged copies (lift.py write_logged), which throw LiftAbort at what they can't undo
+// (an import, a hook, an atomic, a call through a pointer to a function without a logged copy) before doing it: the
+// lifted run then counts as a bail, with the callee-saved registers the callees had changed put back too.
+struct LiftNonVol
+{
+    uint64_t r[18], f[18];
+    PPCFPSCRRegister fpscr;
+    explicit LiftNonVol(const PPCContext& c)
+    {
+        for (int i = 0; i < 18; i++)
+            r[i] = (&c.r14)[i].u64, f[i] = (&c.f14)[i].u64;
+        fpscr = c.fpscr;
+    }
+    void Restore(PPCContext& c) const
+    {
+        for (int i = 0; i < 18; i++)
+            (&c.r14)[i].u64 = r[i], (&c.f14)[i].u64 = f[i];
+        c.fpscr = fpscr;
+    }
+};
+template <typename F> inline void LiftRunLogged(PPCContext& __restrict ctx, uint8_t* base, F lifted)
+{
+    const LiftNonVol nv_(ctx);
+    try
+    {
+        lifted(ctx, base);
+    }
+    catch (const lift::LiftAbort&)
+    {
+        nv_.Restore(ctx);
+        t_liftBail = true;
+    }
+}
 #define LIFT_DIRECT(original, lifted, bails)        \
     do                                              \
     {                                               \
@@ -215,19 +307,27 @@ extern bool g_liftDirect;
                     return;                         \
                 }                                   \
                 const LiftArgs args_(ctx);          \
-                const size_t mark_ = (bails) == 3 ? lift::t_liftUndo.size() : 0; \
-                lifted(ctx, base);                  \
+                const size_t mark_ = (bails) >= 3 ? lift::t_liftUndo.size() : 0; \
+                const uint32_t top_ = lift::t_liftTop; \
+                if constexpr ((bails) >= 3)         \
+                    lift::t_liftTop = ctx.r1.u32;   \
+                if constexpr ((bails) == 4)         \
+                    LiftRunLogged(ctx, base, lifted); \
+                else                                \
+                    lifted(ctx, base);              \
+                if constexpr ((bails) >= 3)         \
+                    lift::t_liftTop = top_;         \
                 if (t_liftBail)                     \
                 {                                   \
                     t_liftBail = false;             \
                     bailed_++;                      \
-                    if constexpr ((bails) == 3)     \
+                    if constexpr ((bails) >= 3)     \
                         lift::LiftUndoTo(base, mark_); \
                     if constexpr ((bails) >= 2)     \
                         args_.Restore(ctx);         \
                     original(ctx, base);            \
                 }                                   \
-                else if constexpr ((bails) == 3)    \
+                else if constexpr ((bails) >= 3)    \
                     lift::t_liftUndo.resize(mark_); \
                 return;                             \
             }                                       \

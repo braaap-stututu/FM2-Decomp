@@ -1517,6 +1517,13 @@ EFFECT = re.compile(r'lift::vmx::St|lift::vmx::Dcbz|lift::Store|\bsub_[0-9A-F]{8
 FRAME_STORE = re.compile(r'lift::Store<\w+>\(base, uint32_t\(sp \+ (?:-\d+|1[6-9]|[2-7]\d)\),')
 
 
+# Calls into functions whose stores a logged copy can record (logged.cpp, written with the kept set): a bail after them
+# puts back what they stored too (7 Dec). LOGGABLE: those functions; LOGGED_USED: the ones kept code calls.
+LOGGABLE = set()
+LOGGED_USED = set()
+CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
+
+
 def bail_unchecked(code, covered, nblocks, storeless=None):
     if nblocks > 64:
         raise Reject('not every branch ran')
@@ -1548,20 +1555,42 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
                 continue
             # stores before it too: each store in the function then records what it overwrote (lift::UStore), and the
             # bail puts it back (LIFT_DIRECT bails == 3)
-            if not EFFECT.search(pre2.replace('lift::Store', 'undo')):
+            # stores before it too: each store in the function then records what it overwrote (lift::UStore), and the
+            # bail puts it back (LIFT_DIRECT bails == 3); so do the calls' (logged copies, LOGGABLE)
+            pre3 = CALL.sub(lambda m: 'logged()' if int(m.group(1), 16) in LOGGABLE else m.group(0), pre2.replace('lift::Store', 'undo'))
+            if not EFFECT.search(pre3):
                 body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
                 restore = undo = True
                 continue
         if k < 0 or EFFECT.search(pre):
-            raise Reject('not every branch ran')
+            # what blocks the bail, for the tally (reasons.tsv; counted as 'not every branch ran'): the first effect
+            # the rules above couldn't excuse
+            why = 'no marker' if k < 0 else 'vector registers' if 'VGet(ctx.v' in code else None
+            if why is None:
+                rest = pre2 if storeless is not None else pre
+                if storeless is not None:
+                    rest = rest.replace('lift::Store', 'undo')
+                    rest = CALL.sub(lambda m: 'logged()' if int(m.group(1), 16) in LOGGABLE else m.group(0), rest)
+                m = EFFECT.search(rest)
+                t = m.group(0) if m else ''
+                why = ('call ' + t[4:12]) if t.startswith('sub_') else 'indirect call' if 'INDIRECT' in t else \
+                    'import' if t.startswith('__imp__') else 'loop' if t in ('while', 'for', 'do') else 'goto' if t.startswith('goto') \
+                    else 'vector store' if 'vmx' in t else 'store' if 'Store' in t else 'register' if t else 'loop around'
+            raise Reject('not every branch ran: ' + why)
         body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
     if undo:
         # only the stores before the last bail: no loop or goto comes before a bail that needs the undo log (checked
         # above), so a store after it in the text never runs before one (logging every store cost round 67's kept
         # build 7.6% of its frame rate)
         cut = body.rindex('LIFT_BAIL(')
-        body = body[:cut].replace('lift::Store<', 'lift::UStore<').replace('lift::StoreV(', 'lift::UStoreV(') + body[cut:]
-        return code[:code.index('{')] + body.replace('{', '{ // LIFT_BAIL_UNDO', 1)
+        def logged(m):
+            a = int(m.group(1), 16)
+            if a in LOGGABLE and (storeless is None or a not in storeless):
+                LOGGED_USED.add(a)
+                return 'logged_sub_%08X(ctx, base)' % a
+            return m.group(0)
+        body = CALL.sub(logged, body[:cut].replace('lift::Store<', 'lift::UStore<').replace('lift::StoreV(', 'lift::UStoreV(')) + body[cut:]
+        return code[:code.index('{')] + body.replace('{', '{ // LIFT_BAIL_LOGGED' if 'logged_sub_' in body else '{ // LIFT_BAIL_UNDO', 1)
     return code[:code.index('{')] + (body.replace('{', '{ // LIFT_BAIL_RESTORE', 1) if restore else body)
 
 
@@ -1647,6 +1676,58 @@ def prepare(c, names_by_raw):
         return s
     c = QUALIFIED.sub(repl, c)
     return c, found
+
+
+def write_logged(out_dir, calls, ppc, hooked):
+    """logged.h and logged_NNN.cpp: the recompiled bodies of the functions kept code calls before a bail
+    (LOGGED_USED) and all they call, as logged_sub_X, each store recording what it overwrites first (LIFT_LOGGED_*,
+    lift.h): a bail puts that back too. Stores into the stack below the lifted function aren't recorded."""
+    need, todo = set(LOGGED_USED), list(LOGGED_USED)
+    while todo:
+        for c in calls.get(todo.pop(), ()):
+            if c not in need:
+                need.add(c)
+                todo.append(c)
+    bodies = {}
+    for f in sorted(os.listdir(ppc)):
+        if f.startswith('ppc_recomp.') and f.endswith('.cpp'):
+            t = open(os.path.join(ppc, f), encoding='utf-8', errors='replace').read()
+            for m in re.finditer(r'PPC_FUNC_IMPL\(__imp__sub_([0-9A-F]{8})\) \{(.*?)\n\}', t, re.S):
+                if int(m.group(1), 16) in need:
+                    bodies[int(m.group(1), 16)] = m.group(2)
+    with open(os.path.join(out_dir, 'logged.h'), 'w') as h:
+        h.write('// Logged copies of recompiled game functions (tools/decomp/lift.py write_logged): keep out of the repository.\n#pragma once\n')
+        for a in sorted(bodies):
+            h.write('void logged_sub_%08X(PPCContext& __restrict ctx, uint8_t* base);\n' % a)
+    # what a logged copy can't undo aborts before it happens (LiftLoggedAbort: the lifted run counts as a bail): a hook
+    # (the port's C++), an import, an atomic, MMIO, setjmp/longjmp; a call through a pointer goes to the target's
+    # logged copy if there is one (logged_table.cpp)
+    rename = [(re.compile(r'\bPPC_STORE_U(8|16|32|64)\('), r'LIFT_LOGGED_STORE_U\1('), (re.compile(r'\bPPC_GUEST_VSTORE\('), 'LIFT_LOGGED_VSTORE('),
+              (re.compile(r'\bFM2_MEMSET\('), 'LIFT_LOGGED_MEMSET('), (re.compile(r'\bPPC_CALL_INDIRECT_FUNC\('), 'LIFT_LOGGED_INDIRECT('),
+              (re.compile(r'\b__imp__(?!sub_)\w+\(ctx, base\)'), 'lift::LiftLoggedAbort()'),
+              (CALL, lambda m: 'lift::LiftLoggedAbort()' if int(m.group(1), 16) in hooked else 'logged_sub_%s(ctx, base)' % m.group(1))]
+    items, per = sorted(bodies.items()), 300
+    for i in range(0, len(items), per):
+        with open(os.path.join(out_dir, 'logged_%03d.cpp' % (i // per)), 'w') as out:
+            out.write('// Logged copies of recompiled game functions (tools/decomp/lift.py write_logged): keep out of the repository.\n')
+            out.write('#include "ppc_hooks.h" // (as the recompiled code has it, force-included)\n#include "decomp/lift.h"\n#include "ppc_recomp_shared.h"\n#include "logged.h"\n\n')
+            out.write('#undef FM2_CAS\n#define FM2_CAS(p, e, d) (lift::LiftLoggedAbort(), false)\n#undef PPC_MM_STORE_U32\n'
+                      '#define PPC_MM_STORE_U32(x, y) lift::LiftLoggedAbort()\n#undef FM2_SETJMP\n#define FM2_SETJMP(b) (lift::LiftLoggedAbort(), 0)\n'
+                      '#undef FM2_LONGJMP\n#define FM2_LONGJMP(b, v) lift::LiftLoggedAbort()\n\n')
+            for a, body in items[i:i + per]:
+                for r, w in rename:
+                    body = r.sub(w, body)
+                out.write('void logged_sub_%08X(PPCContext& __restrict ctx, uint8_t* base) {%s\n}\n\n' % (a, body))
+    with open(os.path.join(out_dir, 'logged_table.cpp'), 'w') as out:
+        out.write('// Logged copies of recompiled game functions (tools/decomp/lift.py write_logged): keep out of the repository.\n')
+        out.write('#include <algorithm>\n\n#include "decomp/lift.h"\n#include "ppc_recomp_shared.h"\n#include "logged.h"\n\n')
+        out.write('namespace\n{\nstruct Entry\n{\n    uint32_t a;\n    PPCFunc* f;\n};\nconst Entry kLogged[] = {\n')
+        for a in sorted(bodies):
+            out.write('    { 0x%08X, logged_sub_%08X },\n' % (a, a))
+        out.write('};\n}\n\nPPCFunc* lift::LiftLoggedLookup(uint32_t target)\n{\n'
+                  '    const Entry* e = std::lower_bound(std::begin(kLogged), std::end(kLogged), target, [](const Entry& x, uint32_t t) { return x.a < t; });\n'
+                  '    return e != std::end(kLogged) && e->a == target ? e->f : nullptr;\n}\n')
+    print('logged copies: %d functions (%d called from kept code)' % (len(bodies), len(LOGGED_USED)))
 
 
 def main(argv):
@@ -1804,6 +1885,7 @@ def main(argv):
     fchains = {}  # their fmuls/fmadds chains (float_chains)
     convs = {}  # (has fcfid, has fctiw/fctid) per function
     frame_only = set()  # functions that store only into their own frame (stores_outside_frame)
+    nolog = set()  # functions a logged copy can't record (LOGGABLE)
     f1only = set()  # functions whose calls' results are read from f1 only (results_after_calls)
     ppc = ppc_tu4(ROOT)
     for f in os.listdir(ppc):
@@ -1814,6 +1896,11 @@ def main(argv):
                 calls[a] = {int(c, 16) for c in re.findall(r'\bsub_([0-9A-F]{8})\(ctx, base\)', body)}
                 if not stores_outside_frame(body):
                     frame_only.add(a)
+                # (what a logged copy can't do: write guest memory outside the store macros, or change a callee-saved
+                # vector register, which an abort can't put back; imports, hooks, atomics and calls through pointers
+                # abort at run time instead, write_logged)
+                if re.search(r'memcpy\(|memset\(|simde_mm_store\w*\(\(\w+\*\)\(base|__savevmx|ctx\.v(?:1[4-9]|2\d|3[01]|6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.', body):
+                    nolog.add(a)
                 setups[a] = call_setup(body)
                 if re.search(r'// fn?m(?:add|sub)s ', body):
                     fused.add(a)
@@ -1841,6 +1928,17 @@ def main(argv):
                 changed = True
     unlogged = impure
     rerunnable = storeless(calls, frame_only - impure - set(hooked))
+    # functions a logged copy can stand in for (nolog), calling only such functions (LIFT_LOGGED=0: none)
+    if os.environ.get('LIFT_LOGGED', '1') != '0':
+        ok = {a for a in calls if a not in nolog}
+        changed = True
+        while changed:
+            changed = False
+            for a in list(ok):
+                if calls[a] - ok:
+                    ok.discard(a)
+                    changed = True
+        LOGGABLE.update(ok)
 
     mapping = open(os.path.join(ppc, 'ppc_func_mapping.cpp')).read()
     known = {int(a, 16) for a in re.findall(r'\{ 0x([0-9A-F]+), sub_', mapping)}
@@ -1973,13 +2071,14 @@ def main(argv):
 
     os.makedirs(out_dir, exist_ok=True)
     for old in os.listdir(out_dir):
-        if old.endswith('.cpp'):
+        if old.endswith('.cpp') or old == 'logged.h':
             os.remove(os.path.join(out_dir, old))
     per = 400
     for i in range(0, len(done), per):
         with open(os.path.join(out_dir, 'lift_%03d.cpp' % (i // per)), 'w', encoding='utf-8') as out:
             out.write('// Lifted by tools/decomp/lift.py from Ghidra\'s C: the game\'s own code, keep out of the repository.\n')
-            out.write('#include <bit>\n\n#include "decomp/lift.h"\n#include "ppc_recomp_shared.h"\n#include "decomp/lift_vmx.h"\n\n')
+            out.write('#include <bit>\n\n#include "decomp/lift.h"\n#include "ppc_recomp_shared.h"\n#include "decomp/lift_vmx.h"\n%s\n'
+                      % ('#include "logged.h"\n' if LOGGED_USED else ''))
             if i == 0:
                 # what a check's lifted run can't follow a call through a pointer into: hooks, vector and block
                 # stores, and whatever calls those
@@ -1989,7 +2088,9 @@ def main(argv):
                 out.write(code + '\n')
                 out.write('PPC_FUNC_IMPL(__imp__sub_%08X);\n' % addr)
                 out.write('PPC_FUNC(sub_%08X)\n{\n    LIFT_DIRECT(__imp__sub_%08X, lifted_%08X, %d);\n    static LiftStats s(0x%08X, %s, %d, 0x%X);\n    LiftRun(s, ctx, base, __imp__sub_%08X, lifted_%08X);\n}\n\n'
-                          % (addr, addr, addr, 3 if 'LIFT_BAIL_UNDO' in code else 2 if 'LIFT_BAIL_RESTORE' in code else int('LIFT_BAIL(' in code), addr, rk, nb, outs_of(liveout.get(addr, 0), rk), addr, addr))
+                          % (addr, addr, addr, 4 if 'LIFT_BAIL_LOGGED' in code else 3 if 'LIFT_BAIL_UNDO' in code else 2 if 'LIFT_BAIL_RESTORE' in code else int('LIFT_BAIL(' in code), addr, rk, nb, outs_of(liveout.get(addr, 0), rk), addr, addr))
+    if LOGGED_USED:
+        write_logged(out_dir, calls, ppc, set(hooked))
     with open(os.path.join(out_dir, 'reasons.tsv'), 'w') as f:  # each function left out, and why
         for a, r in sorted(why.items()):
             f.write('%s\t%s\n' % (a, r))

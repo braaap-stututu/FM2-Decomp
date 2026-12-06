@@ -26,6 +26,11 @@ thread_local bool t_liftBail = false;
 namespace lift
 {
 thread_local std::vector<LiftUndoEntry> t_liftUndo;
+thread_local uint32_t t_liftTop = 0;
+void LiftLoggedAbort()
+{
+    throw LiftAbort{};
+}
 }
 #ifndef FM2_STORE_LOG
 bool g_liftDirect = !getenv("FM2_DECOMP_CHECK") && !getenv("FM2_DECOMP_OFF") && !getenv("FM2_LIFT_ENABLE"); // (lift.h)
