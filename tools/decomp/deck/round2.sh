@@ -16,6 +16,13 @@ P "check build done"
 mkdir -p out/check-before$TAG && mv out/check_*_[ab].tsv out/differs_*_[ab].txt out/check-before$TAG/ 2>/dev/null
 python3 -I tools/decomp/ledger.py $ALL out/ledger.tsv $(cat $S/ledger_rounds.txt) > $S/ledger.log 2>&1
 python3 -I tools/decomp/deck/unverified.py $ALL out/ledger.tsv out/unverified.txt >> $S/ledger.log 2>&1
+# PHYS_ONLY=1 (8 Dec, the user: physics/handling only): checks enable only unverified functions in the physics tree
+# (physics_cov.py PHYS_TREE), so the check runs carry no other functions' overhead
+if [ "${PHYS_ONLY:-}" = 1 ]; then
+  PHYS_TREE=$S/phystree.txt python3 -I tools/decomp/physics_cov.py out/unverified.txt > /dev/null
+  grep -xFf $S/phystree.txt out/unverified.txt > out/unverified.phys && mv out/unverified.phys out/unverified.txt
+  echo "$(date +%H:%M) round: PHYS_ONLY: $(wc -l < out/unverified.txt) unverified physics functions" >> $S/progress.md
+fi
 P "$(tail -2 $S/ledger.log | paste -sd' ')"
 RACES="race race3 race7 drive5 hvar hd5 hd2c3 aero crace cevent exhib exA exB"  # aero: a car with downforce (6 Dec: both race cars have none)
 (
@@ -36,7 +43,12 @@ RACES="race race3 race7 drive5 hvar hd5 hd2c3 aero crace cevent exhib exA exB"  
 echo "$ALL:out/check-before$((TAG + 1))/check_*_[ab].tsv" > $S/ledger_this.txt  # (where this round's files will be archived)
 python3 -I tools/decomp/ledger.py $ALL out/ledger.tsv $(cat $S/ledger_rounds.txt) "$ALL:out/check_*_[ab].tsv" > $S/ledger.log 2>&1
 P "$(tail -1 $S/ledger.log)"
-distrobox enter regpu -- env LIFT_ROOT="$D" LIFT_LOGGED_INDIRECT=${LIFT_LOGGED_INDIRECT:-1} python3 -I $S/lifter/lift.py $INFO/info.jsonl --keep out/ledger.tsv > $S/round_keep.log 2>&1
+LEDGER=out/ledger.tsv
+if [ "${PHYS_ONLY:-}" = 1 ]; then  # keep: the last good kept set (KEEP_BASE, a list) plus the physics tree only
+  sort -u ${KEEP_BASE:?PHYS_ONLY needs KEEP_BASE} $S/phystree.txt > $S/allow$TAG.txt
+  awk 'NR==FNR{a[$1]=1;next} FNR==1||($1 in a)' $S/allow$TAG.txt out/ledger.tsv > $S/ledger$TAG.tsv; LEDGER=$S/ledger$TAG.tsv
+fi
+distrobox enter regpu -- env LIFT_ROOT="$D" LIFT_LOGGED_INDIRECT=${LIFT_LOGGED_INDIRECT:-1} python3 -I $S/lifter/lift.py $INFO/info.jsonl --keep $LEDGER > $S/round_keep.log 2>&1
 P "keep: $(tail -1 $S/round_keep.log | cut -c1-120)"
 echo " $(cat $S/ledger_this.txt)" >> $S/ledger_rounds.txt  # later rounds count this one's files where they'll be archived
 rm -rf out/lift-kept$TAG; cp -a out/lift out/lift-kept$TAG
