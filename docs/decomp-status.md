@@ -13,6 +13,10 @@ Rounds run in ledger mode: `ALL=out/lift-allNN TAG=NN INFO=out/lift-info16 tools
 `~/fm2-round-state`; the round copies `lift.py` there at its start and keeps with that copy, so `lift.py` can change
 during a round). Each round's every "differs" line: `out/differs_<route>.txt`, archived in `out/check-before<NN+1>/`.
 A round on the same set adds a handful; the gains came from lifter changes (5-6 Dec sections).
+**How rounds are spent (7 Dec, the user):** lifter changes first; a lifter change that acts only in the keep (bail
+modes, logged copies) needs `keepgates.sh` (~45 min), not a round; a full round (~2 h 20 now) only when a new lift set
+has many new or changed functions to check. `round2.sh` runs the second race pass once per lift set
+(`~/fm2-round-state/passb_sets.txt`; `PASS_B=1` forces it, `PASS_B=0` skips it).
 
 **Where the physics tree stands (6 Dec):** 699 lifted, 331 kept; what blocks the rest of the lifted ones is mostly
 branches no check ran that a bail can't cover: a call into a function that stores (2,281 of the blocks over all

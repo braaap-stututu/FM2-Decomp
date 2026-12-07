@@ -22,8 +22,16 @@ RACES="race race3 race7 drive5 hvar hd5 hd2c3 aero crace cevent exhib exA exB"  
   export FM2_LIFT_ENABLE="Z:$(printf %s "$D/out/unverified.txt" | tr / '\\')"
   tools/decomp/deck/routes.sh check _a >> $S/round_checks.log 2>&1
   echo "$(date +%H:%M) round: checks _a done: $(ls out/check_*_a.tsv | wc -l) files" >> $S/progress.md
-  tools/decomp/deck/routes.sh check _b $RACES >> $S/round_checks.log 2>&1
-  echo "$(date +%H:%M) round: checks _b (races) done: $(ls out/check_*_b.tsv | wc -l) files" >> $S/progress.md
+  # the second race pass only once per lift set (7 Dec, the user: a repeat pass on an unchanged set added ~0, round 73);
+  # PASS_B=1 forces it, PASS_B=0 skips it
+  SETID=$(cat $ALL/lift_*.cpp | md5sum | cut -c1-16)
+  if [ "${PASS_B:-}" = 1 ] || { [ "${PASS_B:-}" != 0 ] && ! grep -qx "$SETID" $S/passb_sets.txt 2>/dev/null; }; then
+    tools/decomp/deck/routes.sh check _b $RACES >> $S/round_checks.log 2>&1
+    echo "$SETID" >> $S/passb_sets.txt
+    echo "$(date +%H:%M) round: checks _b (races) done: $(ls out/check_*_b.tsv | wc -l) files" >> $S/progress.md
+  else
+    echo "$(date +%H:%M) round: checks _b skipped (this set had its second race pass)" >> $S/progress.md
+  fi
 )
 echo "$ALL:out/check-before$((TAG + 1))/check_*_[ab].tsv" > $S/ledger_this.txt  # (where this round's files will be archived)
 python3 -I tools/decomp/ledger.py $ALL out/ledger.tsv $(cat $S/ledger_rounds.txt) "$ALL:out/check_*_[ab].tsv" > $S/ledger.log 2>&1
