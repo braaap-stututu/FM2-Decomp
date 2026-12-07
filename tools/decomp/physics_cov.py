@@ -18,5 +18,7 @@ while todo:
         if c in seen or c not in s or s[c]['kind'] in ('library', 'init') or callers[c] > 25:
             continue
         seen.add(c); todo.append(c)
+if os.environ.get('PHYS_TREE'):  # PHYS_TREE=<file>: write the tree's addresses (the physics-only keep, 8 Dec)
+    open(os.environ['PHYS_TREE'], 'w').write('\n'.join(sorted(seen)) + '\n')
 n, r, k = len(seen), len(seen & ran), len(seen & kept)
 print('physics call tree: %d functions, %d ran (%.0f%%), %d kept (%.0f%%; %.0f%% of those that ran)' % (n, r, 100 * r / n, k, 100 * k / n, 100 * k / max(r, 1)))
