@@ -1521,9 +1521,9 @@ FRAME_STORE = re.compile(r'lift::Store<\w+>\(base, uint32_t\(sp \+ (?:-\d+|1[6-9
 # puts back what they stored too (7 Dec). LOGGABLE: those functions; LOGGED_USED: the ones kept code calls.
 LOGGABLE = set()
 LOGGED_USED = set()
-# LIFT_LOGGED_INDIRECT=1: a kept function's own calls through pointers before a bail go to logged copies too; then
+# LIFT_LOGGED_INDIRECT (default on since 7 Dec, keep 74i: 10,544 kept, every gate right; =0 turns it off): a kept function's own calls through pointers before a bail go to logged copies too; then
 # every loggable virtual function that ran gets one (VIRTUALS)
-LOGGED_INDIRECT = os.environ.get('LIFT_LOGGED_INDIRECT') == '1'
+LOGGED_INDIRECT = os.environ.get('LIFT_LOGGED_INDIRECT') != '0'
 VIRTUALS = set()
 CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
 
