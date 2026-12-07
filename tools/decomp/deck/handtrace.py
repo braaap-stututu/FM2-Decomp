@@ -4,6 +4,13 @@ manoeuvre), on top of the function-level checks.
 
   handtrace.py find                      in a running race: the CCar objects (vtable 0x8200311C at +0)
   handtrace.py dump <out.json> [n] [dt]  n snapshots (default 6), dt s apart (default 0.5), of each car's first 4 KB
+  handtrace.py track <out.json> [secs] [dt]   each car's race clock (+0xF38), position (+0x10, x y z) and velocity
+                                         (+0x50, x y z) every dt s (default 0.25) for secs (default 30)
+  handtrace.py compare <a.json> <b.json>  car by car (in the order found), position and speed apart at the same race
+                                         clock (interpolated), and the field's mean/max speed. Races aren't
+                                         deterministic (7 Dec: two plain runs of race=0 drifted up to 840 m apart
+                                         within 45 s), so the gate is the field's speeds: two plain runs 59.46 and
+                                         59.44 m/s, kept 74i 59.32
   handtrace.py fields <dump.json>        float fields that move like a position (|change| ~ speed * dt) or hold
                                          steady like a speed, per car: to choose what to trace
 The game must be running with FM2_DEBUG=1 (route.sh starts it so).
@@ -28,6 +35,19 @@ def peek(a, n=4096):
     return bytes.fromhex(ctl('peek', a, str(n)).get('hex', ''))
 
 
+def state(b):
+    f = lambda o: struct.unpack_from('>f', b, o)[0]
+    return [f(0xF38), f(0x10), f(0x14), f(0x18), f(0x50), f(0x54), f(0x58)]
+
+
+def at(tr, t):
+    for p, q in zip(tr, tr[1:]):
+        if p[0] <= t <= q[0] and q[0] > p[0]:
+            w = (t - p[0]) / (q[0] - p[0])
+            return [a + w * (b - a) for a, b in zip(p, q)]
+    return None
+
+
 def main(argv):
     if argv[1] == 'find':
         print(' '.join(find()))
@@ -42,6 +62,49 @@ def main(argv):
             time.sleep(max(0, dt - (time.time() - t)))
         json.dump({'cars': cars, 'snaps': snaps}, open(argv[2], 'w'))
         print('%d cars, %d snapshots -> %s' % (len(cars), n, argv[2]))
+    elif argv[1] == 'track':
+        secs = float(argv[3]) if len(argv) > 3 else 30
+        dt = float(argv[4]) if len(argv) > 4 else 0.25
+        cars = find()
+        tr = {c: [] for c in cars}
+        end = time.time() + secs
+        while time.time() < end:
+            t = time.time()
+            for c in cars:
+                b = peek(c, 0xF40)
+                if len(b) == 0xF40:
+                    tr[c].append(state(b))
+            time.sleep(max(0, dt - (time.time() - t)))
+        json.dump({'cars': cars, 'tracks': tr}, open(argv[2], 'w'))
+        print('%d cars, %d samples -> %s' % (len(cars), min(len(v) for v in tr.values()) if tr else 0, argv[2]))
+    elif argv[1] == 'compare':
+        A, B = json.load(open(argv[2])), json.load(open(argv[3]))
+        worst = 0
+        # the cars' heap order differs run to run: pair each with the other run's car nearest it at a's first sample
+        pairs, free = [], list(B['cars'])
+        for ca in A['cars']:
+            s0 = A['tracks'][ca][0]
+            d = lambda cb: ((lambda o: 1e18 if o is None else (s0[1] - o[1]) ** 2 + (s0[3] - o[3]) ** 2)(at(B['tracks'][cb], s0[0])))
+            cb = min(free, key=d); free.remove(cb); pairs.append((ca, cb))
+        for i, (ca, cb) in enumerate(pairs):
+            ta, tb = A['tracks'][ca], B['tracks'][cb]
+            ds, dv = [], []
+            for s in ta:
+                o = at(tb, s[0])
+                if o:
+                    ds.append(((s[1] - o[1]) ** 2 + (s[3] - o[3]) ** 2) ** 0.5)
+                    dv.append(abs(sum(x * x for x in s[4:7]) ** 0.5 - sum(x * x for x in o[4:7]) ** 0.5))
+            if ds:
+                worst = max(worst, max(ds))
+                print('car %d: %d common samples, position apart max %.2f m (mean %.2f), speed apart max %.2f m/s'
+                      % (i, len(ds), max(ds), sum(ds) / len(ds), max(dv)))
+            else:
+                print('car %d: no common race clock' % i)
+        print('worst position apart: %.2f m' % worst)
+        for n, D in (('a', A), ('b', B)):
+            sp = [sum(x * x for x in s[4:7]) ** 0.5 for c in D['cars'] for s in D['tracks'][c]]
+            print('%s: field mean speed %.2f m/s, max %.2f, max |vy| %.2f' % (n, sum(sp) / len(sp), max(sp),
+                  max(abs(s[5]) for c in D['cars'] for s in D['tracks'][c])))
     elif argv[1] == 'fields':
         d = json.load(open(argv[2]))
         for c in d['cars']:
