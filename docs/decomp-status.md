@@ -105,6 +105,42 @@ decompiled again), `out/check_*` and `out/check-before<round>/` (each round's ru
 `~/fm2-profiles-backup`), and the Ghidra project in `~/fm2-ghidra` (call-site overrides applied; the copy before them:
 `~/fm2-ghidra/FM2-before-calloverrides`).
 
+## 7 Dec: logged callees (bails past calls that store), physics field names, rounds 71-
+
+**Bails past calls that store** (b8b32fe). The bail tally (`reasons.tsv` now says what blocks each "not every branch
+ran": round 70's ledger: call 2,254, loop 632, indirect call 242, goto 88, import 62, vector registers 29) put calls
+into storing functions first. A kept function's calls before its last bail now go to **logged copies**
+(`lift.py write_logged` -> `out/lift/logged_*.cpp`, `logged.h`, `logged_table.cpp`): the recompiled bodies, each store
+recording what it overwrites into the undo log (`LIFT_LOGGED_*`, `lift.h`), except stores into the stack below the
+lifted function's entry (`t_liftTop`), which the original's run from the start makes again. What a copy can't undo
+(an import, a hook, an atomic, MMIO, setjmp, a call through a pointer to a function without a copy) throws
+`LiftAbort` before it happens; `LIFT_DIRECT` bails == 4 catches it, puts back the callee-saved registers
+(`LiftNonVol`) and counts it as a bail (so the 64-bail cut-off covers functions that abort often). Never logged:
+raw memcpy/memset into guest memory, callee-saved vector registers (`nolog`). `LIFT_LOGGED=0` turns it off.
+- Scratch keep on round 70's ledger: 8,571 -> **10,111 kept, physics 331 -> 387** (4,338 logged copies, 1,540
+  functions in mode 4). A first version that left out every callee reaching an import or indirect call anywhere
+  gave only +204: those are rare paths (the allocator's out-of-memory handler, a vector's growth).
+- `LIFT_LOGGED_INDIRECT=1` (5fae23c): the kept function's own calls through pointers too, with logged copies of
+  every loggable virtual function that ran: 10,541, physics 411 (9,518 copies). Off until the copies pass a round.
+- Float arguments of overridden indirect calls are trusted now (7a6abdd; lift-all35, 16,471 lifted).
+  `callsites.py` also lists bctrls with nothing set up (r3, `this`): Ghidra printed `()` there, so the function
+  wasn't "overridden" (82588140); 2,843 sites in `~/fm2-round-state/callsites-r3.txt`, to apply in Ghidra
+  (`ghidra.sh call_overrides`, then LiftInfo of those functions: needs the memory, outside game runs).
+
+**Physics field names** (95806e9; the idea from shift-engine, arcanite24's FH1 reimplementation, whose reader names
+the same gamedb.slt columns; only names taken). FM2's data has the same layout (`Media/DB/gamedb.slt`,
+`Media/physics/PhysicsSettings.ini`). `physfields.py` reads the lifted table loaders (column name, then the store):
+267 fields from 28 loaders -> `out/decomp/physfields.tsv`. The car data builder 825B5558 places them: weight
+825AE888 +1184, body aero 825AEAB8 +1216, front/rear wing aero (825AF5D8/825AF108) +1392/+1472, brakes 825AF748
++1552, differential 825B0E70 +2056; springs, anti-roll bars and tyres go to another struct (r29, not mapped yet).
+`physreaders.py` lists the physics functions reading them: differential setup 82654C58 (kept), aero/wing setup
+826545F0 ("piece of int"), brakes/ABS 82656750, tuning sliders 82658028, a block copy 82750DE0 ("too big");
+82663DF0 (TireAeroHack*), 82673CB0 (reads the rear downforce; "more than 64 branches").
+- Race-now can't tune: Arcade cars are stock, so the wing sliders stay at `DefaultTuneSlider`; the slider code
+  (82658028) runs and is lifted, other values only change data.
+- Handling trace (planned): `CCar` objects are found by their vtable (`fm2ctl.py findhex 8200311C` in a race); the
+  struct fields by `findhex` of a car's own consecutive database values.
+
 ## 6 Dec: bails past calls, loops and stores; a bail cut-off; f1 the checks didn't compare; rounds 63-70
 
 **More kept functions bail at a branch no check ran** (`bail_unchecked`, `LIFT_DIRECT` in `lift.h`). Before, a bail
