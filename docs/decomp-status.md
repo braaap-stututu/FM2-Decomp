@@ -105,7 +105,7 @@ decompiled again), `out/check_*` and `out/check-before<round>/` (each round's ru
 `~/fm2-profiles-backup`), and the Ghidra project in `~/fm2-ghidra` (call-site overrides applied; the copy before them:
 `~/fm2-ghidra/FM2-before-calloverrides`).
 
-## 7 Dec: logged callees (bails past calls that store), physics field names, rounds 71-
+## 7 Dec: logged callees (bails past calls that store), physics field names, handling trace, rounds 71-74
 
 **Bails past calls that store** (b8b32fe). The bail tally (`reasons.tsv` now says what blocks each "not every branch
 ran": round 70's ledger: call 2,254, loop 632, indirect call 242, goto 88, import 62, vector registers 29) put calls
@@ -138,8 +138,40 @@ the same gamedb.slt columns; only names taken). FM2's data has the same layout (
 82663DF0 (TireAeroHack*), 82673CB0 (reads the rear downforce; "more than 64 branches").
 - Race-now can't tune: Arcade cars are stock, so the wing sliders stay at `DefaultTuneSlider`; the slider code
   (82658028) runs and is lifted, other values only change data.
-- Handling trace (planned): `CCar` objects are found by their vtable (`fm2ctl.py findhex 8200311C` in a race); the
-  struct fields by `findhex` of a car's own consecutive database values.
+
+**Round 72's hang** (38120cf): every gate failed, race start None. A thread dump (`fm2ctl.py threads`) showed
+"interrupt lock owner: thread 7": a logged copy took the global interrupt lock (`PPC_MSR_CHANGED`) and then aborted,
+so the lock was never released. Logged copies now abort *at* `PPC_MSR_CHANGED` (before taking it), `LiftNonVol` puts
+back msr too, and `LiftRun` (the FM2_LIFT_ENABLE path) catches `LiftAbort`. `keepgates.sh` (new): a round's end
+without its checks (keep from the ledger as it stands, kept build, gates, ab). 72b: **10,114 kept, physics 387**,
+every gate right, ab 111.6/114.0. Round 73 (same set): 10,113: the set had nothing left to give.
+
+**Logged indirect calls on by default** (cebba93): keep 74i (round 73's ledger, `LIFT_LOGGED_INDIRECT=1`): **10,544
+kept, physics 411 of 1,094 (49% of the 837 that ran)**, every gate right, racefps 8,347 frames, ab kept 115.0 against
+plain 116.3. (The option acts only in the keep: a full lift with it is identical.) `out/lift-kept74i`.
+
+**Handling trace** (`tools/decomp/deck/handtrace.py`, 3172f59): the race cars' dynamics are
+`TRefCountedObject<CCarDynamics>` objects (vtable 82122370; CCar 8200311C holds no moving state): `find` lists them
+(8 in race=0), `track` samples race clock +0xF38, position +0x10 (x y z), velocity +0x50 (x y z) through `fm2ctl.py`
+(a copy of the state follows at +0xEA0), `compare` pairs two runs' cars. Races aren't deterministic: two plain runs
+drifted up to 840 m apart within 45 s, so the gate is the field's mean speed over a common clock window: race clock
+34-76 s, **plain 59.49-59.57 m/s (4 runs), kept 74i 59.39-59.50 (3 runs)**: overlapping (kept maybe 0.1% lower).
+Traces: `~/fm2-round-state/handtrace/`.
+
+**R1 / downforce**: the aero route (class 9, car 415, R1) runs 15,748 functions, 4 of them on no other route, none in
+the physics tree: downforce code is shared by every car (the values differ), so it was already covered.
+
+**Why the physics functions that ran aren't kept** (74i, 450 of 837): differs 138 (memory 89, big 22, escaped 14,
+return 9), not lifted 137 (a long tail: imports 14, register input 12, piece of int 7, >64 branches 5, vector
+results 9...), not every branch ran 109, never checked 23. Rare memory differences are often at globals other
+threads tick (829FFF2B: ~10 unrelated functions differ there, off by one). `LIFT_RACY_OK=<file>` (trial, off): 22
+physics functions whose every difference was at an address 5+ functions differ at (keep 74r, +8): racefps BAD 3
+times (15,400 frames: skipped work) in sets with 824BCBC0 824F2510 82521628 82577090, ok twice with all four:
+intermittent, so not all races. Not adopted.
+
+**Ghidra: callsites-r3 applied** (2,843 sites, 0 failed; project before it `~/fm2-ghidra/FM2-before-r3overrides`),
+LiftInfo `out/lift-info17` (2 min), `lift-all36`: 16,480 lifted (+9; "call drops an argument" 353 -> 341; physics
+lifted 700 as before). Round 74 on it.
 
 ## 6 Dec: bails past calls, loops and stores; a bail cut-off; f1 the checks didn't compare; rounds 63-70
 
