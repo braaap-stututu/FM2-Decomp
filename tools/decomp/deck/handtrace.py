@@ -9,8 +9,9 @@ manoeuvre), on top of the function-level checks.
   handtrace.py compare <a.json> <b.json>  car by car (in the order found), position and speed apart at the same race
                                          clock (interpolated), and the field's mean/max speed. Races aren't
                                          deterministic (7 Dec: two plain runs of race=0 drifted up to 840 m apart
-                                         within 45 s), so the gate is the field's speeds: two plain runs 59.46 and
-                                         59.44 m/s, kept 74i 59.32
+                                         within 45 s), so the gate is the field's mean speed over a common clock
+                                         window: race clock 34-76 s, plain 59.49-59.57 m/s (4 runs), kept 74i
+                                         59.39-59.50 (3 runs): overlapping, kept maybe 0.1% lower
   handtrace.py fields <dump.json>        float fields that move like a position (|change| ~ speed * dt) or hold
                                          steady like a speed, per car: to choose what to trace
 The game must be running with FM2_DEBUG=1 (route.sh starts it so).
@@ -101,8 +102,12 @@ def main(argv):
             else:
                 print('car %d: no common race clock' % i)
         print('worst position apart: %.2f m' % worst)
+        # over the race-clock window both runs cover (the mean speed depends on the window)
+        lo = max(min(s[0] for c in D['cars'] for s in D['tracks'][c]) for D in (A, B)) + 1
+        hi = min(max(s[0] for c in D['cars'] for s in D['tracks'][c]) for D in (A, B)) - 1
+        print('race clock %.1f-%.1f s:' % (lo, hi))
         for n, D in (('a', A), ('b', B)):
-            sp = [sum(x * x for x in s[4:7]) ** 0.5 for c in D['cars'] for s in D['tracks'][c]]
+            sp = [sum(x * x for x in s[4:7]) ** 0.5 for c in D['cars'] for s in D['tracks'][c] if lo <= s[0] <= hi]
             print('%s: field mean speed %.2f m/s, max %.2f, max |vy| %.2f' % (n, sum(sp) / len(sp), max(sp),
                   max(abs(s[5]) for c in D['cars'] for s in D['tracks'][c])))
     elif argv[1] == 'fields':
