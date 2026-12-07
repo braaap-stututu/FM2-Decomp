@@ -28,7 +28,7 @@ RACES="race race3 race7 drive5 hvar hd5 hd2c3 aero crace cevent exhib exA exB"  
 echo "$ALL:out/check-before$((TAG + 1))/check_*_[ab].tsv" > $S/ledger_this.txt  # (where this round's files will be archived)
 python3 -I tools/decomp/ledger.py $ALL out/ledger.tsv $(cat $S/ledger_rounds.txt) "$ALL:out/check_*_[ab].tsv" > $S/ledger.log 2>&1
 P "$(tail -1 $S/ledger.log)"
-distrobox enter regpu -- env LIFT_ROOT="$D" python3 -I $S/lifter/lift.py $INFO/info.jsonl --keep out/ledger.tsv > $S/round_keep.log 2>&1
+distrobox enter regpu -- env LIFT_ROOT="$D" LIFT_LOGGED_INDIRECT=${LIFT_LOGGED_INDIRECT:-0} python3 -I $S/lifter/lift.py $INFO/info.jsonl --keep out/ledger.tsv > $S/round_keep.log 2>&1
 P "keep: $(tail -1 $S/round_keep.log | cut -c1-120)"
 echo " $(cat $S/ledger_this.txt)" >> $S/ledger_rounds.txt  # later rounds count this one's files where they'll be archived
 rm -rf out/lift-kept$TAG; cp -a out/lift out/lift-kept$TAG

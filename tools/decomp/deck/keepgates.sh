@@ -6,7 +6,7 @@ S=${ROUND_STATE:-$HOME/fm2-round-state}
 D="/home/deck/claude projects/FM2-decomp"; cd "$D"
 P(){ echo "$(date +%H:%M) keepgates: $*" >> $S/progress.md; }
 P "start (tag $TAG)"
-distrobox enter regpu -- python3 -I tools/decomp/lift.py $INFO/info.jsonl --keep out/ledger.tsv > $S/round_keep.log 2>&1
+distrobox enter regpu -- env LIFT_LOGGED_INDIRECT=${LIFT_LOGGED_INDIRECT:-0} python3 -I tools/decomp/lift.py $INFO/info.jsonl --keep out/ledger.tsv > $S/round_keep.log 2>&1
 P "keep: $(tail -1 $S/round_keep.log | cut -c1-120)"
 rm -rf out/lift-kept$TAG; cp -a out/lift out/lift-kept$TAG
 distrobox enter regpu -- cmake --build build/deck-tu-kept --target fm2 >> $S/round_build.log 2>&1 || { P "FAILED kept build"; exit 1; }
