@@ -1795,6 +1795,13 @@ def main(argv):
                         covered[f[0]] |= int(f[6], 16)
             if stale_in:
                 stale = set()  # (handled per file above)
+            # LIFT_RACY_OK=<file>: addresses whose every memory difference was at an address 5+ unrelated functions
+            # differ at too (a counter other threads tick: 829FFF2B, off by one), so judged a race: differing doesn't
+            # drop them. Trial 7 Dec (the 22 physics ones, keep 74r: +8 kept): racefps BAD 3 times (15,400 frames from 30 to
+            # 120 s against ~8,300: skipped work) in sets with 824BCBC0 824F2510 82521628 82577090, then ok twice with
+            # all four: some go wrong only sometimes, so these differences were not all races. Off by default; not used
+            racy_ok = set(open(os.environ['LIFT_RACY_OK']).read().split()) if os.environ.get('LIFT_RACY_OK') else set()
+            failed -= racy_ok
             for a in list(keep):
                 if a in failed or judged[a] <= 0 or a in stale:
                     del keep[a]
