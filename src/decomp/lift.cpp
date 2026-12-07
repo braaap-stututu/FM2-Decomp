@@ -441,7 +441,10 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         {
             const LiftArgs args(ctx); // (a bail after calls that store only in their own frame, or after UStores: lift.h)
             const size_t mark = lift::t_liftUndo.size();
-            lifted(ctx, base);
+            const uint32_t top = lift::t_liftTop;
+            lift::t_liftTop = ctx.r1.u32;
+            LiftRunLogged(ctx, base, lifted); // (a logged copy's abort is a bail here too: FM2_LIFT_ENABLE runs, bisect.py)
+            lift::t_liftTop = top;
             if (!t_liftBail)
                 lift::t_liftUndo.resize(mark);
             else // a branch no check ran: the original makes the call (nothing the caller sees was changed)

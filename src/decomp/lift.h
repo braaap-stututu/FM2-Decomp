@@ -254,12 +254,6 @@ struct LiftArgs
     }
 };
 
-#ifdef FM2_STORE_LOG
-#define LIFT_DIRECT(original, lifted, bails) ((void)0)
-#else
-extern bool g_liftDirect;
-// A function that keeps bailing (a branch the checks never saw that the game takes often: 824E8E08 walks a list
-// past where the checks stopped, round 67, 6 Dec, 5% of the frame rate) runs as the original from its 64th bail on.
 // bails == 4: as 3, and it calls logged copies (lift.py write_logged), which throw LiftAbort at what they can't undo
 // (an import, a hook, an atomic, a call through a pointer to a function without a logged copy) before doing it: the
 // lifted run then counts as a bail, with the callee-saved registers the callees had changed put back too.
@@ -267,17 +261,20 @@ struct LiftNonVol
 {
     uint64_t r[18], f[18];
     PPCFPSCRRegister fpscr;
+    uint32_t msr; // (a logged copy writes it just before the PPC_MSR_CHANGED it aborts at)
     explicit LiftNonVol(const PPCContext& c)
     {
         for (int i = 0; i < 18; i++)
             r[i] = (&c.r14)[i].u64, f[i] = (&c.f14)[i].u64;
         fpscr = c.fpscr;
+        msr = c.msr;
     }
     void Restore(PPCContext& c) const
     {
         for (int i = 0; i < 18; i++)
             (&c.r14)[i].u64 = r[i], (&c.f14)[i].u64 = f[i];
         c.fpscr = fpscr;
+        c.msr = msr;
     }
 };
 template <typename F> inline void LiftRunLogged(PPCContext& __restrict ctx, uint8_t* base, F lifted)
@@ -293,6 +290,12 @@ template <typename F> inline void LiftRunLogged(PPCContext& __restrict ctx, uint
         t_liftBail = true;
     }
 }
+#ifdef FM2_STORE_LOG
+#define LIFT_DIRECT(original, lifted, bails) ((void)0)
+#else
+extern bool g_liftDirect;
+// A function that keeps bailing (a branch the checks never saw that the game takes often: 824E8E08 walks a list
+// past where the checks stopped, round 67, 6 Dec, 5% of the frame rate) runs as the original from its 64th bail on.
 #define LIFT_DIRECT(original, lifted, bails)        \
     do                                              \
     {                                               \

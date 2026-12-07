@@ -11,7 +11,7 @@ The game must be running with FM2_DEBUG=1 (route.sh starts it so).
 import json, os, struct, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 CTL = os.path.join(HERE, '..', '..', 'fm2ctl.py')
-CCAR_VT = os.environ.get('HT_VTABLE', '8212298C')  # CCarDynamics (CCar, 8200311C, holds no moving state)
+CCAR_VT = os.environ.get('HT_VTABLE', '82122370')  # TRefCountedObject<CCarDynamics> (a CRigidBody); CCar (8200311C) holds no moving state
 
 
 def ctl(*args):

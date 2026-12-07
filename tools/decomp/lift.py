@@ -1730,7 +1730,10 @@ def write_logged(out_dir, calls, ppc, hooked):
             out.write('#include "ppc_hooks.h" // (as the recompiled code has it, force-included)\n#include "decomp/lift.h"\n#include "ppc_recomp_shared.h"\n#include "logged.h"\n\n')
             out.write('#undef FM2_CAS\n#define FM2_CAS(p, e, d) (lift::LiftLoggedAbort(), false)\n#undef PPC_MM_STORE_U32\n'
                       '#define PPC_MM_STORE_U32(x, y) lift::LiftLoggedAbort()\n#undef FM2_SETJMP\n#define FM2_SETJMP(b) (lift::LiftLoggedAbort(), 0)\n'
-                      '#undef FM2_LONGJMP\n#define FM2_LONGJMP(b, v) lift::LiftLoggedAbort()\n\n')
+                      '#undef FM2_LONGJMP\n#define FM2_LONGJMP(b, v) lift::LiftLoggedAbort()\n'
+                      # the global interrupt lock (mtmsr): an abort after taking it would never release it (round 72's
+                      # kept build hung at boot, 7 Dec)
+                      '#undef PPC_MSR_CHANGED\n#define PPC_MSR_CHANGED(c, o) lift::LiftLoggedAbort()\n\n')
             for a, body in items[i:i + per]:
                 for r, w in rename:
                     body = r.sub(w, body)
