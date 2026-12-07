@@ -1524,6 +1524,8 @@ LOGGED_USED = set()
 # LIFT_LOGGED_INDIRECT (default on since 7 Dec, keep 74i: 10,544 kept, every gate right; =0 turns it off): a kept function's own calls through pointers before a bail go to logged copies too; then
 # every loggable virtual function that ran gets one (VIRTUALS)
 LOGGED_INDIRECT = os.environ.get('LIFT_LOGGED_INDIRECT') != '0'
+# LIFT_UNDO_ALL (default on): bails behind a loop or goto, with every store and call in the function logged (7 Dec)
+UNDO_ALL = os.environ.get('LIFT_UNDO_ALL') != '0'
 VIRTUALS = set()
 CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
 
@@ -1532,7 +1534,7 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
     if nblocks > 64:
         raise Reject('not every branch ran')
     body = code[code.index('{'):]
-    restore = undo = False
+    restore = undo = undo_all = False
     for i in range(nblocks):
         if covered >> i & 1:
             continue
@@ -1568,6 +1570,16 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
                 body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
                 restore = undo = True
                 continue
+            # a loop or goto before it or around it (7 Dec: the most common block left in the physics tree, 55 + 15):
+            # code later in the text can then run before the bail, so the whole function logs its stores and calls
+            # (undo_all), not only the text before the last bail
+            whole3 = CALL.sub(lambda m: 'logged()' if int(m.group(1), 16) in LOGGABLE else m.group(0), whole.replace('lift::Store', 'undo'))
+            if LOGGED_INDIRECT:
+                whole3 = whole3.replace('PPC_CALL_INDIRECT_FUNC(', 'logged(')
+            if UNDO_ALL and not EFFECT.search(re.sub(r'\b(while|for|do)\b', 'loop', whole3).replace('goto ', 'jump ')):
+                body = body.replace(marker, 'LIFT_BAIL(%d);' % i, 1)
+                restore = undo = undo_all = True
+                continue
         if k < 0 or EFFECT.search(pre):
             # what blocks the bail, for the tally (reasons.tsv; counted as 'not every branch ran'): the first effect
             # the rules above couldn't excuse
@@ -1590,7 +1602,7 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
         # only the stores before the last bail: no loop or goto comes before a bail that needs the undo log (checked
         # above), so a store after it in the text never runs before one (logging every store cost round 67's kept
         # build 7.6% of its frame rate)
-        cut = body.rindex('LIFT_BAIL(')
+        cut = len(body) if undo_all else body.rindex('LIFT_BAIL(')
         def logged(m):
             a = int(m.group(1), 16)
             if a in LOGGABLE and (storeless is None or a not in storeless):
