@@ -1,0 +1,21 @@
+#!/bin/bash
+# The handling gate (8 Dec): race=0 with 8 AI cars, each run's car dynamics tracked 45 s from 50 s after launch
+# (handtrace.py track), then the field's mean speed over race clock 34-76 s per run, kept against plain.
+# Races aren't deterministic: plain 59.49-59.57 m/s over 4 runs (7 Dec), so a kept build is suspect outside ~59.3-59.7.
+#   handgate.sh <out dir> <exe>:<name> ...      e.g. handgate.sh ~/fm2-round-state/handtrace build/deck-tu-kept/fm2.exe:k75a
+D="$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)"; cd "$D"
+OUT=$1; shift; mkdir -p "$OUT"
+for run in "$@"; do
+  exe=${run%%:*}; name=${run##*:}
+  tools/decomp/deck/route.sh "$exe" 120 ht --racenow=race=0,ai=1 > "$OUT/route_$name.log" 2>&1 &
+  sleep 50
+  python3 -I tools/decomp/deck/handtrace.py track "$OUT/tr_$name.json" 45 0.25 > "$OUT/tr_$name.txt" 2>&1
+  wait
+  python3 -I - "$OUT/tr_$name.json" "$name" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+sp = [sum(x * x for x in s[4:7]) ** 0.5 for c in d['cars'] for s in d['tracks'][c] if 34 <= s[0] <= 76]
+print('%s: %d cars, field mean speed %.2f m/s (clock 34-76 s, %d samples)%s' % (sys.argv[2], len(d['cars']),
+      sum(sp) / max(len(sp), 1), len(sp), '' if sp and 59.3 <= sum(sp) / len(sp) <= 59.7 else ' -> SUSPECT'))
+PY
+done
