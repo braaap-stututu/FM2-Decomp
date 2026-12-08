@@ -1,0 +1,37 @@
+--- printc.cc.orig	2026-12-08 08:10:12.106665266 +0100
++++ printc.cc	2026-12-08 08:10:12.149378370 +0100
+@@ -37,6 +37,9 @@
+ OpToken PrintC::divide = { "/", "", 2, 54, false, OpToken::binary, 1, 0, (OpToken *)0 };
+ OpToken PrintC::modulo = { "%", "", 2, 54, false, OpToken::binary, 1, 0, (OpToken *)0 };
+ OpToken PrintC::binary_plus = { "+", "", 2, 50, true, OpToken::binary, 1, 0, (OpToken *)0 };
++// FM2 (8 Dec 2026): float + and * are not associative: a right operand of the same precedence keeps its parentheses
++OpToken PrintC::float_plus = { "+", "", 2, 50, false, OpToken::binary, 1, 0, (OpToken *)0 };
++OpToken PrintC::float_multiply = { "*", "", 2, 54, false, OpToken::binary, 1, 0, (OpToken *)0 };
+ OpToken PrintC::binary_minus = { "-", "", 2, 50, false, OpToken::binary, 1, 0, (OpToken *)0 };
+ OpToken PrintC::shift_left = { "<<", "", 2, 46, false, OpToken::binary, 1, 0, (OpToken *)0 };
+ OpToken PrintC::shift_right = { ">>", "", 2, 46, false, OpToken::binary, 1, 0, (OpToken *)0 };
+--- printc.hh.orig	2026-12-08 08:10:12.112032425 +0100
++++ printc.hh	2026-12-08 08:10:12.150469418 +0100
+@@ -81,7 +81,9 @@
+   static OpToken multiply;		///< The \e multiplication operator
+   static OpToken divide;		///< The \e division operator
+   static OpToken modulo;		///< The \e modulo operator
+-  static OpToken binary_plus;		///< The \e binary \e addition operator
++  static OpToken binary_plus;
++  static OpToken float_plus;
++  static OpToken float_multiply;		///< The \e binary \e addition operator
+   static OpToken binary_minus;		///< The \e binary \e subtraction operator
+   static OpToken shift_left;		///< The \e left \e shift operator
+   static OpToken shift_right;		///< The \e right \e shift operator
+@@ -318,9 +320,9 @@
+   virtual void opFloatLess(const PcodeOp *op) { opBinary(&less_than,op); }
+   virtual void opFloatLessEqual(const PcodeOp *op) { opBinary(&less_equal,op); }
+   virtual void opFloatNan(const PcodeOp *op) { opFunc(op); }
+-  virtual void opFloatAdd(const PcodeOp *op) { opBinary(&binary_plus,op); }
++  virtual void opFloatAdd(const PcodeOp *op) { opBinary(&float_plus,op); }
+   virtual void opFloatDiv(const PcodeOp *op) { opBinary(&divide,op); }
+-  virtual void opFloatMult(const PcodeOp *op) { opBinary(&multiply,op); }
++  virtual void opFloatMult(const PcodeOp *op) { opBinary(&float_multiply,op); }
+   virtual void opFloatSub(const PcodeOp *op) { opBinary(&binary_minus,op); }
+   virtual void opFloatNeg(const PcodeOp *op) { opUnary(&unary_minus,op); }
+   virtual void opFloatAbs(const PcodeOp *op) { opFunc(op); }
