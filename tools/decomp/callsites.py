@@ -1,7 +1,7 @@
 """Indirect call sites whose Ghidra C drops arguments (lift.py's "call drops an argument ... to indirect"), with the
 argument registers the original sets up for each (integer slots, then floats), for ghidra/ApplyCallOverridesFm2.java:
 
-  python3 -I tools/decomp/callsites.py <lift reasons.tsv> > out/decomp/callsites.txt   (lines "CALLER CALLSITE r3 r4 ...")
+  python3 -I tools/decomp/callsites.py <lift reasons.tsv> [--vectors] > out/decomp/callsites.txt   (lines "CALLER CALLSITE r3 r4 ...")
 
 Ghidra decompiles a virtual call with only the arguments it can see in its own model of the vtable slot (often just
 `this`), and the C then lacks the values the original passes; a call-site signature override makes it pass them all.
@@ -29,6 +29,12 @@ def per_call(body):
             out.append(regs)
             start = i + 1
     return out
+
+
+# --vectors (8 Dec): only the call sites with vector arguments, their vector registers last ("v0 v13"); each set of
+# vector registers needs its own calling convention in the cspec (install_xenon.py VEC_CONVENTIONS, named fm2v_0_13),
+# as a call-site override can't place a parameter in a register the default convention has no entry for
+VECTORS = '--vectors' in sys.argv
 
 
 def main():
@@ -62,7 +68,8 @@ def main():
         for site, regs in zip(sites, calls):
             ints = sorted((r for r in regs if r[0] == 'r'), key=lambda r: int(r[1:]))
             floats = sorted((r for r in regs if r[0] == 'f'), key=lambda r: int(r[1:]))
-            if any(r[0] in 'vs' for r in regs):
+            vecs = sorted((r for r in regs if r[0] == 'v'), key=lambda r: int(r[1:]))
+            if any(r[0] == 's' for r in regs) or bool(vecs) != VECTORS:
                 continue
             # a call with no argument set up before it still passes r3 (a virtual call's `this`, live since entry):
             # Ghidra's `(**(code **)(*param_r3 + 0x30))()` then drops it, and lift.py trusts a function's indirect
@@ -74,7 +81,7 @@ def main():
             # last integer argument is given (the float ones as unused integers), then the floats.
             top = int(ints[-1][1:]) if ints else 2
             nf = int(floats[-1][1:]) if floats else 0
-            print('%s %08X %s' % (a, site, ' '.join(['r%d' % i for i in range(3, top + 1)] + ['f%d' % i for i in range(1, nf + 1)])))
+            print('%s %08X %s' % (a, site, ' '.join(['r%d' % i for i in range(3, top + 1)] + ['f%d' % i for i in range(1, nf + 1)] + vecs)))
             n += 1
     print('%d call sites; %d functions skipped (no body, or bctrl and calls not matched)' % (n, skipped), file=sys.stderr)
 

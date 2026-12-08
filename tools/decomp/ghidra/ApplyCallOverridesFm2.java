@@ -13,7 +13,9 @@ import java.util.List;
 
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
+import ghidra.program.model.data.ArrayDataType;
 import ghidra.program.model.data.DoubleDataType;
+import ghidra.program.model.data.Undefined1DataType;
 import ghidra.program.model.data.FunctionDefinitionDataType;
 import ghidra.program.model.data.ParameterDefinition;
 import ghidra.program.model.data.ParameterDefinitionImpl;
@@ -41,12 +43,23 @@ public class ApplyCallOverridesFm2 extends GhidraScript {
                 try {
                     FunctionDefinitionDataType sig = new FunctionDefinitionDataType("fm2_call_" + f[1]);
                     ParameterDefinition[] params = new ParameterDefinition[f.length - 2];
+                    // vector arguments ("v0 v13", callsites.py --vectors) go first, as 16-byte values, under the
+                    // convention made for that set of registers (vec_conventions.py: fm2v_0_13)
+                    StringBuilder vconv = new StringBuilder();
+                    int k = 0;
                     for (int i = 2; i < f.length; i++)
-                        params[i - 2] = new ParameterDefinitionImpl("param_" + f[i],
-                            f[i].startsWith("f") ? DoubleDataType.dataType : Undefined4DataType.dataType, null);
+                        if (f[i].startsWith("v")) {
+                            vconv.append("_").append(f[i].substring(1));
+                            params[k++] = new ParameterDefinitionImpl("param_" + f[i],
+                                new ArrayDataType(Undefined1DataType.dataType, 16, 1), null);
+                        }
+                    for (int i = 2; i < f.length; i++)
+                        if (!f[i].startsWith("v"))
+                            params[k++] = new ParameterDefinitionImpl("param_" + f[i],
+                                f[i].startsWith("f") ? DoubleDataType.dataType : Undefined4DataType.dataType, null);
                     sig.setArguments(params);
                     sig.setReturnType(Undefined4DataType.dataType);
-                    sig.setCallingConvention(convention);
+                    sig.setCallingConvention(vconv.length() > 0 ? "fm2v" + vconv : convention);
                     HighFunctionDBUtil.writeOverride(fn, site, sig);
                     done++;
                 } catch (Exception e) {
