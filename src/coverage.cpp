@@ -5,6 +5,8 @@
 #ifdef FM2_COVERAGE
 #include <windows.h>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -54,6 +56,55 @@ void Writer()
     }
 }
 } // namespace
+
+volatile int g_fm2TraceOn = 0;
+
+namespace
+{
+struct TraceHit
+{
+    const char* func;
+    uint32_t thread;
+};
+constexpr size_t kTraceMax = 8u << 20;
+TraceHit* g_trace;
+std::atomic<size_t> g_traceN{0};
+
+void TraceWindow()
+{
+    const char* at = getenv("FM2_CALLTRACE_AT");
+    const uint32_t ms = getenv("FM2_CALLTRACE_MS") ? uint32_t(atoi(getenv("FM2_CALLTRACE_MS"))) : 30;
+    const char* path = getenv("FM2_CALLTRACE_FILE") ? getenv("FM2_CALLTRACE_FILE") : "out/calltrace.tsv";
+    g_trace = new TraceHit[kTraceMax];
+    std::this_thread::sleep_until(g_start + std::chrono::milliseconds(atoi(at)));
+    g_fm2TraceOn = 1;
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    g_fm2TraceOn = 0;
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));  // (calls already past the flag)
+    const size_t n = std::min(g_traceN.load(), kTraceMax);
+    if (FILE* f = fopen(path, "w"))
+    {
+        for (size_t i = 0; i < n; ++i)
+            if (const char* p = g_trace[i].func ? strstr(g_trace[i].func, "sub_") : nullptr)
+                fprintf(f, "%s\t%u\n", p + 4, g_trace[i].thread);
+        fclose(f);
+    }
+    Log("coverage: call trace, %zu calls in %u ms -> %s", n, ms, path);
+}
+
+const bool g_traceStarted = [] {
+    if (getenv("FM2_CALLTRACE_AT"))
+        std::thread(TraceWindow).detach();
+    return true;
+}();
+} // namespace
+
+void Fm2Trace(const char* func)
+{
+    const size_t i = g_traceN.fetch_add(1, std::memory_order_relaxed);
+    if (i < kTraceMax && g_trace)
+        g_trace[i] = {func, uint32_t(GetCurrentThreadId())};
+}
 
 void Fm2Cover(const char* func)
 {

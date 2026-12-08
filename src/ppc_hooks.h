@@ -12,7 +12,11 @@ uint64_t Fm2Timebase();
 #ifdef FM2_COVERAGE
 // Which recompiled functions run (src/coverage.cpp). The generated PPC_FUNC_PROLOGUE() is defined after this
 // header, unguarded, as a __builtin_assume, so that's what is redefined: each function records its name once.
+// FM2_CALLTRACE_AT=<ms>: also every call, in order with its thread, for FM2_CALLTRACE_MS (default 30) from then
+// (8 Dec: the physics step's order, src/coverage.cpp)
 void Fm2Cover(const char* func);
+void Fm2Trace(const char* func);
+extern volatile int g_fm2TraceOn;
 #define __builtin_assume(x)                \
     do                                     \
     {                                      \
@@ -22,6 +26,8 @@ void Fm2Cover(const char* func);
             fm2_seen = true;               \
             Fm2Cover(__func__);            \
         }                                  \
+        if (g_fm2TraceOn)                  \
+            Fm2Trace(__func__);            \
     } while (0)
 #endif
 
