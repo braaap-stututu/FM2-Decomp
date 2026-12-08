@@ -35,7 +35,11 @@ def main(argv):
         name = 'fm2v_' + '_'.join(map(str, v))
         pent = ''.join('        <pentry minsize="16" maxsize="16">\n          <register name="%s"/>\n        </pentry>\n' % reg(n)
                        for n in v)
-        p = base.replace('name="__stdcall"', 'name="%s"' % name, 1).replace('      <input>\n', '      <input>\n' + pent, 1)
+        # entries go by storage class (Ghidra refuses another order): the floats, then these with the integers,
+        # ahead of r3 (a 16-byte parameter takes the first that fits, which r3-r10 (8 bytes at most) don't)
+        r3 = '        <pentry minsize="1" maxsize="8" extension="sign">\n          <register name="r3"/>'
+        assert r3 in base
+        p = base.replace('name="__stdcall"', 'name="%s"' % name, 1).replace(r3, pent + r3, 1)
         out.append('\n' + re.sub(r'^    ', '  ', p, flags=re.M))
     s = s.replace('  </default_proto>\n', '  </default_proto>\n' + ''.join(out), 1)
     open(path, 'w').write(s)
