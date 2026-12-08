@@ -63,7 +63,11 @@ TS(){ BISECT_BASE=$S/kept$TAG.txt timeout 400 python3 -I tools/decomp/deck/bisec
 T1=$(TS); case "$T1" in *BAD*) T1="$T1; retry: $(TS)";; esac
 P "tourshot: $T1"
 for g in "racefreeze 40:3600" "raceshot 32:480,640,800,710:50"; do P "$g: $(BISECT_BASE=$S/kept$TAG.txt python3 -I tools/decomp/deck/bisect.py build/deck-tu-kept/fm2.exe $S/empty.txt ${g} 2>&1 | head -1)"; done
-P "racefps: $(BISECT_BASE=$S/kept$TAG.txt python3 -I tools/decomp/deck/bisect.py build/deck-tu-kept/fm2.exe $S/empty.txt racefps 30:120:9800 2>&1 | head -1)"
+# racefps: 15-16k frames now and then with a set that runs ~9k on retry and in a bisect (74r, 77: 7-8 Dec): BAD
+# only if a second try is BAD too
+RF(){ BISECT_BASE=$S/kept$TAG.txt python3 -I tools/decomp/deck/bisect.py build/deck-tu-kept/fm2.exe $S/empty.txt racefps 30:120:9800 2>&1 | head -1; }
+F1=$(RF); case "$F1" in *BAD*) F1="$F1; retry: $(RF)";; esac
+P "racefps: $F1"
 tools/decomp/deck/ab.sh 4 build/deck-tu-kept/fm2.exe build/deck-tu/fm2.exe > $S/ab$TAG.log 2>&1
 P "ab: $(awk '{print $1,$2}' $S/ab$TAG.log | paste -sd' ')"
 P "DONE"
