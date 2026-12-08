@@ -170,9 +170,16 @@ void Writer()
             fprintf(f, "address\tcalls\twrong\tvoid_r3\twhat\tbranches\tcovered\tescaped_by\traced\tunchecked\n");
             for (LiftStats* s = g_all.load(); s; s = s->next)
                 if (s->calls)
-                    fprintf(f, "%08X\t%u\t%u\t%u\t%s\t%u\t%llX\t%s\t%u\t%u\n", s->address, s->calls.load(), s->wrong.load() + (s->big || s->escaped ? 1 : 0),
+                {
+                    char cov[40];  // the covered mask in hex, 128 bits when there are more than 64 branches
+                    if (s->covered2.load())
+                        snprintf(cov, sizeof(cov), "%llX%016llX", (unsigned long long)s->covered2.load(), (unsigned long long)s->covered.load());
+                    else
+                        snprintf(cov, sizeof(cov), "%llX", (unsigned long long)s->covered.load());
+                    fprintf(f, "%08X\t%u\t%u\t%u\t%s\t%u\t%s\t%s\t%u\t%u\n", s->address, s->calls.load(), s->wrong.load() + (s->big || s->escaped ? 1 : 0),
                             s->voidR3.load(), s->big ? "big" : s->escaped ? "escaped" : s->what == 1 ? "memory" : s->what == 2 ? "return" : s->what == 3 ? "register" : s->what == 4 ? "stack" : "",
-                            s->branches, (unsigned long long)s->covered.load(), s->escapedBy ? s->escapedBy : "", s->raced.load(), s->unchecked.load());
+                            s->branches, cov, s->escapedBy ? s->escapedBy : "", s->raced.load(), s->unchecked.load());
+                }
             fclose(f);
             MoveFileExA("out/lift_check.tsv.tmp", "out/lift_check.tsv", MOVEFILE_REPLACE_EXISTING);
         }
@@ -460,13 +467,14 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     // enough to judge a function; after that it runs as the original, so a check run keeps a playable speed
     // checked enough: 64 calls once every branch has been seen, else up to 1,024 waiting for the rest
     const uint64_t all = s.branches >= 64 ? ~0ull : (1ull << s.branches) - 1;
+    const uint64_t all2 = s.branches >= 128 ? ~0ull : s.branches > 64 ? (1ull << (s.branches - 64)) - 1 : 0;
     // (and a function whose lifted runs keep reaching imports isn't run lifted again: each costs a whole shadow run)
     static const uint32_t maxUnchecked = getenv("FM2_LIFT_UNCHECKED") ? uint32_t(atoi(getenv("FM2_LIFT_UNCHECKED"))) : 16;
     // FM2_LIFT_MAX_CALLS (default 1,024): the race routes raise it, since a function run every frame reaches 1,024
     // calls seconds into a race and a branch that first runs later (a spin, a wall) was never checked (2 Dec: 95 of 213
     // physics functions with an unchecked branch had hit the cap)
     static const uint32_t maxCalls = getenv("FM2_LIFT_MAX_CALLS") ? uint32_t(atoi(getenv("FM2_LIFT_MAX_CALLS"))) : 1024;
-    if ((s.calls >= 64 && (s.covered & all) == all) || s.calls >= maxCalls || s.big || s.escaped || s.unchecked >= maxUnchecked)
+    if ((s.calls >= 64 && (s.covered & all) == all && (s.covered2 & all2) == all2) || s.calls >= maxCalls || s.big || s.escaped || s.unchecked >= maxUnchecked)
     {
         original(ctx, base);
         return;
@@ -526,8 +534,8 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     PPCContext c = ctx;
     t_shadowLoads = 0;
     t_escapedBy = "a fault"; // unless an escape says otherwise
-    uint64_t branches = 0;
-    t_liftBranches = &branches;
+    uint64_t branches[2] = { 0, 0 };
+    t_liftBranches = branches;
     t_liftBail = false;
     std::vector<uint32_t> liftPoisonReads;
     t_poisonReads = &liftPoisonReads;
@@ -816,7 +824,10 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
                 s.address, memSame ? "return register" : "memory", at, was, now, ref.r3.u32, c.r3.u32, ref.f1.f64, c.f1.f64, sp);
     }
     if (memSame && retSame)
-        s.covered |= branches;
+    {
+        s.covered |= branches[0];
+        s.covered2 |= branches[1];
+    }
     s.calls++;
     // a function that writes this much is slow to check (an overlay entry a byte): it isn't checked again, and
     // lift.py doesn't keep it

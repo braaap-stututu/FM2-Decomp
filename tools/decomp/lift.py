@@ -830,6 +830,8 @@ class Lifter:
             vv = self.ex(lv.name)
             off, size = int(pm.group(1)), int(pm.group(2))
             whole = 16 if vv[2].kind == 'vec' or is_vec16(vv[2]) else vv[2].bytes() if vv[2].scalar() else 0
+            if vv[0] == 'mem' and vv[2].kind == 'array':
+                whole = vv[2].bytes()  # a piece of a stack array (auStack_c0._60_4_ = x, 82665208: wheel contact, 8 Dec)
             if vv[0] == 'var' and vv[2].kind == 'vec' and n.op == '=' and size not in (1, 2, 4, 8) and off + size <= 16:
                 # a wider piece (auVar3._4_12_ = auStack_1c: 12 bytes of a stack array): the bytes in memory order
                 src = self.ex(n.rvalue)
@@ -1327,8 +1329,8 @@ class Lifter:
 
     def block(self):
         """a branch's marker: a check records which ran, and lift.py keeps a function only once all have (lift.h)"""
-        if self.nblocks >= 64:
-            raise Reject('more than 64 branches')
+        if self.nblocks >= 128:  # (64 until 8 Dec; lift.h records 128 now: the car step 82673CB0)
+            raise Reject('more than 128 branches')
         self.nblocks += 1
         return 'LIFT_BLOCK(%d);' % (self.nblocks - 1)
 
@@ -1555,7 +1557,7 @@ CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
 
 
 def bail_unchecked(code, covered, nblocks, storeless=None):
-    if nblocks > 64:
+    if nblocks > 128:
         raise Reject('not every branch ran')
     body = code[code.index('{'):]
     restore = undo = undo_all = False

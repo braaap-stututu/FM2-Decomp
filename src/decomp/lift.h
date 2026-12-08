@@ -185,7 +185,7 @@ extern thread_local uint64_t* t_liftBranches;
     do                                      \
     {                                       \
         if (t_liftBranches)                 \
-            *t_liftBranches |= 1ull << (n); \
+            t_liftBranches[(n) >> 6] |= 1ull << ((n) & 63); \
     } while (0)
 #else
 #define LIFT_BLOCK(n) ((void)0)
@@ -219,6 +219,7 @@ struct LiftStats
     uint32_t outs;                       // other registers callers read after it returns (livein.py's liveout.json):
                                          // r3-r10 as bits 0-7, f1-f13 as 8-20; r3 and f1 are the return's
     std::atomic<uint64_t> covered{ 0 };  // the branches checks have seen run, and pass
+    std::atomic<uint64_t> covered2{ 0 }; // branches 64-127 (8 Dec: the car step 82673CB0 has more than 64)
     LiftStats* next = nullptr;
     LiftStats(uint32_t a, LiftReturn r, uint32_t branches, uint32_t outs = 0);
 };
