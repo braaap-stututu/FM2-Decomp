@@ -87,6 +87,29 @@ front, 2-3 rear. The cars told apart by the mass `car+0xE0` = `Data_Car.CurbWeig
 (The same rule holds on the RL: spring / static wheel mass equal on all four wheels, damping ratios 0.25 / 0.5; the
 S4's are 0.333 / 0.667. Ride frequencies 2.17 and 2.12 Hz: the rows were designed per frequency and damping ratio.)
 
+### The wheel's moving state (the same dump, 0.5 s apart, the S4 at 61.4 m/s)
+
+| Field | Values (wheel 0-3) | Meaning |
+|---|---|---|
+| [0x0] +0x000 / [0x1] +0x004 | -0.14 / -1.8..2.1 | suspension position / velocity (the spring and damper inputs) |
+| [0x2] +0x008 | 195 | **wheel spin, rad/s** (195 x radius 0.317 = 61.8 m/s, the car's speed) |
+| [0xB]..[0xD] +0x02C | 144-152 | three per tyre, slowly rising: inner/middle/outer tyre temperature (F?) |
+| [0xF] +0x03C | 31 | tyre pressure (psi?) |
+| [0x12], [0x13] +0x048 | 0.998-1.0 | (wear / grip factors?) |
+| [0x1F] +0x07C | -1.9 -7.5 +1.9 +7.5 | mirrored left/right (a lateral term) |
+| [0x20] +0x080 | 0.88-1.48 | written by the tyre force 826660C8 (a load ratio) |
+| [0x24] +0x090 | the car's up vector | suspension axis |
+| [0x28] +0x0A0, [0x2C] +0x0B0 | world point | the contact point (and its previous?) |
+| +0x0C0..+0x118 | unit vectors | the contact frame |
+| +0x140, +0x160, +0x180 | world points | the ground triangle under the wheel (three vertices) |
+| [0x6D] +0x1B4 | 47-74 | (load including aero?) |
+| [0x6F]..[0x9E] | 8 groups of 6 | **a per-substep history** (6 slots = the 6 substeps of a frame) of 8 tyre quantities: [0x6F] ~5.8 (longitudinal force?), [0x75] -4..-21 (lateral force: grows in the corner), [0x7B] 0.03-0.05, [0x81] -0.03..-0.12, [0x87] 0.05-0.12 (slip angle / ratio?), [0x8D], [0x93], [0x99] = the suspension force |
+| [0x99] +0x264 | 44 49 38 33 | **the suspension force = the wheel's load** (written by 82665D18; mean 37.6 = 15.35 x 9.8 / 4) |
+| [0xA2] +0x288 | 0.22-1.0 | |
+| [0xA3] +0x28C | 61.4-61.5 | **ground speed at the contact**, m/s |
+| [0xA5] +0x294, [0xA6] +0x298 | +/-0.40 +/-0.59, +/-0.30 | mirrored left/right: **anti-roll bar** terms (82665D18 adds them to the spring force) |
+| [0xA8] +0x2A0 | 44 48 36 33 | **the spring force** (written by 82665D18) |
+
 ## Data the model reads (code, 7 Dec)
 
 `gamedb.slt` tables are loaded into the car data struct by 28 loaders (`tools/decomp/physfields.py` ->
