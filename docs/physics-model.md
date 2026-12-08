@@ -62,8 +62,9 @@ A substep (the most complete shape, 274 calls; others skip parts):
    code, 8267xxxx): the wheels' ground contact
 3. `vf266`, then **4 times**: `8265DC68` and 3x3 matrix/vector work: each wheel's frame / suspension geometry
 4. ~25 one-off calls `82662A60` ... `8266A7D0` (car-wide: drivetrain, engine, differential?)
-5. `vf207` x2, then per wheel `vf212`/`vf214` blocks and **4 times** `82665D18` ... `82660800`: the tyre forces
-   (the `CTireModel` virtuals are not on this path; the force code is in plain 8266xxxx functions)
+5. `vf207` x2, then per wheel `vf212`/`vf214` blocks and **4 times** `82665D18` ... `82660800`: the wheel forces:
+   `82665D18` is the suspension (below); the tyre forces are not identified yet (`8265EDB8`, `82669840`?); the
+   `CTireModel` virtuals are not on this path
 6. `vf207`: `82669840`, `8266AA18`, `826617E0` x4, `8265F948`: integration / write-back
 
 ### Who calls what (static calls, 8 Dec)
@@ -82,10 +83,25 @@ the static call tree below (status on 8 Dec: K kept, d differs, n not lifted, u 
       82668870  d  -> 82665208 n x4 (assignment to a piece)          wheel ground contact
       82662A60  K
       8266B560  d
-        8266A7D0  d (stack) -> 8265EDB8 n (Ghidra restart warning), 82665D18 u   tyre forces
+        8266A7D0  d (stack) -> 8265EDB8 n (Ghidra restart warning), 82665D18 u   wheel forces
         82669840  d
         8266AA18  K -> 826698B0, 82666B38, 826617E0 K x4, 8265F948 K  integration / write-back
 ```
+
+### The suspension force: 82665D18 (code, 8 Dec)
+
+`82665D18(car r3, float force[4] r4, float torque[4] r5, wheel r6, r7, v127)`, once per wheel per substep:
+- clears the force, the torque and two wheel outputs (`wheel[0xA8]`, `wheel[0x99]`);
+- only for a wheel with ground contact (`*(char *)(wheel + 0xBB*4)`), asks the world for the contact (the car's
+  `ICarDynamics` at +0x4E0, virtual slot 0x358, vector arguments: the contact point and direction, `wheel+0xA0`,
+  `wheel+0xD0`) -> a contact frame;
+- compression = dot(suspension axis `wheel+0x90`, the contact normal); **spring** = `(wheel[0] - wheel[0xCB]) *
+  compression * wheel[0xC3]` (stored in `wheel[0xA8]`), **damper** terms `wheel[0xA5]`, `wheel[0xA6]`, a **bump stop**
+  above `wheel[0xA7]` (`wheel[0xC9]`, `wheel[0xCA]`); the total clamped to [-`wheel[199]`, `wheel[0xC5]`], scaled by
+  `wheel[0x18]`, and capped by the car's mass (`car+0xE0`) times a constant (82122E34); stored in `wheel[0x99]`;
+- **force** = that times the axis (`*r4`), **torque** = the arm cross the force (`*r5`, vpermwi/vnmsub: a cross product).
+(Indices are float indices into the wheel struct: `wheel[0xC3]` is at +0x30C. Meanings are read from the code's
+shape; the names are provisional until a field is matched to its gamedb column.)
 
 **235 functions** run in the substeps (`~/fm2-round-state/stepfns.txt`), **154 kept** (round 75). The other 81: not
 lifted 44, differ 33 (memory 25, big 3, stack 3, return 2), other 4. These are the core of the handling model.
