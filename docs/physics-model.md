@@ -48,10 +48,26 @@ in the virtuals' names) follow.
 front/rear wing aero +1392/+1472, brakes +1552, differential +2056; springs, anti-roll bars and tyres go to another
 struct (not mapped yet). Readers: `tools/decomp/physreaders.py`.
 
-## The step
+## The step (call trace, 8 Dec)
 
-Not established yet. Next: `FM2_CALLTRACE_AT` (coverage build) records every call for a window of a race, in order
-with its thread: the physics thread's sequence over a few ticks.
+`FM2_CALLTRACE_AT=75000 FM2_CALLTRACE_MS=40` on the coverage build in race=0 (980k calls in 40 ms) ->
+`tools/decomp/calltrace.py out/calltrace_race.tsv <kept list>`. The cars are stepped **on the main game thread** (the
+one running Lua; the render thread 440 calls none of it), inside the frame, in a burst of ~9,000 calls: one **substep
+per car** starts at `CCarDynamics::vf261`, 49 of them in one frame (8 cars x 6 substeps: 360 Hz at 60 fps).
+A substep (the most complete shape, 274 calls; others skip parts):
+
+1. `vf261` start: `8265F878`, `826698B0` x4, matrix helpers (`825731C0`, `82743268`, `82572A60` x4), `8266A090`,
+   `82668230`, `826752B8`
+2. `vf265`, then **4 times** (a wheel each): `82665208`, `82672898`/`826757A8`/`825759E0` (the world's collision
+   code, 8267xxxx): the wheels' ground contact
+3. `vf266`, then **4 times**: `8265DC68` and 3x3 matrix/vector work: each wheel's frame / suspension geometry
+4. ~25 one-off calls `82662A60` ... `8266A7D0` (car-wide: drivetrain, engine, differential?)
+5. `vf207` x2, then per wheel `vf212`/`vf214` blocks and **4 times** `82665D18` ... `82660800`: the tyre forces
+   (the `CTireModel` virtuals are not on this path; the force code is in plain 8266xxxx functions)
+6. `vf207`: `82669840`, `8266AA18`, `826617E0` x4, `8265F948`: integration / write-back
+
+**235 functions** run in the substeps (`~/fm2-round-state/stepfns.txt`), **154 kept** (round 75). The other 81: not
+lifted 44, differ 33 (memory 25, big 3, stack 3, return 2), other 4. These are the core of the handling model.
 
 ## Coverage (8 Dec)
 
