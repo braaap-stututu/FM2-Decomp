@@ -613,8 +613,16 @@ class Lifter:
             m = re.fullmatch(r'_(\d+)_(\d+)_', n.field.name) if n.type == '.' else None
             if not m:
                 raise Reject('expression StructRef')
-            code, t = self.vrv(n.name)
             off, size = int(m.group(1)), int(m.group(2))
+            e = self.ex(n.name)
+            if e[0] == 'mem' and size in (1, 2, 4, 8) and (e[2].kind in ('array', 'struct', 'opaque') or not e[2].scalar()
+                                                            or off + size > e[2].bytes()):
+                # a piece of something in memory (s__UUUelement_82119984._0_4_: a global Ghidra typed as a 1-byte char
+                # of a string, read as a float, 4 bytes, by 826660C8, the tyre force candidate, 8 Dec): those bytes at
+                # that address, as bits, whatever Ghidra's type
+                rt = T('int', size, False, raw=True)
+                return ('r', 'lift::Load<%s>(base, uint32_t(%s + %d))' % (rt.cpp(), e[1], off), rt)
+            code, t = self.vrv(n.name)
             if t.kind == 'vec' and size in (1, 2, 4, 8) and off + size <= 16:
                 rt = T('int', size, False, raw=True)  # bits of a vector (a float assigned from them takes the bits)
                 return ('r', '%s(%s >> %d)' % (rt.cpp(), code, 8 * (16 - off - size)), rt)
