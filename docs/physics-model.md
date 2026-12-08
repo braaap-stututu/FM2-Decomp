@@ -103,6 +103,15 @@ the static call tree below (status on 8 Dec: K kept, d differs, n not lifted, u 
 (Indices are float indices into the wheel struct: `wheel[0xC3]` is at +0x30C. Meanings are read from the code's
 shape; the names are provisional until a field is matched to its gamedb column.)
 
+### The tyre force (candidate): 826660C8 (code, 8 Dec)
+
+`826660C8(car r3, wheel r4, ..., float *r9, float *r10, f1, f2, f3, f4)`, once per wheel per substep (in the wheel
+force block, after `82660940`): `f1` load-like (clamped from below), `f2`-`f4` velocity-like (their absolute values
+taken); a square root of a combined term (a friction circle / combined slip); writes two forces to `*r9` and `*r10`
+(longitudinal and lateral?), each divided by the car's mass (`car+0xE0`) times a factor; stores `*r9` at
+`wheel+0x1BC` and a ratio at `wheel+0x80`. Not lifted yet ("piece of int"); `8265EDB8` (17 KB, the other big
+per-wheel function) not either (Ghidra's "restarted to delay deadcode elimination").
+
 **235 functions** run in the substeps (`~/fm2-round-state/stepfns.txt`), **154 kept** (round 75). The other 81: not
 lifted 44, differ 33 (memory 25, big 3, stack 3, return 2), other 4. These are the core of the handling model.
 
