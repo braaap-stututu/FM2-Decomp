@@ -1092,9 +1092,25 @@ class Lifter:
                 sets.append(reg_write('r', 3, t, code))
                 ri = 4
         sig = self.sigs.get(target[1]) if target[0] == 'fn' and not imp else None
+        if target[0] == 'fptr' and getattr(self, 'vecsets', None) and getattr(self, 'overridden', False) and n.args:
+            # an indirect call whose override has vector arguments (callsites.py --vectors, vec_conventions.py): they
+            # come first in the call, in the registers of the function's vector call sites, ascending (8 Dec). Only
+            # when its vector sites all use one set; a call with fewer arguments than that set has none.
+            if len(self.vecsets) > 1:
+                raise Reject('indirect calls with different vector argument sets')
+            vs = sorted(next(iter(self.vecsets)))
+            exprs = n.args.exprs
+            vecs = []
+            if len(exprs) >= len(vs):
+                try:
+                    vecs = [self.vrv(exprs[k]) for k in range(len(vs))]
+                except Reject:
+                    vecs = []
+            if vecs:
+                sig = ['vs%d:16' % (x + 32) if x < 32 else 'v%d:16' % x for x in vs] + [None] * (len(exprs) - len(vs))
         stack_passed = set()
         for i, arg in enumerate(n.args.exprs if n.args else []):
-            vp = re.fullmatch(r'(?:vs(\d+)|v(\d+)):16', sig[i]) if sig and i < len(sig) else None
+            vp = re.fullmatch(r'(?:vs(\d+)|v(\d+)):16', sig[i]) if sig and i < len(sig) and sig[i] else None
             if vp:
                 # a vector argument: into the VMX register the callee reads it from
                 vn = int(vp.group(1)) - 32 if vp.group(1) else int(vp.group(2))
@@ -1107,8 +1123,8 @@ class Lifter:
                 code, t = '0x%08Xu' % v[1], U32
             else:
                 code, t = self.rv(arg)
-            m = REG.match(sig[i]) if sig and i < len(sig) else None
-            sm = re.fullmatch(r'Stack\[(0x[0-9a-fA-F]+)\]:4', sig[i]) if sig and i < len(sig) else None
+            m = REG.match(sig[i]) if sig and i < len(sig) and sig[i] else None
+            sm = re.fullmatch(r'Stack\[(0x[0-9a-fA-F]+)\]:4', sig[i]) if sig and i < len(sig) and sig[i] else None
             if sm and t.kind in ('int', 'ptr', 'bool'):
                 # a stack argument: into the outgoing slot of this function's frame, which the callee finds above its
                 # entry r1 (the frame the call is made with: ctx.r1 = sp - frame)
@@ -1149,7 +1165,7 @@ class Lifter:
             # calls into one, which a call with fewer arguments would "drop" from another.
             # (integer and, since the float sites were applied (2,811, 3 Dec), float arguments come from the
             # overrides; the check kept on floats "dropped" 82673CB0's f1, 7 Dec. Vector calls have no override.)
-            reads = {r for r in reads if r[0] == 'v'}
+            reads = {r for r in reads if r[0] == 'v'} if not getattr(self, 'vecsets', None) else set()
         dropped = (self.setup.get(key, set()) & reads) - passed
         stack = sorted(r for r in self.setup.get(key, set()) if r[0] == 's' and r not in stack_passed)
         if stack:
@@ -1985,6 +2001,7 @@ def main(argv):
     import_stubs = {int(a, 16) for a in re.findall(r'\{ 0x([0-9A-F]+), __imp__(?!sub_)\w+ \}', mapping)}
     # functions whose every indirect call has a call-site signature override (callsites.txt, applied in Ghidra)
     overridden = set()
+    vecsets = collections.defaultdict(set)  # function -> the vector register sets of its indirect calls (8 Dec)
     cs_path = os.path.join(ROOT, 'out', 'decomp', 'callsites.txt')
     if os.path.exists(cs_path):
         sites = collections.defaultdict(set)
@@ -1992,6 +2009,11 @@ def main(argv):
             p = l.split()
             if len(p) >= 3:
                 sites[p[0]].add(int(p[1], 16))
+        for l in open(cs_path):
+            p = l.split()
+            v = tuple(int(t[1:]) for t in p[2:] if t.startswith('v'))
+            if v:
+                vecsets[p[0]].add(v)
         for a, ss in sites.items():
             if a in symbols:
                 st, size = int(a, 16), symbols[a]['size']
@@ -2085,6 +2107,7 @@ def main(argv):
                     break
             lifter = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
             lifter.overridden = f['addr'] in overridden
+            lifter.vecsets = vecsets.get(f['addr'], set())
             lifter.fused = addr in fused
             lifter.fchains = fchains.get(addr, [])
             lifter.convs = convs.get(addr, (1, 1))
@@ -2093,7 +2116,7 @@ def main(argv):
             code = lifter.lift(fn[0])
             if lifter.i2f_mem and lifter.convs[0] and lifter.i2f_other >= lifter.convs[0]:
                 again = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
-                for k_ in ('overridden', 'fused', 'fchains', 'convs', 'f1only', 'extended'):
+                for k_ in ('overridden', 'vecsets', 'fused', 'fchains', 'convs', 'f1only', 'extended'):
                     setattr(again, k_, getattr(lifter, k_))
                 again.reinterp_mem = True
                 code, lifter = again.lift(fn[0]), again
