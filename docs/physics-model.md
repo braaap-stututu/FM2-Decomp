@@ -41,39 +41,42 @@ in the virtuals' names) follow.
 | +0xF14 | a clock (1.0/s) | | |
 | +0xF38 | race clock (s) | 58.6 | 1.0/s, starts at the race start |
 
-## The wheels (seen 8 Dec, race=0 car 0 = Toyota Celica APR '03, Data_Car Id 277)
+## The wheels (seen 8 Dec, race=0: car 0 = Audi S4 '00, Data_Car Id 429; car 1 = Acura RL A-Spec '06, Id 418)
 
 Four wheel structs inside the car dynamics object: **wheel i at car + 0x11D0 + i x 0x3C0** (960 bytes each), found
 as the period at which 38 constant words repeat four times, placed by the suspension code's fields (`wheel+0xA0` a
-contact point within the car's wheelbase of its position, `wheel+0xD0` a unit vector, the contact flag `wheel+0x2EC`
-= 1 on all four). Wheels 0-1 front, 2-3 rear. The car: mass `car+0xE0` = 11.499 = `Data_Car.CurbWeight` 11.5 (units
-of 100 kg), CG 1.07 m behind the front axle and 1.539 m ahead of the rear (front weight 0.59; `FrontWeight-pct` 0.6),
-`Wheelbase-m` 2.6 (2.609 here).
+contact point near the car, `wheel+0xD0` a unit vector, the contact flag `wheel+0x2EC` = 1 on all four). Wheels 0-1
+front, 2-3 rear. The cars told apart by the mass `car+0xE0` = `Data_Car.CurbWeight` (units of 100 kg: 15.35 the S4,
+18.00 the RL) and the front weight (S4: CG 1.07 m behind the front axle and 1.539 m ahead of the rear, 0.59 front =
+`FrontWeight-pct` 0.59).
 
-| Wheel field (float index, offset) | Front | Rear | Meaning | gamedb |
-|---|---|---|---|---|
-| [0xC0] +0x300 / [0xC1] +0x304 | 0.3171 / 3.153 | same | wheel radius (m) / its inverse | (tyre size 245/35R19, 275/30R19) |
-| [0xC3] +0x30C | 840.9 | 584.4 | spring rate (the suspension force's multiplier) | derived (see below) |
-| [0xC4] +0x310 / [0xC6] +0x318 | 41.14 / 82.28 | 28.59 / 57.18 | damping, bump / rebound (rebound = 2 x bump, as in the rows) | derived |
-| [0xC5] +0x314, [0xC7] +0x31C | 460.5 | 460.5 | the force clamp | |
-| [0xC9] +0x324 / [0xCA] +0x328 | 1842 / 46.05 | same | bump stop rate / damping | |
-| [0xCB] +0x32C | -0.1933 | -0.1933 | the spring's reference length | |
-| [0xCE] +0x338 | 2 | 2 | | `YMaxSpringVel` 2.0 |
-| [0xD2] +0x348 / [0xD3] +0x34C | 120 / 30 | same | | `BumpstopStiffness` 120 / `DampenBumpClamp` 30 |
-| [0xD8], [0xD9] +0x360 | 0.125 | 0.125 | camber change ratios | `CamberChangeRatio*` (row 133/134: 0.125) |
-| [0xDB] +0x36C | -/+0.0087 | 0 | front toe (0.5 deg) | |
-| [0xE1]/[0xE2] +0x384 | 0.9962 / -0.0872 | 0 | cos/sin 5 deg (front) | `Caster` 5.0 |
-| [0xE4] +0x390 | +/-0.1 | 0 | | `SteerRotAxisTireOffsetX` 0.1 |
-| [0xE8] +0x3A0 | -/+0.755 | +/-0.753 | wheel position from the CG, lateral (half track) | `FrontTrack-m` 1.49 |
-| [0xE9] +0x3A4 | -0.1405 | -0.1405 | vertical | |
-| [0xEA] +0x3A8 | 1.07 | -1.539 | longitudinal (wheelbase 2.609) | `Wheelbase-m` 2.6 |
-| [0xD0] +0x340 / [0xD1] +0x344 | 3.882 / 0 | 1.402 / 2.051 | (brake / drive? the rear only has [0xD1]) | |
+**The suspension rows are per unit of mass: the game multiplies them by `CurbWeight`.** The S4's stock rows in
+`List_SpringDamperPhysics` (Ordinal 429: 919 front, 922 rear) times 15.35 give the wheel fields exactly:
 
-The Celica's `List_SpringDamperPhysics` rows (Ordinal 277: 131/133 stock front/rear, 132/134 race) give spring rates
-51.17/41.86 (stock) and 70.35/57.56 (race), front/rear 1.222 both; the wheel's [0xC3] and [0xC4] are front/rear 1.439
-and [0xC3]/[0xC4] = 20.44 on both axles: they are derived (motion ratios from `ChassisPivotX`/`TirePivotX`? a race-now
-tune?), not copied; the conversion is open. `List_SpringDamperPhysics` has 1,452 rows (spring, bump, rebound, clamps,
-bump stop, pivots, camber ratios, toe, camber, caster, `AxleInertia`).
+| Wheel field (float index, offset) | Front | Rear | gamedb (x CurbWeight unless noted) |
+|---|---|---|---|
+| [0xC3] +0x30C spring rate | 840.9 | 584.4 | `DefSpringRate` 54.784 / 38.070 |
+| [0xC4] +0x310 bump damping | 41.14 | 28.59 | `DefDampenBumpRate` 2.6801 / 1.8624 |
+| [0xC6] +0x318 rebound damping | 82.28 | 57.18 | `DefDampenReboundRate` 5.3602 / 3.7248 |
+| [0xC5] +0x314, [0xC7] +0x31C damper force clamps | 460.5 | 460.5 | `DampenBumpClamp`, `DampenReboundClamp` 30 |
+| [0xC9] +0x324 bump stop rate | 1842 | 1842 | `BumpstopStiffness` 120 |
+| [0xCA] +0x328 bump stop damping | 46.05 | 46.05 | `BumpstopDamping` 3 |
+| [0xC8] +0x320 | 122.8 | 122.8 | 8 x 15.35 (which column: open) |
+| [0xD2] +0x348 / [0xD3] +0x34C | 120 / 30 | same | `BumpstopStiffness` / `DampenBumpClamp` (as is) |
+| [0xCE] +0x338 | 2 | 2 | `YMaxSpringVel` 2.0 (as is) |
+| [0xD8], [0xD9] +0x360 | 0.125 | 0.125 | `CamberChangeRatioCompression/Expansion` (as is) |
+| [0xE1]/[0xE2] +0x384 | 0.9962 / -0.0872 | 0 | cos/sin of `Caster` 5 deg (front) |
+| [0xE4] +0x390 | +/-0.1 | 0 | `SteerRotAxisTireOffsetX` 0.1 |
+| [0xC0] +0x300 / [0xC1] +0x304 | 0.3171 / 3.153 | same | wheel radius (m) / its inverse |
+| [0xCB] +0x32C | -0.1933 | -0.1933 | the spring's reference length |
+| [0xDB] +0x36C | -/+0.0087 | 0 | front toe (0.5 deg) |
+| [0xE8] +0x3A0 | -/+0.755 | +/-0.753 | wheel position from the CG, lateral |
+| [0xE9] +0x3A4 | -0.1405 | -0.1405 | vertical |
+| [0xEA] +0x3A8 | 1.07 | -1.539 | longitudinal (2.609 between axles; `Wheelbase-m` 2.707) |
+| [0xD0] +0x340 / [0xD1] +0x344 | 3.882 / 0 | 1.402 / 2.051 | (brake / drive?) |
+
+(The same rule holds on the RL: spring / static wheel mass equal on all four wheels, damping ratios 0.25 / 0.5; the
+S4's are 0.333 / 0.667. Ride frequencies 2.17 and 2.12 Hz: the rows were designed per frequency and damping ratio.)
 
 ## Data the model reads (code, 7 Dec)
 
