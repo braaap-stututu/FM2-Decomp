@@ -41,6 +41,15 @@ in the virtuals' names) follow.
 | +0xF14 | a clock (1.0/s) | | |
 | +0xF38 | race clock (s) | 58.6 | 1.0/s, starts at the race start |
 
+More car fields (code + the 8 Dec dump):
+- +0xD50..+0xD5C: four wheel pointers (= car+0x11D0, +0x1590, +0x1950, +0x1D10); `8266AA18` (integration, kept) turns
+  them back into indices with `(p - car - 0x11D0) / 0x3C0`, which confirms the wheel layout from the code side.
+- +0x624: engine angular velocity, rad/s (646 -> 650 in 0.5 s; about 6,200 rpm), read by `8265F948` (engine torque
+  from it through `8265F878` and the virtual at slot 0x414; rev-limit and boost-like interpolations: +0xBD8..+0xC10).
+- +0xC74: 3.5 (S4) / 2.697 (RL): the current gear ratio? (`8266AA18` reads it when the byte +0xC80 is set, else an
+  entry of the array at +0xC64).
+- +0xD48: 1.0 (a scale `8266AA18` multiplies +0xCE8/+0xCEC by).
+
 ## The wheels (seen 8 Dec, race=0: car 0 = Audi S4 '00, Data_Car Id 429; car 1 = Acura RL A-Spec '06, Id 418)
 
 Four wheel structs inside the car dynamics object: **wheel i at car + 0x11D0 + i x 0x3C0** (960 bytes each), found
