@@ -12,6 +12,10 @@ manoeuvre), on top of the function-level checks.
                                          within 45 s), so the gate is the field's mean speed over a common clock
                                          window: race clock 34-76 s, plain 59.49-59.57 m/s (4 runs), kept 74i
                                          59.39-59.50 (3 runs): overlapping, kept maybe 0.1% lower
+  handtrace.py profile <plain.json>... -- <run.json>...   each run's cars' mean speeds (race clock 34-76 s), sorted:
+                                         the plain runs give a band per rank; a run's ranks outside it are flagged
+                                         (8 Dec: the sorted profile repeats to ~1 m/s across plain runs, a field mean
+                                         hides whether one car crashed or all slowed)
   handtrace.py fields <dump.json>        float fields that move like a position (|change| ~ speed * dt) or hold
                                          steady like a speed, per car: to choose what to trace
 The game must be running with FM2_DEBUG=1 (route.sh starts it so).
@@ -110,6 +114,19 @@ def main(argv):
             sp = [sum(x * x for x in s[4:7]) ** 0.5 for c in D['cars'] for s in D['tracks'][c] if lo <= s[0] <= hi]
             print('%s: field mean speed %.2f m/s, max %.2f, max |vy| %.2f' % (n, sum(sp) / len(sp), max(sp),
                   max(abs(s[5]) for c in D['cars'] for s in D['tracks'][c])))
+    elif argv[1] == 'profile':
+        k = argv.index('--')
+        prof = lambda f: sorted(sum(sum(x * x for x in s[4:7]) ** 0.5 for s in v if 34 <= s[0] <= 76) /
+                                max(1, sum(1 for s in v if 34 <= s[0] <= 76)) for v in json.load(open(f))['tracks'].values())
+        plain = [prof(f) for f in argv[2:k]]
+        lo = [min(p[i] for p in plain) - 0.5 for i in range(len(plain[0]))]
+        hi = [max(p[i] for p in plain) + 0.5 for i in range(len(plain[0]))]
+        print('band  ' + ' '.join('%.1f-%.1f' % (a, b) for a, b in zip(lo, hi)))
+        for f in argv[k + 1:]:
+            p = prof(f)
+            out = [i for i, x in enumerate(p) if not lo[i] <= x <= hi[i]] if len(p) == len(lo) else ['cars']
+            print('%s %s%s' % (os.path.basename(f), ' '.join('%.1f' % x for x in p),
+                               '' if not out else '  -> %d of %d ranks outside' % (len(out), len(p))))
     elif argv[1] == 'fields':
         d = json.load(open(argv[2]))
         for c in d['cars']:

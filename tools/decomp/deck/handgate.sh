@@ -19,3 +19,6 @@ print('%s: %d cars, field mean speed %.2f m/s (clock 34-76 s, %d samples)%s' % (
       sum(sp) / max(len(sp), 1), len(sp), '' if sp and 59.3 <= sum(sp) / len(sp) <= 59.7 else ' -> SUSPECT'))
 PY
 done
+# the sorted per-car profile against the plain runs' band (handtrace.py profile): ranks outside it flagged
+PL=$(ls "$OUT"/tr_plain*.json 2>/dev/null)
+[ -n "$PL" ] && python3 -I tools/decomp/deck/handtrace.py profile $PL -- $(for run in "$@"; do echo "$OUT/tr_${run##*:}.json"; done) | tail -n +2
