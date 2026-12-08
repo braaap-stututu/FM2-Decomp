@@ -103,7 +103,7 @@ S4's are 0.333 / 0.667. Ride frequencies 2.17 and 2.12 Hz: the rows were designe
 | +0x0C0..+0x118 | unit vectors | the contact frame |
 | +0x140, +0x160, +0x180 | world points | the ground triangle under the wheel (three vertices) |
 | [0x6D] +0x1B4 | 47-74 | (load including aero?) |
-| [0x6F]..[0x9E] | 8 groups of 6 | **a per-substep history** (6 slots = the 6 substeps of a frame) of 8 tyre quantities: [0x6F] ~5.8 (longitudinal force?), [0x75] -4..-21 (lateral force: grows in the corner), [0x7B] 0.03-0.05, [0x81] -0.03..-0.12, [0x87] 0.05-0.12 (slip angle / ratio?), [0x8D], [0x93], [0x99] = the suspension force |
+| [0x6F]..[0x9E] | 8 groups of 6 | **a per-substep history** (6 slots = the 6 substeps of a frame) of 8 tyre quantities: [0x6F] ~5.8 = **the tyre force's first output** (`826660C8` stores `*r9` at wheel+0x1BC: the longitudinal force; about equal on all four wheels of the four-wheel-drive S4 at a steady speed), [0x75] -4..-21 (the lateral force: grows in the corner), [0x7B] 0.03-0.05, [0x81] -0.03..-0.12, [0x87] 0.05-0.12 (slip angle / ratio?), [0x8D], [0x93], [0x99] = the suspension force |
 | [0x99] +0x264 | 44 49 38 33 | **the suspension force = the wheel's load** (written by 82665D18; mean 37.6 = 15.35 x 9.8 / 4) |
 | [0xA2] +0x288 | 0.22-1.0 | |
 | [0xA3] +0x28C | 61.4-61.5 | **ground speed at the contact**, m/s |
