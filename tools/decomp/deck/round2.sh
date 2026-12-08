@@ -24,10 +24,12 @@ if [ "${PHYS_ONLY:-}" = 1 ]; then
   echo "$(date +%H:%M) round: PHYS_ONLY: $(wc -l < out/unverified.txt) unverified physics functions" >> $S/progress.md
 fi
 P "$(tail -2 $S/ledger.log | paste -sd' ')"
-RACES="race race3 race7 drive5 hvar hd5 hd2c3 aero crace cevent exhib exA exB"  # aero: a car with downforce (6 Dec: both race cars have none)
+RACES="race race3 race7 drive5 hvar hd5 hd2c3 aero aerowing crace cevent exhib exA exB"  # aero: a car with downforce (6 Dec: both race cars have none)
 (
   export FM2_LIFT_ENABLE="Z:$(printf %s "$D/out/unverified.txt" | tr / '\\')"
-  tools/decomp/deck/routes.sh check _a >> $S/round_checks.log 2>&1
+  # PHYS_ONLY: physics runs in races only, so the menu/garage/paint routes are skipped (8 Dec: they cost ~40 min)
+  if [ "${PHYS_ONLY:-}" = 1 ]; then tools/decomp/deck/routes.sh check _a $RACES trial >> $S/round_checks.log 2>&1
+  else tools/decomp/deck/routes.sh check _a >> $S/round_checks.log 2>&1; fi
   echo "$(date +%H:%M) round: checks _a done: $(ls out/check_*_a.tsv | wc -l) files" >> $S/progress.md
   # the second race pass only once per lift set (7 Dec, the user: a repeat pass on an unchanged set added ~0, round 73);
   # PASS_B=1 forces it, PASS_B=0 skips it
