@@ -1485,6 +1485,12 @@ class Lifter:
                         raise Reject('addressed local not on the stack')
                     self.vars[s.name] = (t, 'guest', int(m.group(1), 0))
                     self.addressed.add(s.name)
+                elif STK.match(storage) and t.scalar() and s.name not in assigned.names and UNSET_STACK:
+                    # a stack local the C never assigns (fStack_4: the 4th lane of a vector the original builds from
+                    # three floats it stores below r1, read back with lvx: whatever an earlier call left there): read
+                    # from guest memory where it's used, as the original reads it, not 0 (8 Dec: 82572F48, the
+                    # physics step's matrix-vector helper, differed in that lane on 74% of its calls)
+                    self.vars[s.name] = (t, 'guest', int(STK.match(storage).group(1), 0))
                 else:
                     if not t.scalar():
                         raise Reject('local type ' + t.kind)
@@ -1542,6 +1548,8 @@ LOGGED_USED = set()
 LOGGED_INDIRECT = os.environ.get('LIFT_LOGGED_INDIRECT') != '0'
 # LIFT_UNDO_ALL (default on): bails behind a loop or goto, with every store and call in the function logged (7 Dec)
 UNDO_ALL = os.environ.get('LIFT_UNDO_ALL') != '0'
+# LIFT_UNSET_STACK (default on, 8 Dec): stack locals the C never assigns are read from guest memory
+UNSET_STACK = os.environ.get('LIFT_UNSET_STACK') != '0'
 VIRTUALS = set()
 CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
 
