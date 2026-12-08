@@ -20,6 +20,9 @@ python3 -I tools/decomp/deck/unverified.py $ALL out/ledger.tsv out/unverified.tx
 # (physics_cov.py PHYS_TREE), so the check runs carry no other functions' overhead
 if [ "${PHYS_ONLY:-}" = 1 ]; then
   PHYS_TREE=$S/phystree.txt python3 -I tools/decomp/physics_cov.py out/unverified.txt > /dev/null
+  # plus the substep's functions from the call trace (stepfns.txt, calltrace.py): 92 of its 235 are reached only through
+  # virtual calls, which the static tree misses (8 Dec)
+  [ -f $S/stepfns.txt ] && sort -u $S/phystree.txt $S/stepfns.txt -o $S/phystree.txt
   grep -xFf $S/phystree.txt out/unverified.txt > out/unverified.phys && mv out/unverified.phys out/unverified.txt
   echo "$(date +%H:%M) round: PHYS_ONLY: $(wc -l < out/unverified.txt) unverified physics functions" >> $S/progress.md
 fi
