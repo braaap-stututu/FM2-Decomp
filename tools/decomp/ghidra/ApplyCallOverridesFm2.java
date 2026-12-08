@@ -14,6 +14,7 @@ import java.util.List;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.data.ArrayDataType;
+import ghidra.program.model.data.CategoryPath;
 import ghidra.program.model.data.DoubleDataType;
 import ghidra.program.model.data.Undefined1DataType;
 import ghidra.program.model.data.FunctionDefinitionDataType;
@@ -41,7 +42,10 @@ public class ApplyCallOverridesFm2 extends GhidraScript {
                     continue;
                 }
                 try {
-                    FunctionDefinitionDataType sig = new FunctionDefinitionDataType("fm2_call_" + f[1]);
+                    // with the program's data type manager: a definition without one knows only the standard convention names,
+                    // not the program's own (fm2v_*: "Unknown calling convention name", 8 Dec)
+                    FunctionDefinitionDataType sig = new FunctionDefinitionDataType(CategoryPath.ROOT, "fm2_call_" + f[1],
+                        currentProgram.getDataTypeManager());
                     ParameterDefinition[] params = new ParameterDefinition[f.length - 2];
                     // vector arguments ("v0 v13", callsites.py --vectors) go first, as 16-byte values, under the
                     // convention made for that set of registers (vec_conventions.py: fm2v_0_13)
