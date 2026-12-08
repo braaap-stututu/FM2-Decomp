@@ -1133,6 +1133,13 @@ class Lifter:
                 code, t = '0x%08Xu' % v[1], U32
             else:
                 code, t = self.rv(arg)
+                if NARROW_ARGS and isinstance(arg, c_ast.Cast) and t.kind == 'int' and t.size == 4:
+                    # (int)*param_r4 of an 8-byte value: Ghidra narrows it to the callee's int parameter, but the
+                    # original passes the whole register (ld r5,0(r31): 82572AF8 passes a matrix as six 64-bit
+                    # registers of two floats each to 821E79B8, which got their low halves only, 8 Dec)
+                    ic, it = self.rv(arg.expr)
+                    if it.kind == 'int' and it.size == 8:
+                        code, t = ic, it
             m = REG.match(sig[i]) if sig and i < len(sig) and sig[i] else None
             sm = re.fullmatch(r'Stack\[(0x[0-9a-fA-F]+)\]:4', sig[i]) if sig and i < len(sig) and sig[i] else None
             if sm and t.kind in ('int', 'ptr', 'bool'):
@@ -1560,6 +1567,8 @@ LOGGED_INDIRECT = os.environ.get('LIFT_LOGGED_INDIRECT') != '0'
 UNDO_ALL = os.environ.get('LIFT_UNDO_ALL') != '0'
 # LIFT_UNSET_STACK (default on, 8 Dec): stack locals the C never assigns are read from guest memory
 UNSET_STACK = os.environ.get('LIFT_UNSET_STACK') != '0'
+# LIFT_NARROW_ARGS (default on, 8 Dec): an argument Ghidra casts from 8 bytes to 4 is passed whole
+NARROW_ARGS = os.environ.get('LIFT_NARROW_ARGS') != '0'
 VIRTUALS = set()
 CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
 
