@@ -66,6 +66,27 @@ A substep (the most complete shape, 274 calls; others skip parts):
    (the `CTireModel` virtuals are not on this path; the force code is in plain 8266xxxx functions)
 6. `vf207`: `82669840`, `8266AA18`, `826617E0` x4, `8265F948`: integration / write-back
 
+### Who calls what (static calls, 8 Dec)
+
+`CCarDynamics::vf261` is only a getter (a byte at +0xCE0 times a constant) called first in each substep; the substep is
+the static call tree below (status on 8 Dec: K kept, d differs, n not lifted, u lifted and not yet checked):
+
+```
+82673CB0  n  the car step: reads the rear downforce (physreaders.py); more than 64 branches; calls the substep
+  82669B08  n
+  8266B7C0  d  one substep (also called by CCarDynamics::vf245 / vf246)
+    82668280  K  -> 82663170 K                                      car-wide
+    8266B6D8  d
+      82662E48  n  piece of a float between sizes
+      8266A090  K  -> 82668230 K -> 826752B8, 826669B0                setup
+      82668870  d  -> 82665208 n x4 (assignment to a piece)          wheel ground contact
+      82662A60  K
+      8266B560  d
+        8266A7D0  d (stack) -> 8265EDB8 n (Ghidra restart warning), 82665D18 u   tyre forces
+        82669840  d
+        8266AA18  K -> 826698B0, 82666B38, 826617E0 K x4, 8265F948 K  integration / write-back
+```
+
 **235 functions** run in the substeps (`~/fm2-round-state/stepfns.txt`), **154 kept** (round 75). The other 81: not
 lifted 44, differ 33 (memory 25, big 3, stack 3, return 2), other 4. These are the core of the handling model.
 
