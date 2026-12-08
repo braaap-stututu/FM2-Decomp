@@ -6,6 +6,24 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 
 ## Start here (next session)
 
+**Since 8 Dec the work is physics/handling only (the user: "extract the physics/handling model"; rendering may
+break).** The model as far as known is in [physics-model.md](physics-model.md): the car rigid body's fields, the
+substep's order (call trace) and call tree, the suspension force (82665D18), the tyre force candidate (826660C8).
+State on 8 Dec (16:30): **round 78 is the good set** (`out/lift-kept78`, `~/fm2-round-state/kept78.txt`): 10,623 kept,
+**physics tree 638 of 1,380** (roots now include `CCarDynamics`), **core substep 157 of 235** (`stepfns.txt`). Lift set
+`out/lift-all40` (16,580), LiftInfo `out/lift-info20` (Ghidra with the vector call overrides and the patched decompiler:
+below). Physics-only rounds: `PHYS_ONLY=1 KEEP_BASE=<last good kept list> ALL=out/lift-allNN TAG=NN
+INFO=out/lift-info20 tools/decomp/deck/round2.sh` (race routes only; keeps the base plus the physics tree).
+Gates for physics: racestart, racefreeze, racefps (retried once), `handgate.sh` (the handling gate: sorted per-car
+speed profile against 8 plain runs' band), ab. Screenshot gates don't decide.
+Ghidra changes on 8 Dec (all needed to reproduce LiftInfo 20): the calling conventions for vector arguments
+(`tools/decomp/ghidra/vec_conventions.py` into `ppc_64_32.cspec`, original kept as `.orig`), the vector call overrides
+(`callsites.py --vectors`, applied), and the **decompiler patched** so float `+`/`*` aren't printed as associative
+(`tools/decomp/ghidra/patches/float-assoc.patch`, built with `make ghidra_opt` and copied over
+`os/linux_x86_64/decompile`; the original is `decompile.orig`). Project backups: `~/fm2-ghidra/FM2-before-*`.
+
+Earlier state (6 Dec):
+
 State on 6 Dec (21:00): **8,574 kept (round 70), physics tree 331 of 1,094 kept (30%; 40% of those that ran)**,
 `out/lift` = `out/lift-kept70`, every gate right, `ab.sh` kept 113.4 against plain 113.4. Lifted: `out/lift-all34`
 (16,421); LiftInfo `out/lift-info16` (Ghidra with the red-zone sinc; project before it `~/fm2-ghidra/FM2-before-redzone`).
