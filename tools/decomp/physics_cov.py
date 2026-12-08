@@ -5,7 +5,7 @@ behind those shared functions. Physics is the first priority of this decomp (the
 """
 import collections, json, os, re, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CLASSES = r'(CPhysicsWorld|CTireModel|CCar|CBaseCarModel|CCarModel|CBrakePartModel|CPhysics|CForzaPhysics|CSpringDamper|RacingAI::CAICar)::'
+CLASSES = r'(CCarDynamics|CCarPartCollObj|CPhysicsWorld|CTireModel|CCar|CBaseCarModel|CCarModel|CBrakePartModel|CPhysics|CForzaPhysics|CSpringDamper|RacingAI::CAICar)::'
 s = json.load(open(os.path.join(ROOT, 'out', 'decomp', 'symbols.json')))
 x = json.load(open(os.path.join(ROOT, 'out', 'decomp', 'xrefs.json')))
 kept = set(open(sys.argv[1]).read().split())
