@@ -147,37 +147,31 @@ times), `List_UpgradeDriveline` (`MomentInertia`), `List_UpgradeBrakes`, `List_U
 `List_UpgradeTireCompound`, `List_UpgradeTireWidth`, `List_UpgradeRimSize`. car+0xC6C = 802.1 (the engine's top
 speed in rad/s, 7,660 rpm?).
 
-**The body aerodynamics: `8265EDB8`** (17 KB, lifted 9 Dec with the new call overrides) reads the body's orientation,
-velocity and mass, each wheel's +0x284, and the **aero block at car+0x1030..+0x1120**, which matches the car's
-`Data_Car` body aero (S4):
+**The aerodynamics: `8265EDB8`** (17 KB, lifted 9 Dec with the new call overrides) reads the body's orientation,
+velocity and mass, each wheel's +0x284, and the **aero block at car+0x1030..+0x1120**: the body's and both wings'
+drag and downforce coefficients. **The gamedb values are kilograms of force at 150 mph** (the McLaren's body downforce
+150 + 150, front wing 90 and rear wing 210 add up to its `TotalDownforce@150mph-kg` 600), and each coefficient is
 
-| Field | S4 | gamedb `Data_Car` |
+    coefficient = value x g / (100 x (150 mph)^2) = value x 9.80665 / (100 x 67.056^2) = value x 2.180948e-5
+
+so that the force is coefficient x v^2 (v in m/s) in the physics' force unit, 100 N (mass in 100 kg). Checked to 7
+digits on all 16 coefficients of the S4 (`wheeldump`) and the McLaren F1 GTR (`aerodump`, the `aerowing` route):
+
+| Field | Meaning | gamedb |
 |---|---|---|
-| +0x10B0 | 0.0043817 | `BodyAeroLongitudinalDrag` 200.909 |
-| +0x10B4 | 0.0109047 | `BodyAeroVerticalDrag` 500 |
-| +0x10B8 | 0.0064338 | `BodyAeroLateralDragFront` 295 |
-| +0x10BC | 0.0044709 | `BodyAeroLateralDragRear` 205 |
-| +0x10C8, +0x10EC, +0x111C | 0.7071 | cos `BodyAeroAngleZeroDownforce` (45 deg) |
-| +0x10CC | 0.6810 | `BodyAeroWIForceScale` 0.681 (wind instability) |
-| +0x10D8 / +0x1108 | 1.0697 / -1.5393 | the front / rear axle from the CG (where the front/rear downforce acts) |
+| +0x10B0 / +0x10B4 | body drag, longitudinal / vertical | `Data_Car.BodyAeroLongitudinalDrag` / `BodyAeroVerticalDrag` |
+| +0x10B8 / +0x10BC | body drag, lateral front / rear | `BodyAeroLateralDragFront` / `Rear` |
+| **+0x10C0 / +0x10C4** | **body downforce front / rear** | `BodyAeroForwardDownforceFront` / `Rear` |
+| +0x10C8, +0x10EC, +0x111C | cos 45 deg | `BodyAeroAngleZeroDownforce` / the wings' `AngleZeroDownforce` |
+| +0x10CC | wind instability scale (as is) | `BodyAeroWIForceScale` |
+| +0x10D8 / +0x1108 | where the front / rear forces act: the axles from the CG | |
+| +0x10E0 / +0x10E4 / **+0x10E8** | front aero part: drag / lateral drag / **downforce** | `List_AeroPhysics` (front bumper's `AeroPhysicsID`): `Drag0..Drag1`, `LateralDrag`, `Downforce0..Downforce1` at the tune slider |
+| +0x1110 / +0x1114 / **+0x1118** | rear wing: drag / lateral drag / **downforce** | the rear wing's `List_AeroPhysics` row, the same way |
+| +0x106C / +0x1070 | changing (86 -> 85.7, 48 -> 47.7 at 81 m/s): the current aero forces? | |
 
-**Each drag coefficient = the gamedb value / (CurbWeight x 2987.1)** (exactly, all four: per unit mass, like the
-suspension; 2987.1 a unit conversion not yet explained). The S4 has no wing (its `List_AeroPhysics` rows 1 and 5 are
-zeros) and no body downforce (`BodyAeroForwardDownforceFront/Rear` 0), so the downforce fields read 0 here; a winged
-car fills them: the `aerowing` route's McLaren F1 GTR '97 (Data_Car 501, CurbWeight 11.0, 81 m/s in the dump):
-
-| Field | x (mass x 2987.1) | Data_Car (501) |
-|---|---|---|
-| +0x10B0 / +0x10B4 / +0x10B8 / +0x10BC drag (long., vert., lat. F, lat. R) | 145.8 / 358.3 / 143.3 / 215.0 | 203.4 / 500 / 200 / 300 |
-| **+0x10C0 / +0x10C4 body downforce front / rear** | 107.5 / 107.5 | `BodyAeroForwardDownforceFront/Rear` 150 / 150 |
-| +0x10CC | 0.2123 | `BodyAeroWIForceScale` 0.2123 |
-| +0x10D8 / +0x1108 | 1.627 / -1.085 | its axle positions from the CG |
-| +0x10E0, +0x10E4, +0x10E8 / +0x1110, +0x1114, +0x1118 | 15.6, 32.3, 64.5 / 78.1, 75.2, 150.5 | (the wing's downforce curve? open) |
-| +0x106C / +0x1070 (changing) | 86.4 -> 85.7 / 48.1 -> 47.7 | (the current aero forces? open) |
-
-The McLaren's drag and body downforce carry one more factor, **0.7166** on all six (the S4's is 1.0): a per-car scale
-on top of `GameDragScale` (1.0 on both) — the race car's parts' `DragScale`, or its class: open.
-
+The wing values are the rows interpolated at `DefaultTuneSlider` 0.5 (race-now cars are untuned): (Drag0 + Drag1) /
+2, (Downforce0 + Downforce1) / 2. The S4 has no wings or body downforce (zeros). (A first reading on 9 Dec divided by
+the mass and saw a 0.7166 factor on the McLaren: that was 11.0 / 15.35, the two cars' masses; there is no mass in it.)
 
 ## Data the model reads (code, 7 Dec)
 
