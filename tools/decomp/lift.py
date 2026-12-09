@@ -1731,7 +1731,11 @@ SELF_POINTER = re.compile(r'\b(\w+)\[0\]\s*=\s*(?:\([^()]*\)\s*)?\1\s*;')
 
 HARMLESS = re.compile(r'replaced with injection: fm2_saverest|Removing unreachable block|Switch is manually overridden'
                       r'|overlap smaller symbols|Treating indirect jump as call|Could not recover jumptable'
-                      r'|Unknown calling convention')
+                      r'|Unknown calling convention'
+                      # Ghidra re-ran its analysis to keep stores to stack variables an alias might read (8 Dec: 57
+                      # functions, 3 in the physics substep: 8265DC68 wheel geometry, 8265EDB8, 8265F...); the C is
+                      # whole, and the checks judge it
+                      r'|Restarted to delay deadcode elimination')
 
 
 def sanitize(name):
