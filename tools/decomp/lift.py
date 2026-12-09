@@ -830,6 +830,20 @@ class Lifter:
     def assign(self, n, statement):
         """(code, T) of an assignment"""
         lv = n.lvalue
+        if (WIDE_VIEW and statement and n.op == '=' and isinstance(lv, c_ast.ID) and isinstance(n.rvalue, c_ast.ID)
+                and n.rvalue.name.startswith('_') and n.rvalue.name not in self.vars
+                and self.assign_count.get(lv.name) == 1 and lv.name in self.vars and self.vars[lv.name][1] == 'host'
+                and self.vars[lv.name][0].kind == 'vec'):
+            # auVar20 = _local_120, the only assignment of a vector Ghidra reads from a wide view (8265DC68, the
+            # wheel geometry): Ghidra prints the read before the stores into local_120 that the original makes first
+            # (its lvx comes after them), so the variable reads that memory where it's used instead of a copy here
+            e = self.ex(n.rvalue)
+            if e[0] == 'mem':
+                m = re.fullmatch(r'uint32_t\(sp \+ (-?\d+)\)', e[1])
+                if m:
+                    self.vars[lv.name] = (e[2], 'guest', int(m.group(1)))
+                    return '(void)0', VEC
+        lv = n.lvalue
         if (isinstance(lv, c_ast.ID) and lv.name.startswith('_') and n.op == '=' and lv.name[1:] in self.vars
                 and self.vars[lv.name[1:]][1] == 'guest'):
             # Ghidra's _uStack00000020 = (longlong)x: a store wider than the variable it declared there (a varargs
@@ -1446,10 +1460,12 @@ class Lifter:
         class Assigned(c_ast.NodeVisitor):
             def __init__(s):
                 s.names = set()
+                s.count = {}
 
             def visit_Assignment(s, a):
                 if isinstance(a.lvalue, c_ast.ID):
                     s.names.add(a.lvalue.name)
+                    s.count[a.lvalue.name] = s.count.get(a.lvalue.name, 0) + 1
                 s.generic_visit(a)
 
             def visit_UnaryOp(s, u):
@@ -1458,6 +1474,7 @@ class Lifter:
                 s.generic_visit(u)
         assigned = Assigned()
         assigned.visit(fn.body)
+        self.assign_count = assigned.count
 
         head = []
         for p in (decl.args.params if decl.args else []):
