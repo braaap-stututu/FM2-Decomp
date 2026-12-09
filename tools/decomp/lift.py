@@ -2125,6 +2125,10 @@ def main(argv):
                 raise Reject('breaks a kept build (KEPT_BAD)')
             if f['addr'] in vresult:
                 raise Reject('vector result')
+            if any('%08X' % c in vresult for c in calls.get(addr, ())):
+                # its callee returns a vector (in v1...), which Ghidra's C doesn't see: the caller's C uses what it
+                # passed in instead (82572AF8 stored its own v1 after 825370F0, 9 Dec: always wrong). 7 lifted, 0 kept
+                raise Reject('calls a function with a vector result')
             c = f['c']
             if SELF_POINTER.search(c):
                 raise Reject('Ghidra stores a string buffer pointer into the buffer')
