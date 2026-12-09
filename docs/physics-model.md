@@ -133,6 +133,24 @@ S4's are 0.333 / 0.667. Ride frequencies 2.17 and 2.12 Hz: the rows were designe
 | [0xA5] +0x294, [0xA6] +0x298 | +/-0.40 +/-0.59, +/-0.30 | mirrored left/right: **anti-roll bar** terms (82665D18 adds them to the spring force) |
 | [0xA8] +0x2A0 | 44 48 36 33 | **the spring force** (written by 82665D18) |
 
+### Other per-car tables (gamedb, keyed by the car's Ordinal; checked against the S4, 9 Dec)
+
+`List_UpgradeWeight` (`Mass` 1534.98 kg: `CurbWeight` 15.35 is it / 100, so the physics mass unit is 100 kg;
+`CMHeight` 0.3, `CMBackFront` 0.59 = the measured front weight, `CMLeftRight` 0.5, then 2.0328 / 0.9453 / 4.7072: not
+the body inertia / mass, 1.92 / 2.19 / 0.42, directly), `List_UpgradeTransmission` (`FinalDriveRatio` 4.111, gears
+reverse -3.455, 1st **3.5 = car+0xC74**, 1.889, 1.231, 0.967, 0.806, 0.684; `MomentInertia`, `GearShiftTime`),
+`List_UpgradeDifferential` (front/rear/centre limited-slip torques), `List_UpgradeClutch` (`ClutchMaxTorque`, in/out
+times), `List_UpgradeDriveline` (`MomentInertia`), `List_UpgradeBrakes`, `List_UpgradeEngine*` (torque/inertia scales,
+`RedlineRPM`), `List_UpgradeSpringDamper` / `List_UpgradeAntiSway` (-> `List_SpringDamperPhysics` rows),
+`List_UpgradeFrontBumper` / `RearWing` (-> `List_AeroPhysics`: `Drag0`, `Downforce0`, `Drag1`, `Downforce1`,
+`AngleZeroDownforce`, `LateralDrag`), `List_UpgradeRearBumper` (`BodyAeroForwardDownforceFront/Rear`),
+`List_UpgradeTireCompound`, `List_UpgradeTireWidth`, `List_UpgradeRimSize`. car+0xC6C = 802.1 (the engine's top
+speed in rad/s, 7,660 rpm?).
+
+`8265EDB8` (17 KB, lifted 9 Dec with the new call overrides) reads the body's orientation, velocity and mass, a block
+at car+0x1030..+0x1120 (ones that drift to 0.995, axle positions 1.07 / -1.539, cos 45 deg, small coefficients
+0.0044 0.0109 0.0064 0.0045) and each wheel's +0x284: aerodynamics or the body's ground effects (open).
+
 ## Data the model reads (code, 7 Dec)
 
 `gamedb.slt` tables are loaded into the car data struct by 28 loaders (`tools/decomp/physfields.py` ->
