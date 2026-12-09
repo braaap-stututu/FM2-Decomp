@@ -830,17 +830,23 @@ class Lifter:
     def assign(self, n, statement):
         """(code, T) of an assignment"""
         lv = n.lvalue
+        if isinstance(lv, c_ast.ID) and lv.name in getattr(self, 'aliased', {}):
+            self.vars[lv.name] = self.aliased.pop(lv.name)  # assigned again: an ordinary variable from here
         if (WIDE_VIEW and statement and n.op == '=' and isinstance(lv, c_ast.ID) and isinstance(n.rvalue, c_ast.ID)
                 and n.rvalue.name.startswith('_') and n.rvalue.name not in self.vars
-                and self.assign_count.get(lv.name) == 1 and lv.name in self.vars and self.vars[lv.name][1] == 'host'
-                and self.vars[lv.name][0].kind == 'vec'):
-            # auVar20 = _local_120, the only assignment of a vector Ghidra reads from a wide view (8265DC68, the
+                and lv.name in self.vars and self.vars[lv.name][1] == 'host'
+                and (self.vars[lv.name][0].kind == 'vec' or is_vec16(self.vars[lv.name][0]))):
+            # auVar20 = _local_120, a vector Ghidra reads from a wide view (8265DC68, the
             # wheel geometry): Ghidra prints the read before the stores into local_120 that the original makes first
             # (its lvx comes after them), so the variable reads that memory where it's used instead of a copy here
             e = self.ex(n.rvalue)
             if e[0] == 'mem':
                 m = re.fullmatch(r'uint32_t\(sp \+ (-?\d+)\)', e[1])
                 if m:
+                    # (until its next assignment: Ghidra reuses the variable, 19 assignments in 8265DC68)
+                    if not hasattr(self, 'aliased'):
+                        self.aliased = {}
+                    self.aliased[lv.name] = self.vars[lv.name]
                     self.vars[lv.name] = (e[2], 'guest', int(m.group(1)))
                     return '(void)0', VEC
         lv = n.lvalue
