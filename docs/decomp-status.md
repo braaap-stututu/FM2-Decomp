@@ -9,10 +9,14 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 **Since 8 Dec the work is physics/handling only (the user: "extract the physics/handling model"; rendering may
 break).** The model as far as known is in [physics-model.md](physics-model.md): the car rigid body's fields, the
 substep's order (call trace) and call tree, the suspension force (82665D18), the tyre force candidate (826660C8).
-State on 8 Dec (16:30): **round 78 is the good set** (`out/lift-kept78`, `~/fm2-round-state/kept78.txt`): 10,623 kept,
-**physics tree 638 of 1,380** (roots now include `CCarDynamics`), **core substep 157 of 235** (`stepfns.txt`). Lift set
-`out/lift-all40` (16,580), LiftInfo `out/lift-info20` (Ghidra with the vector call overrides and the patched decompiler:
-below). Physics-only rounds: `PHYS_ONLY=1 KEEP_BASE=<last good kept list> ALL=out/lift-allNN TAG=NN
+State on 9 Dec (09:00): **round 84 is the good set** (`out/lift-kept84`, `~/fm2-round-state/kept84.txt`): 4,279 kept
+(the 8-9 Dec argument fixes changed ~8,600 bodies and physics-only rounds recheck only physics, so the rest dropped
+out), **physics tree 662 of 1,380**, **core substep 167 of 235** (`stepfns.txt`; 202 lifted). Lift set
+`out/lift-all44`, LiftInfo `out/lift-info20`. Lifter changes of 8-9 Dec (each in `lift.py` with its example): stack
+locals never assigned read from guest memory, 128 branches, pieces of memory objects and of floats, `_local_N` wide
+views, 8-byte arguments passed whole (narrowed by Ghidra, passed on unchanged, or the low word of 8 bytes), callers of
+vector-result functions refused, Ghidra's "restarted" warning harmless.
+Physics-only rounds: `PHYS_ONLY=1 KEEP_BASE=<last good kept list> ALL=out/lift-allNN TAG=NN
 INFO=out/lift-info20 tools/decomp/deck/round2.sh` (race routes only; keeps the base plus the physics tree).
 Gates for physics: racestart, racefreeze, racefps (retried once), `handgate.sh` (the handling gate: sorted per-car
 speed profile against 8 plain runs' band), ab. Screenshot gates don't decide.
