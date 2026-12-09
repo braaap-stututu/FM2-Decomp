@@ -1133,7 +1133,17 @@ class Lifter:
                 code, t = '0x%08Xu' % v[1], U32
             else:
                 code, t = self.rv(arg)
-                if NARROW_ARGS and isinstance(arg, c_ast.ID) and arg.name in self.wide and t.kind == 'int' and t.size == 4:
+                pm = (re.fullmatch(r'_(\d+)_4_', arg.field.name) if NARROW_ARGS and isinstance(arg, c_ast.StructRef)
+                      and arg.type == '.' and t.kind == 'int' and t.size == 4 else None)
+                if pm and int(pm.group(1)) % 8 == 4:
+                    # local_70._4_4_ as an argument: the low word of 8 bytes in memory, which the original loads whole
+                    # (ld r3,112(r1): 82572AF8 passes a matrix's lanes in pairs to 825370F0, 8 Dec)
+                    e = self.ex(arg.name)
+                    if e[0] == 'mem':
+                        code, t = 'lift::Load<uint64_t>(base, uint32_t(%s + %d))' % (e[1], int(pm.group(1)) - 4), T('int', 8, False)
+                if pm and t.size == 8:
+                    pass
+                elif NARROW_ARGS and isinstance(arg, c_ast.ID) and arg.name in self.wide and t.kind == 'int' and t.size == 4:
                     # a parameter passed on unchanged: the original passes the whole register (mr keeps 64 bits;
                     # a narrowing would be an extsw/clrldi, which Ghidra shows as a cast). 821E79B8 passed six
                     # registers of two floats each on to 821E7498 sign-extended from their low halves (8 Dec)
