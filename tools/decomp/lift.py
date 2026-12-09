@@ -1133,7 +1133,12 @@ class Lifter:
                 code, t = '0x%08Xu' % v[1], U32
             else:
                 code, t = self.rv(arg)
-                if NARROW_ARGS and isinstance(arg, c_ast.Cast) and t.kind == 'int' and t.size == 4:
+                if NARROW_ARGS and isinstance(arg, c_ast.ID) and arg.name in self.wide and t.kind == 'int' and t.size == 4:
+                    # a parameter passed on unchanged: the original passes the whole register (mr keeps 64 bits;
+                    # a narrowing would be an extsw/clrldi, which Ghidra shows as a cast). 821E79B8 passed six
+                    # registers of two floats each on to 821E7498 sign-extended from their low halves (8 Dec)
+                    code, t = self.wide[arg.name], T('int', 8, False)
+                elif NARROW_ARGS and isinstance(arg, c_ast.Cast) and t.kind == 'int' and t.size == 4:
                     # (int)*param_r4 of an 8-byte value: Ghidra narrows it to the callee's int parameter, but the
                     # original passes the whole register (ld r5,0(r31): 82572AF8 passes a matrix as six 64-bit
                     # registers of two floats each to 821E79B8, which got their low halves only, 8 Dec)
