@@ -180,6 +180,15 @@ the static call tree below (status on 8 Dec: K kept, d differs, n not lifted, u 
         8266AA18  K -> 826698B0, 82666B38, 826617E0 K x4, 8265F948 K  integration / write-back
 ```
 
+### The car-wide part: 82668280 (kept)
+
+`82668280(car, ..., f1 = the substep's time step)`: unless the byte `car+0x3A1C` is set, `82663170` and `8265D270`;
+then `8265D340`, `826633D0`; then a loop over the four wheels (from `car+0x11EC`) that normalises the car's velocity
+(+0x50) with the hardware's reciprocal square root estimate (`vrsqrtefp`: the lifted code reproduces the estimate, the
+function is kept). `82663170` (kept) is a state machine on a value from the `ICarDynamics` virtual at slot 0x414 (the
+one the engine torque `8265F948` calls): below a threshold, with two flags clear, it sets `car[0x194]` and fires an
+event through `82674DE0` (a stall / launch? control logic rather than force).
+
 ### The suspension force: 82665D18 (code, 8 Dec)
 
 `82665D18(car r3, float force[4] r4, float torque[4] r5, wheel r6, r7, v127)`, once per wheel per substep:
