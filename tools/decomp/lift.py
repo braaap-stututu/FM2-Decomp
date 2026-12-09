@@ -429,6 +429,7 @@ class Lifter:
                 self.globals[sanitize(g['name'])] = (int(m.group(1), 16), g)
         self.tmp = 0
         self.nblocks = 0
+        self.icall_n = 0  # indirect calls emitted so far (matched to the function's call sites in address order)
         self.calls = False
         self.addressed = set()
         self.wide = {}  # integer parameter never assigned -> its whole register as it came in
@@ -1139,8 +1140,13 @@ class Lifter:
             # come first in the call, in the registers of the function's vector call sites, ascending (8 Dec). Only
             # when its vector sites all use one set; a call with fewer arguments than that set has none.
             if len(self.vecsets) > 1:
-                raise Reject('indirect calls with different vector argument sets')
-            vs = sorted(next(iter(self.vecsets)))
+                # several sets: the n-th indirect call in the C is taken as the n-th call site by address (9 Dec:
+                # 8265DC68, the wheel geometry); a mismatch shows in the check
+                if not VEC_BY_ORDER or self.icall_n >= len(self.vecsites):
+                    raise Reject('indirect calls with different vector argument sets')
+                vs = sorted(self.vecsites[self.icall_n])
+            else:
+                vs = sorted(next(iter(self.vecsets)))
             exprs = n.args.exprs
             vecs = []
             if len(exprs) >= len(vs):
@@ -1150,6 +1156,8 @@ class Lifter:
                     vecs = []
             if vecs:
                 sig = ['vs%d:16' % (x + 32) if x < 32 else 'v%d:16' % x for x in vs] + [None] * (len(exprs) - len(vs))
+        if target[0] == 'fptr':
+            self.icall_n += 1
         stack_passed = set()
         for i, arg in enumerate(n.args.exprs if n.args else []):
             vp = re.fullmatch(r'(?:vs(\d+)|v(\d+)):16', sig[i]) if sig and i < len(sig) and sig[i] else None
@@ -1618,6 +1626,8 @@ UNSET_STACK = os.environ.get('LIFT_UNSET_STACK') != '0'
 NARROW_ARGS = os.environ.get('LIFT_NARROW_ARGS') != '0'
 # LIFT_WIDE_VIEW (default on, 8 Dec): _local_N, a 16-byte view of a shorter stack array, is those 16 bytes in memory
 WIDE_VIEW = os.environ.get('LIFT_WIDE_VIEW') != '0'
+# LIFT_VEC_BY_ORDER (default on, 9 Dec): a function with indirect calls of different vector sets matches them by order
+VEC_BY_ORDER = os.environ.get('LIFT_VEC_BY_ORDER') != '0'
 VIRTUALS = set()
 CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
 
@@ -2082,6 +2092,7 @@ def main(argv):
     # functions whose every indirect call has a call-site signature override (callsites.txt, applied in Ghidra)
     overridden = set()
     vecsets = collections.defaultdict(set)  # function -> the vector register sets of its indirect calls (8 Dec)
+    vecsites = {}  # function -> each indirect call site's vector registers, in address order (9 Dec)
     cs_path = os.path.join(ROOT, 'out', 'decomp', 'callsites.txt')
     if os.path.exists(cs_path):
         sites = collections.defaultdict(set)
@@ -2089,11 +2100,16 @@ def main(argv):
             p = l.split()
             if len(p) >= 3:
                 sites[p[0]].add(int(p[1], 16))
+        site_regs = collections.defaultdict(dict)
         for l in open(cs_path):
             p = l.split()
             v = tuple(int(t[1:]) for t in p[2:] if t.startswith('v'))
             if v:
                 vecsets[p[0]].add(v)
+            if len(p) >= 3:
+                site_regs[p[0]][int(p[1], 16)] = v
+        for a, d in site_regs.items():
+            vecsites[a] = [d[k] for k in sorted(d)]
         for a, ss in sites.items():
             if a in symbols:
                 st, size = int(a, 16), symbols[a]['size']
@@ -2192,6 +2208,7 @@ def main(argv):
             lifter = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
             lifter.overridden = f['addr'] in overridden
             lifter.vecsets = vecsets.get(f['addr'], set())
+            lifter.vecsites = vecsites.get(f['addr'], [])
             lifter.fused = addr in fused
             lifter.fchains = fchains.get(addr, [])
             lifter.convs = convs.get(addr, (1, 1))
@@ -2200,7 +2217,7 @@ def main(argv):
             code = lifter.lift(fn[0])
             if lifter.i2f_mem and lifter.convs[0] and lifter.i2f_other >= lifter.convs[0]:
                 again = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
-                for k_ in ('overridden', 'vecsets', 'fused', 'fchains', 'convs', 'f1only', 'extended'):
+                for k_ in ('overridden', 'vecsets', 'vecsites', 'fused', 'fchains', 'convs', 'f1only', 'extended'):
                     setattr(again, k_, getattr(lifter, k_))
                 again.reinterp_mem = True
                 code, lifter = again.lift(fn[0]), again
