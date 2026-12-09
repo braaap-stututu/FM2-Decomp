@@ -147,9 +147,26 @@ times), `List_UpgradeDriveline` (`MomentInertia`), `List_UpgradeBrakes`, `List_U
 `List_UpgradeTireCompound`, `List_UpgradeTireWidth`, `List_UpgradeRimSize`. car+0xC6C = 802.1 (the engine's top
 speed in rad/s, 7,660 rpm?).
 
-`8265EDB8` (17 KB, lifted 9 Dec with the new call overrides) reads the body's orientation, velocity and mass, a block
-at car+0x1030..+0x1120 (ones that drift to 0.995, axle positions 1.07 / -1.539, cos 45 deg, small coefficients
-0.0044 0.0109 0.0064 0.0045) and each wheel's +0x284: aerodynamics or the body's ground effects (open).
+**The body aerodynamics: `8265EDB8`** (17 KB, lifted 9 Dec with the new call overrides) reads the body's orientation,
+velocity and mass, each wheel's +0x284, and the **aero block at car+0x1030..+0x1120**, which matches the car's
+`Data_Car` body aero (S4):
+
+| Field | S4 | gamedb `Data_Car` |
+|---|---|---|
+| +0x10B0 | 0.0043817 | `BodyAeroLongitudinalDrag` 200.909 |
+| +0x10B4 | 0.0109047 | `BodyAeroVerticalDrag` 500 |
+| +0x10B8 | 0.0064338 | `BodyAeroLateralDragFront` 295 |
+| +0x10BC | 0.0044709 | `BodyAeroLateralDragRear` 205 |
+| +0x10C8, +0x10EC, +0x111C | 0.7071 | cos `BodyAeroAngleZeroDownforce` (45 deg) |
+| +0x10CC | 0.6810 | `BodyAeroWIForceScale` 0.681 (wind instability) |
+| +0x10D8 / +0x1108 | 1.0697 / -1.5393 | the front / rear axle from the CG (where the front/rear downforce acts) |
+
+**Each drag coefficient = the gamedb value / (CurbWeight x 2987.1)** (exactly, all four: per unit mass, like the
+suspension; 2987.1 a unit conversion not yet explained). The S4 has no wing (its `List_AeroPhysics` rows 1 and 5 are
+zeros) and no body downforce (`BodyAeroForwardDownforceFront/Rear` 0), so the downforce fields read 0 here; a winged
+car (the `aerowing` route's McLaren) would fill them. +0x1030..+0x1040 (1.0 drifting to 0.995) and +0x1070 (16.55,
+changing): open.
+
 
 ## Data the model reads (code, 7 Dec)
 
