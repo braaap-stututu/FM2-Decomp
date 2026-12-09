@@ -621,7 +621,7 @@ class Lifter:
                 raise Reject('expression StructRef')
             off, size = int(m.group(1)), int(m.group(2))
             e = self.ex(n.name)
-            if e[0] == 'mem' and size in (1, 2, 4, 8) and (e[2].kind in ('array', 'struct', 'opaque') or not e[2].scalar()
+            if e[0] == 'mem' and size in (1, 2, 4, 8) and (e[2].kind in ('array', 'struct', 'opaque', 'float') or not e[2].scalar()
                                                             or off + size > e[2].bytes()):
                 # a piece of something in memory (s__UUUelement_82119984._0_4_: a global Ghidra typed as a 1-byte char
                 # of a string, read as a float, 4 bytes, by 826660C8, the tyre force candidate, 8 Dec): those bytes at
@@ -632,6 +632,9 @@ class Lifter:
             if t.kind == 'vec' and size in (1, 2, 4, 8) and off + size <= 16:
                 rt = T('int', size, False, raw=True)  # bits of a vector (a float assigned from them takes the bits)
                 return ('r', '%s(%s >> %d)' % (rt.cpp(), code, 8 * (16 - off - size)), rt)
+            if t.kind == 'float' and size in (1, 2, 4) and off + size <= t.size:
+                # a piece of a float (local_e0._0_4_ of a double: 826635B8, 8242F278, 8 Dec): its bits
+                code, t = 'std::bit_cast<uint%d_t>(%s(%s))' % (8 * t.size, t.cpp(), code), T('int', t.size, False)
             if t.kind not in ('int', 'ptr') or size not in (1, 2, 4) or off + size > t.bytes():
                 raise Reject('piece of ' + t.kind)
             rt = T('int', size, False)
@@ -866,6 +869,20 @@ class Lifter:
             if n.op != '=' or size not in (1, 2, 4, 8) or off + size > whole:
                 raise Reject('assignment to a piece')
             mem = vv[0] == 'mem'
+            if not mem and vv[0] == 'var' and vv[2].kind == 'float' and n.op == '=' and size in (1, 2, 4) and off + size <= vv[2].size:
+                # a piece of a float variable assigned (local_e0._0_4_ = x of a double): its bits with that piece
+                # replaced (826635B8, 8 Dec)
+                rc, rt = self.rv(n.rvalue)
+                u = 'uint%d_t' % (8 * size)
+                bits = ('std::bit_cast<%s>(%s(%s))' % (u, rt.cpp(), rc) if rt.kind == 'float' and rt.size == size
+                        else '%s(%s)' % (u, rc) if rt.kind in ('int', 'ptr', 'bool') else None)
+                if bits is None:
+                    raise Reject('piece from ' + rt.kind)
+                W = 'uint%d_t' % (8 * vv[2].size)
+                sh = 8 * (vv[2].size - off - size)
+                mask = ((1 << (8 * size)) - 1) << sh
+                return '(%s = std::bit_cast<%s>(%s((std::bit_cast<%s>(%s) & ~%s(0x%xull)) | (%s(%s) << %d))))' % (
+                    vv[1], vv[2].cpp(), W, W, vv[1], W, mask, W, bits, sh), vv[2]
             if not mem and (vv[0] != 'var' or vv[2].kind not in ('vec', 'int')):
                 raise Reject('assignment to a piece')
             rc, rt = self.rv(n.rvalue)
