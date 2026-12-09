@@ -501,6 +501,12 @@ class Lifter:
             return ('r', '%s(%su)' % (t.cpp(), hex(val)), t)
         if isinstance(n, c_ast.ID):
             name = n.name
+            if (WIDE_VIEW and name.startswith('_') and name not in self.vars and name[1:] in self.vars
+                    and self.vars[name[1:]][1] == 'guest' and self.vars[name[1:]][0].kind == 'array'
+                    and self.vars[name[1:]][0].bytes() < 16):
+                # _local_120: Ghidra's 16-byte view of the 8-byte stack array local_120 (a vector read from or
+                # stored to its address: 8265DC68, the wheel geometry, 82573630; 8 Dec): those 16 bytes in memory
+                return ('mem', 'uint32_t(sp + %d)' % self.vars[name[1:]][2], T('array', 16, to=T('int', 1, False), n=16))
             if name in self.vars:
                 t, where, off = self.vars[name]
                 if where == 'reg':
@@ -825,6 +831,15 @@ class Lifter:
             # Ghidra's _uStack00000020 = (longlong)x: a store wider than the variable it declared there (a varargs
             # spill, 821E0368): the value's own size, at the variable's stack slot
             addr = self.ex(c_ast.ID(lv.name[1:]))[1]
+            if WIDE_VIEW and statement:
+                try:
+                    vc, vt = self.vrv(n.rvalue)
+                except Reject:
+                    vt = None
+                if vt is not None and (vt.kind == 'vec' or is_vec16(vt)):
+                    # _local_120 = a vector: 16 bytes at the variable's slot (8265DC68, 8266AEB8, 8 Dec)
+                    self.vmx = True
+                    return 'lift::StoreV(base, %s, %s)' % (addr, self.as_vec(vc, vt)), VEC
             rc, rt = self.rv(n.rvalue)
             if not rt.scalar() or rt.kind == 'bool' or rt.size not in (1, 2, 4, 8):
                 raise Reject('wide store of ' + rt.kind)
@@ -1584,6 +1599,8 @@ UNDO_ALL = os.environ.get('LIFT_UNDO_ALL') != '0'
 UNSET_STACK = os.environ.get('LIFT_UNSET_STACK') != '0'
 # LIFT_NARROW_ARGS (default on, 8 Dec): an argument Ghidra casts from 8 bytes to 4 is passed whole
 NARROW_ARGS = os.environ.get('LIFT_NARROW_ARGS') != '0'
+# LIFT_WIDE_VIEW (default on, 8 Dec): _local_N, a 16-byte view of a shorter stack array, is those 16 bytes in memory
+WIDE_VIEW = os.environ.get('LIFT_WIDE_VIEW') != '0'
 VIRTUALS = set()
 CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
 
