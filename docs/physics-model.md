@@ -25,7 +25,8 @@ mass and multiplied by the car's `CurbWeight` (units of 100 kg) into the wheel's
 100 kg, so forces in 100 N.
 
 Verified so far (8 Dec, round 82): **164 of the substep's 235 functions** are lifted code that agreed with the
-original on every checked call and are kept in the build (suspension force, tyre force, integration, setup among them).
+original on every checked call and are kept in the build: the tyre force, the integration and the setup among them;
+not yet the suspension force (`82665D18`: differs on 1.8% of calls) or the ground contact (`82665208`: on nearly all).
 
 ## Classes
 
