@@ -5,6 +5,28 @@ collects what the decomp has established about it: the objects, their fields, wh
 of the step. Addresses are TU4. "Seen" means read from a running race (`tools/decomp/deck/handtrace.py`);
 "code" means read from the lifted/decompiled functions. Coverage counts: `tools/decomp/physics_cov.py`.
 
+## The model in one page (9 Dec)
+
+Each car is a rigid body (`TRefCountedObject<CCarDynamics>`, vtable 82122370) on four wheels (structs inside it at
++0x11D0, 0x3C0 apart). The cars are stepped on the main game thread, inside the frame, **6 substeps per car per frame
+(360 Hz at 60 fps)**. A substep, top down (`82673CB0` the car step -> `8266B7C0` -> `8266B6D8`):
+1. setup (`8266A090`), then per wheel the **ground contact** (`82668870` -> `82665208`: a ray/triangle query into the
+   world's collision, the contact point, frame and ground triangle kept in the wheel);
+2. car-wide work (`82668280`/`82663170`: drivetrain? engine speed at +0x624 is read by `8265F948`, the engine torque);
+3. per wheel the **suspension force** (`82665D18`): spring = rate x compression, damper (bump/rebound), anti-roll bar
+   terms, bump stop, clamps; force along the suspension axis and its torque on the body; the result is the wheel load;
+4. per wheel the **tyre force** (`826660C8`): load and slip velocities in, a combined-slip (friction-circle) square
+   root, a longitudinal and a lateral force out, divided by the car's mass;
+5. **integration** (`8266AA18` -> `826617E0` x4, `8265F948`): the forces and torques into velocity, angular velocity,
+   position and orientation; wheel spin (rad/s).
+
+The data: `gamedb.slt` tables loaded by 28 loaders; the suspension rows (`List_SpringDamperPhysics`) are per unit of
+mass and multiplied by the car's `CurbWeight` (units of 100 kg) into the wheel's rates. Units: metres, seconds, mass in
+100 kg, so forces in 100 N.
+
+Verified so far (8 Dec, round 82): **164 of the substep's 235 functions** are lifted code that agreed with the
+original on every checked call and are kept in the build (suspension force, tyre force, integration, setup among them).
+
 ## Classes
 
 | Class | What | Named functions |
