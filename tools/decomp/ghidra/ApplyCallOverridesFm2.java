@@ -21,6 +21,7 @@ import ghidra.program.model.data.FunctionDefinitionDataType;
 import ghidra.program.model.data.ParameterDefinition;
 import ghidra.program.model.data.ParameterDefinitionImpl;
 import ghidra.program.model.data.Undefined4DataType;
+import ghidra.program.model.data.VoidDataType;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.pcode.HighFunctionDBUtil;
 
@@ -46,23 +47,30 @@ public class ApplyCallOverridesFm2 extends GhidraScript {
                     // not the program's own (fm2v_*: "Unknown calling convention name", 8 Dec)
                     FunctionDefinitionDataType sig = new FunctionDefinitionDataType(CategoryPath.ROOT, "fm2_call_" + f[1],
                         currentProgram.getDataTypeManager());
-                    ParameterDefinition[] params = new ParameterDefinition[f.length - 2];
+                    // ret=f / ret=r / ret=v (callrets.py, 9 Dec): the callee's return; without it undefined4 (r3), which
+                    // made Ghidra re-infer float-returning functions ending in a virtual call as returning an int
+                    String ret = "r";
+                    int nargs = 0;
+                    for (int i = 2; i < f.length; i++)
+                        if (f[i].startsWith("ret=")) ret = f[i].substring(4); else nargs++;
+                    ParameterDefinition[] params = new ParameterDefinition[nargs];
                     // vector arguments ("v0 v13", callsites.py --vectors) go first, as 16-byte values, under the
                     // convention made for that set of registers (vec_conventions.py: fm2v_0_13)
                     StringBuilder vconv = new StringBuilder();
                     int k = 0;
                     for (int i = 2; i < f.length; i++)
-                        if (f[i].startsWith("v")) {
+                        if (f[i].startsWith("v") && !f[i].startsWith("ret=")) {
                             vconv.append("_").append(f[i].substring(1));
                             params[k++] = new ParameterDefinitionImpl("param_" + f[i],
                                 new ArrayDataType(Undefined1DataType.dataType, 16, 1), null);
                         }
                     for (int i = 2; i < f.length; i++)
-                        if (!f[i].startsWith("v"))
+                        if (!f[i].startsWith("v") && !f[i].startsWith("ret="))
                             params[k++] = new ParameterDefinitionImpl("param_" + f[i],
                                 f[i].startsWith("f") ? DoubleDataType.dataType : Undefined4DataType.dataType, null);
                     sig.setArguments(params);
-                    sig.setReturnType(Undefined4DataType.dataType);
+                    sig.setReturnType(ret.equals("f") ? DoubleDataType.dataType
+                        : ret.equals("v") ? VoidDataType.dataType : Undefined4DataType.dataType);
                     sig.setCallingConvention(vconv.length() > 0 ? "fm2v" + vconv : convention);
                     HighFunctionDBUtil.writeOverride(fn, site, sig);
                     done++;
