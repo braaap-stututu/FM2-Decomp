@@ -107,7 +107,8 @@ front, 2-3 rear. The cars told apart by the mass `car+0xE0` = `Data_Car.CurbWeig
 | [0xEA] +0x3A8 | 1.07 | -1.539 | longitudinal (2.609 between axles; `Wheelbase-m` 2.707) |
 | [0xD0] +0x340 / [0xD1] +0x344 | 3.882 / 0 | 1.402 / 2.051 | (brake / drive?) |
 
-(The same rule holds on the RL: spring / static wheel mass equal on all four wheels, damping ratios 0.25 / 0.5; the
+(Checked exactly on a second car too, the McLaren F1 GTR (rows 1245/1246 x 11.0: springs 656.35 / 984.52, bump
+38 / 57, rebound 76 / 114, clamps 330, bump stop 1320 / 33). The same rule holds on the RL: spring / static wheel mass equal on all four wheels, damping ratios 0.25 / 0.5; the
 S4's are 0.333 / 0.667. Ride frequencies 2.17 and 2.12 Hz: the rows were designed per frequency and damping ratio.)
 
 ### The wheel's moving state (the same dump, 0.5 s apart, the S4 at 61.4 m/s)
