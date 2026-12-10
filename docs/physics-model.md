@@ -24,7 +24,7 @@ The data: `gamedb.slt` tables loaded by 28 loaders; the suspension rows (`List_S
 mass and multiplied by the car's `CurbWeight` (units of 100 kg) into the wheel's rates. Units: metres, seconds, mass in
 100 kg, so forces in 100 N.
 
-Verified so far (10 Dec, round 93): **171 of the substep's 235 functions** (211 lifted) are lifted code that agreed with the
+Verified so far (10 Dec, keep 95v): **178 of the substep's 235 functions** (211 lifted) are lifted code that agreed with the
 original on every checked call and are kept in the build: the tyre force, the integration and the setup among them;
 not yet the suspension force (`82665D18`: differs on 1.8% of calls) or the ground contact (`82665208`: on nearly all).
 

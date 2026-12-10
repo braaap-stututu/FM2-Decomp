@@ -9,8 +9,10 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 **Since 8 Dec the work is physics/handling only (the user: "extract the physics/handling model"; rendering may
 break).** The model as far as known is in [physics-model.md](physics-model.md): the car rigid body's fields, the
 substep's order (call trace) and call tree, the suspension force (82665D18), the tyre force candidate (826660C8).
-State on 10 Dec (04:00): **round 90 is the good set** (`out/lift-kept90`, `~/fm2-round-state/kept90.txt`): physics tree
-657 of 1,380, **core substep 169 of 235** (207 lifted). Lift set `out/lift-all49`, LiftInfo `out/lift-info22` (Ghidra
+State on 10 Dec (16:30): **keep 95v is the good set** (`out/lift-kept95v`, `~/fm2-round-state/kept95v.txt`): physics tree
+660 of 1,380, **core substep 178 of 235** (211 lifted). Since round 90: mangled names (`?$TRefCountedObject...`) renamed before
+parsing; bails in functions with vector inputs (`vec_ok`), and bails that put the vector registers back (`LIFT_DIRECT`
+bails + 8, `LiftVArgs`: v0-v13, v125-v127). Earlier: Lift set `out/lift-all49`, LiftInfo `out/lift-info22` (Ghidra
 with all 7,574 call overrides re-applied *with return types*: `tools/decomp/callrets.py`, project before it
 `~/fm2-ghidra/FM2-before-rets`). Changes of 9-10 Dec: callers of vector-result functions refused; `_local_N` wide views
 read/stored as 16 bytes, and a vector read from one aliases that memory until reassigned (Ghidra hoists the read);
