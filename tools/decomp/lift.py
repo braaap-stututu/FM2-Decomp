@@ -1651,8 +1651,23 @@ NARROW_ARGS = os.environ.get('LIFT_NARROW_ARGS') != '0'
 WIDE_VIEW = os.environ.get('LIFT_WIDE_VIEW') != '0'
 # LIFT_VEC_BY_ORDER (default on, 9 Dec): a function with indirect calls of different vector sets matches them by order
 VEC_BY_ORDER = os.environ.get('LIFT_VEC_BY_ORDER') != '0'
+# LIFT_VEC_BAIL (default on, 10 Dec): bails in functions with vector inputs when the vector registers are untouched
+VEC_BAIL = os.environ.get('LIFT_VEC_BAIL') != '0'
 VIRTUALS = set()
 CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
+
+
+def vec_ok(code, pre):
+    """a bail with vector inputs is safe when the vector registers are as at entry for the original's rerun: nothing
+    before the bail sets one, and no call before it can change a volatile one the function reads (10 Dec: 8 substep
+    functions were refused for any vector input)"""
+    if 'VGet(ctx.v' not in code:
+        return True
+    if not VEC_BAIL or 'VSet(ctx.v' in pre:
+        return False
+    ins = {int(n) for n in re.findall(r'VGet\(ctx\.v(\d+)\)', code)}
+    volatile = any(n < 14 or 32 <= n < 64 for n in ins)
+    return not (volatile and re.search(r'\bsub_[0-9A-F]{8}\(ctx, base\)|PPC_CALL_INDIRECT|__imp__', pre))
 
 
 def bail_unchecked(code, covered, nblocks, storeless=None):
@@ -1666,7 +1681,7 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
         marker = 'LIFT_BLOCK(%d);' % i
         k = body.find(marker)
         pre = FRAME_STORE.sub('frame(', body[:k])
-        if k >= 0 and EFFECT.search(pre) and storeless is not None and 'VGet(ctx.v' not in code:
+        if k >= 0 and EFFECT.search(pre) and storeless is not None and vec_ok(code, pre):
             # calls before it into functions that store nothing outside their own frame (storeless_functions), with
             # the registers they and the argument setup change put back before the original runs (LIFT_DIRECT's
             # bails == 2, lift.h): the original's run from the start then sees what the lifted one did
@@ -1708,7 +1723,7 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
         if k < 0 or EFFECT.search(pre):
             # what blocks the bail, for the tally (reasons.tsv; counted as 'not every branch ran'): the first effect
             # the rules above couldn't excuse
-            why = 'no marker' if k < 0 else 'vector registers' if 'VGet(ctx.v' in code else None
+            why = 'no marker' if k < 0 else 'vector registers' if not vec_ok(code, pre) else None
             if why is None:
                 rest = pre2 if storeless is not None else pre
                 if storeless is not None:
