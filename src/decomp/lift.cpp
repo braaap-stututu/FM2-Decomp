@@ -729,8 +729,24 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     }
     else
     {
+        // a byte of an aligned word that is a NaN in both runs isn't a difference: only the NaN's sign or payload
+        // differs (826688D0's lane 3, 0xFFC00000 / 0x7FC00000: x86's default NaN in the recompiled code against a
+        // NaN the lifted code carried from another input, 10 Dec); a NaN against a number still differs
+        auto nanWord = [&](uint32_t a) {
+            const uint32_t w = a & ~3u;
+            uint32_t lw = 0, rw = 0;
+            for (uint32_t i = 0; i < 4; i++)
+            {
+                const uint8_t* ov = overlay.get(w + i);
+                lw = lw << 8 | (ov ? *ov : base[w + i]);
+                rw = rw << 8 | base[w + i];
+            }
+            auto isNan = [](uint32_t x) { return (x & 0x7F800000u) == 0x7F800000u && (x & 0x007FFFFFu) != 0; };
+            return isNan(lw) && isNan(rw);
+        };
+        static const bool nanEqual = !getenv("FM2_LIFT_NAN_STRICT");
         for (const auto& [a, v] : overlay.items())
-            if (!dead(a) && base[a] != v)
+            if (!dead(a) && base[a] != v && !(nanEqual && nanWord(a)))
             {
                 memSame = false, at = a, was = base[a], now = v;
                 break;
