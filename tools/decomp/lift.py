@@ -536,6 +536,14 @@ class Lifter:
             raise Reject('unknown name ' + name)
         if isinstance(n, c_ast.Cast):
             t = type_of(n.to_type)
+            if (getattr(self, 'fround', False) and t.kind == 'float' and isinstance(n.expr, c_ast.Cast)
+                    and type_of(n.expr.to_type).kind == 'int' and type_of(n.expr.to_type).size == 8):
+                # (double)(longlong)x where the function does fctid then fcfid: fctid rounds as FPSCR says (to
+                # nearest), not toward zero as a C cast does; Ghidra prints both as (longlong). 8242D9F8 (sin)
+                # reduced its argument by trunc instead of round: 16% of its calls wrong (11 Dec)
+                xc, xt = self.rv(n.expr.expr)
+                if xt.kind == 'float':
+                    return ('r', '%s(std::nearbyint(double(%s)))' % (t.cpp(), xc), t)
             if t.kind == 'void':
                 keep, self.void_ok = getattr(self, 'void_ok', False), True
                 try:
@@ -1655,6 +1663,8 @@ VEC_BY_ORDER = os.environ.get('LIFT_VEC_BY_ORDER') != '0'
 VEC_BAIL = os.environ.get('LIFT_VEC_BAIL') != '0'
 # LIFT_VEC_SAVE (default on, 10 Dec): failing that, the bail saves and puts back v0-v13, v125-v127 (LiftVArgs)
 VEC_SAVE = os.environ.get('LIFT_VEC_SAVE') != '0'
+# LIFT_FROUND (default on, 11 Dec): (double)(longlong)x in a function with fctid+fcfid rounds to nearest
+FROUND = os.environ.get('LIFT_FROUND') != '0'
 VIRTUALS = set()
 CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
 
@@ -2085,6 +2095,7 @@ def main(argv):
     # the function isn't kept); --strict leaves out functions that reach them at all.
     calls, impure, setups, extended = {}, set(), {}, {}
     fused = set()  # functions with single-precision multiply-adds (Lifter.fused)
+    fround = set()  # functions with fctid then fcfid: a rounding to nearest (Lifter.fround)
     fchains = {}  # their fmuls/fmadds chains (float_chains)
     convs = {}  # (has fcfid, has fctiw/fctid) per function
     frame_only = set()  # functions that store only into their own frame (stores_outside_frame)
@@ -2115,6 +2126,8 @@ def main(argv):
                 # Ghidra's C is a reinterpretation, without fctiw/fctid a float-to-int one (82675618: stfs of a float
                 # through Ghidra's uint *, printed param_r3[3] = (uint)fVar1)
                 convs[a] = (len(re.findall(r'// fcfid', body)), len(re.findall(r'// fcti', body)))
+                if FROUND and re.search(r'// fctid (f\d+),f\d+\n(?:.*\n){0,4}?\s*// fcfid f\d+,\1\b', body):
+                    fround.add(a)
                 after = results_after_calls(body)
                 if 'f1' in after and 'r3' not in after:
                     f1only.add(a)
@@ -2271,6 +2284,7 @@ def main(argv):
             lifter.vecsets = vecsets.get(f['addr'], set())
             lifter.vecsites = vecsites.get(f['addr'], [])
             lifter.fused = addr in fused
+            lifter.fround = addr in fround
             lifter.fchains = fchains.get(addr, [])
             lifter.convs = convs.get(addr, (1, 1))
             lifter.f1only = addr in f1only
@@ -2278,7 +2292,7 @@ def main(argv):
             code = lifter.lift(fn[0])
             if lifter.i2f_mem and lifter.convs[0] and lifter.i2f_other >= lifter.convs[0]:
                 again = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
-                for k_ in ('overridden', 'vecsets', 'vecsites', 'fused', 'fchains', 'convs', 'f1only', 'extended'):
+                for k_ in ('overridden', 'vecsets', 'vecsites', 'fround', 'fused', 'fchains', 'convs', 'f1only', 'extended'):
                     setattr(again, k_, getattr(lifter, k_))
                 again.reinterp_mem = True
                 code, lifter = again.lift(fn[0]), again
