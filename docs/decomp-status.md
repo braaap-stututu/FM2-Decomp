@@ -9,13 +9,16 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 **Since 8 Dec the work is physics/handling only (the user: "extract the physics/handling model"; rendering may
 break).** The model as far as known is in [physics-model.md](physics-model.md): the car rigid body's fields, the
 substep's order (call trace) and call tree, the suspension force (82665D18), the tyre force candidate (826660C8).
-State on 9 Dec (09:00): **round 84 is the good set** (`out/lift-kept84`, `~/fm2-round-state/kept84.txt`): 4,279 kept
-(the 8-9 Dec argument fixes changed ~8,600 bodies and physics-only rounds recheck only physics, so the rest dropped
-out), **physics tree 662 of 1,380**, **core substep 167 of 235** (`stepfns.txt`; 202 lifted). Lift set
-`out/lift-all44`, LiftInfo `out/lift-info20`. Lifter changes of 8-9 Dec (each in `lift.py` with its example): stack
-locals never assigned read from guest memory, 128 branches, pieces of memory objects and of floats, `_local_N` wide
-views, 8-byte arguments passed whole (narrowed by Ghidra, passed on unchanged, or the low word of 8 bytes), callers of
-vector-result functions refused, Ghidra's "restarted" warning harmless.
+State on 10 Dec (04:00): **round 90 is the good set** (`out/lift-kept90`, `~/fm2-round-state/kept90.txt`): physics tree
+657 of 1,380, **core substep 169 of 235** (207 lifted). Lift set `out/lift-all49`, LiftInfo `out/lift-info22` (Ghidra
+with all 7,574 call overrides re-applied *with return types*: `tools/decomp/callrets.py`, project before it
+`~/fm2-ghidra/FM2-before-rets`). Changes of 9-10 Dec: callers of vector-result functions refused; `_local_N` wide views
+read/stored as 16 bytes, and a vector read from one aliases that memory until reassigned (Ghidra hoists the read);
+pieces of floats; indirect calls of different vector sets matched to their sites in order; the overrides' return
+types (636 sites return a float: undeclared, Ghidra re-inferred float functions as int: the integration 8266AA18 broke);
+the check treats a NaN against a NaN in the same word as equal (`FM2_LIFT_NAN_STRICT=1` restores bytes);
+`ledger.py` `LEDGER_FORGET=<addresses>` drops their archived evidence. `FM2_LIFT_TRACE=<addr>` (lift.cpp) logs every
+byte a failing check compared and the original's stores: how 826688D0's NaN lane was found.
 Physics-only rounds: `PHYS_ONLY=1 KEEP_BASE=<last good kept list> ALL=out/lift-allNN TAG=NN
 INFO=out/lift-info20 tools/decomp/deck/round2.sh` (race routes only; keeps the base plus the physics tree).
 Gates for physics: racestart, racefreeze, racefps (retried once), `handgate.sh` (the handling gate: sorted per-car
