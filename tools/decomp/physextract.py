@@ -4,8 +4,8 @@ whether it is verified (kept) or why not. Written under out/ (game code: never c
 
   python3 -I tools/decomp/physextract.py <stepfns.txt> <kept list> <lift set dir> <reasons.tsv> [out dir]
 
-Default out dir: out/physics-extract. Files are named NNN_ADDR.cpp in the substep's call order (calltrace.py's
-order of first call); index.md lists them with their status.
+Default out dir: out/physics-extract. Files are named NNN_ADDR.cpp in address order (stepfns.txt is sorted;
+the call order is in docs/physics-model.md); index.md lists them with their status.
 """
 import csv, json, os, re, sys
 
