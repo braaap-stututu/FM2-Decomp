@@ -2178,6 +2178,9 @@ def main(argv):
             for w in re.findall(r'WARNING: ([^*]*)\*/', c):
                 if not HARMLESS.search(w):
                     raise Reject('Ghidra warning: ' + re.sub(r'0x[0-9a-f]+|\d+', 'N', w.strip())[:40])
+            # a mangled function name in the definition (?$TRefCountedObject@VCCarDynamics@@::vf1_4E0, the reference
+            # counts the substep calls: C can't parse it, 10 Dec): the function's own FUN_ name
+            c = re.sub(r'^([A-Za-z_][\w \*]*?[ \*])([^\s(]*[?$@:][^\s(]*)\s*\(', lambda m: m.group(1) + 'FUN_%08x(' % addr, c, count=1, flags=re.M)
             src, found = prepare(c, names_by_raw)
             names = {'FUN_%08x' % a: a for a in []}
             for m in re.finditer(r'\b(?:FUN|thunk_FUN)_([0-9a-f]{8})\b', src):
