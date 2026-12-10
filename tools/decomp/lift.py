@@ -1653,6 +1653,8 @@ WIDE_VIEW = os.environ.get('LIFT_WIDE_VIEW') != '0'
 VEC_BY_ORDER = os.environ.get('LIFT_VEC_BY_ORDER') != '0'
 # LIFT_VEC_BAIL (default on, 10 Dec): bails in functions with vector inputs when the vector registers are untouched
 VEC_BAIL = os.environ.get('LIFT_VEC_BAIL') != '0'
+# LIFT_VEC_SAVE (default on, 10 Dec): failing that, the bail saves and puts back v0-v13, v125-v127 (LiftVArgs)
+VEC_SAVE = os.environ.get('LIFT_VEC_SAVE') != '0'
 VIRTUALS = set()
 CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
 
@@ -1670,18 +1672,34 @@ def vec_ok(code, pre):
     return not (volatile and re.search(r'\bsub_[0-9A-F]{8}\(ctx, base\)|PPC_CALL_INDIRECT|__imp__', pre))
 
 
+VSAVED = set(range(14)) | {125, 126, 127}  # what LiftVArgs (lift.h) saves and puts back on a bail
+
+
+def vec_save_ok(code):
+    """the bail can put the vector registers back instead (LIFT_DIRECT bails + 8: LiftVArgs, 10 Dec): every vector
+    register the function reads or sets is one LiftVArgs saves, and callees leave the others (v14-v31, v64-v124:
+    non-volatile) as they were"""
+    if not VEC_SAVE:
+        return False
+    regs = {int(n) for n in re.findall(r'V[GS]et\(ctx\.v(\d+)', code)}
+    return regs <= VSAVED
+
+
 def bail_unchecked(code, covered, nblocks, storeless=None):
     if nblocks > 128:
         raise Reject('not every branch ran')
     body = code[code.index('{'):]
-    restore = undo = undo_all = False
+    restore = undo = undo_all = vsave = False
     for i in range(nblocks):
         if covered >> i & 1:
             continue
         marker = 'LIFT_BLOCK(%d);' % i
         k = body.find(marker)
         pre = FRAME_STORE.sub('frame(', body[:k])
-        if k >= 0 and EFFECT.search(pre) and storeless is not None and vec_ok(code, pre):
+        vok = vec_ok(code, pre)
+        if not vok and vec_save_ok(code):
+            vok = vsave = True
+        if k >= 0 and EFFECT.search(pre) and storeless is not None and vok:
             # calls before it into functions that store nothing outside their own frame (storeless_functions), with
             # the registers they and the argument setup change put back before the original runs (LIFT_DIRECT's
             # bails == 2, lift.h): the original's run from the start then sees what the lifted one did
@@ -1723,7 +1741,7 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
         if k < 0 or EFFECT.search(pre):
             # what blocks the bail, for the tally (reasons.tsv; counted as 'not every branch ran'): the first effect
             # the rules above couldn't excuse
-            why = 'no marker' if k < 0 else 'vector registers' if not vec_ok(code, pre) else None
+            why = 'no marker' if k < 0 else 'vector registers' if not vok else None
             if why is None:
                 rest = pre2 if storeless is not None else pre
                 if storeless is not None:
@@ -1756,8 +1774,10 @@ def bail_unchecked(code, covered, nblocks, storeless=None):
             pre = pre.replace('PPC_CALL_INDIRECT_FUNC(', 'LIFT_LOGGED_INDIRECT(')
             LOGGED_USED.add('indirect')
         body = pre + body[cut:]
-        return code[:code.index('{')] + body.replace('{', '{ // LIFT_BAIL_LOGGED' if 'logged_sub_' in body or 'LIFT_LOGGED_INDIRECT(' in body else '{ // LIFT_BAIL_UNDO', 1)
-    return code[:code.index('{')] + (body.replace('{', '{ // LIFT_BAIL_RESTORE', 1) if restore else body)
+        out = code[:code.index('{')] + body.replace('{', '{ // LIFT_BAIL_LOGGED' if 'logged_sub_' in body or 'LIFT_LOGGED_INDIRECT(' in body else '{ // LIFT_BAIL_UNDO', 1)
+    else:
+        out = code[:code.index('{')] + (body.replace('{', '{ // LIFT_BAIL_RESTORE', 1) if restore else body)
+    return out.replace('{', '{ // LIFT_VSAVE', 1) if vsave and 'LIFT_BAIL(' in out else out
 
 
 def stores_outside_frame(body):
@@ -2292,7 +2312,7 @@ def main(argv):
                 out.write(code + '\n')
                 out.write('PPC_FUNC_IMPL(__imp__sub_%08X);\n' % addr)
                 out.write('PPC_FUNC(sub_%08X)\n{\n    LIFT_DIRECT(__imp__sub_%08X, lifted_%08X, %d);\n    static LiftStats s(0x%08X, %s, %d, 0x%X);\n    LiftRun(s, ctx, base, __imp__sub_%08X, lifted_%08X);\n}\n\n'
-                          % (addr, addr, addr, 4 if 'LIFT_BAIL_LOGGED' in code else 3 if 'LIFT_BAIL_UNDO' in code else 2 if 'LIFT_BAIL_RESTORE' in code else int('LIFT_BAIL(' in code), addr, rk, nb, outs_of(liveout.get(addr, 0), rk), addr, addr))
+                          % (addr, addr, addr, (4 if 'LIFT_BAIL_LOGGED' in code else 3 if 'LIFT_BAIL_UNDO' in code else 2 if 'LIFT_BAIL_RESTORE' in code else int('LIFT_BAIL(' in code)) + (8 if 'LIFT_VSAVE' in code else 0), addr, rk, nb, outs_of(liveout.get(addr, 0), rk), addr, addr))
     if LOGGED_USED:
         if 'indirect' in LOGGED_USED:
             rt = json.load(open(os.path.join(ROOT, 'out', 'decomp', 'rtti.json')))

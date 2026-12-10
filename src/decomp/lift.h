@@ -238,6 +238,30 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
 // The registers a lifted function and the calls it makes before a LIFT_BAIL can change (r0, r3-r12, f0-f13; r1 is
 // put back after each call), saved for bails == 2: the function bails after calls into functions that store
 // nothing outside their own frame (lift.py storeless), and the original's run from the start needs its inputs back.
+// the vector registers a bail puts back (LIFT_DIRECT bails + 8): the volatile ones and the three the compiler
+// passes values in most (v125-v127)
+struct LiftVArgs
+{
+    PPCVRegister v[17];
+    explicit LiftVArgs(const PPCContext& c)
+    {
+        for (int i = 0; i < 14; i++)
+            v[i] = (&c.v0)[i];
+        v[14] = c.v125, v[15] = c.v126, v[16] = c.v127;
+    }
+    void Restore(PPCContext& c) const
+    {
+        for (int i = 0; i < 14; i++)
+            (&c.v0)[i] = v[i];
+        c.v125 = v[14], c.v126 = v[15], c.v127 = v[16];
+    }
+};
+struct LiftNoVArgs
+{
+    explicit LiftNoVArgs(const PPCContext&) {}
+    void Restore(PPCContext&) const {}
+};
+
 struct LiftArgs
 {
     uint64_t r[12], f[14];
@@ -297,12 +321,16 @@ template <typename F> inline void LiftRunLogged(PPCContext& __restrict ctx, uint
 extern bool g_liftDirect;
 // A function that keeps bailing (a branch the checks never saw that the game takes often: 824E8E08 walks a list
 // past where the checks stopped, round 67, 6 Dec, 5% of the frame rate) runs as the original from its 64th bail on.
-#define LIFT_DIRECT(original, lifted, bails)        \
+// bails + 8: the bail also puts back the vector registers LiftVArgs saves (a function with vector inputs that sets
+// vector registers or calls before a bail: lift.py vec_save_ok, 10 Dec)
+#define LIFT_DIRECT(original, lifted, bails_)       \
     do                                              \
     {                                               \
+        constexpr int bails = (bails_) & 7;         \
+        constexpr bool vsave_ = ((bails_) & 8) != 0; \
         if (__builtin_expect(g_liftDirect, 1))      \
         {                                           \
-            if constexpr ((bails) >= 1)             \
+            if constexpr (bails >= 1)               \
             {                                       \
                 static uint32_t bailed_ = 0;        \
                 if (bailed_ >= 64)                  \
@@ -311,6 +339,7 @@ extern bool g_liftDirect;
                     return;                         \
                 }                                   \
                 const LiftArgs args_(ctx);          \
+                std::conditional_t<vsave_, LiftVArgs, LiftNoVArgs> vargs_(ctx); \
                 const size_t mark_ = (bails) >= 3 ? lift::t_liftUndo.size() : 0; \
                 const uint32_t top_ = lift::t_liftTop; \
                 if constexpr ((bails) >= 3)         \
@@ -329,6 +358,7 @@ extern bool g_liftDirect;
                         lift::LiftUndoTo(base, mark_); \
                     if constexpr ((bails) >= 2)     \
                         args_.Restore(ctx);         \
+                    vargs_.Restore(ctx);            \
                     original(ctx, base);            \
                 }                                   \
                 else if constexpr ((bails) >= 3)    \
