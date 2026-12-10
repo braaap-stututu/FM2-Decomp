@@ -34,6 +34,10 @@ def main(argv):
     acc = {}  # address -> [calls, wrong, void_r3, what, branches, covered, escaped_by, raced, unchecked]
     cache = {}
     used = 0
+    # LEDGER_FORGET=<file of addresses>: their lines in archived check files (check-before*) don't count, so they start
+    # afresh in the current round (10 Dec: functions whose only differences were a NaN's sign, which the check no
+    # longer counts)
+    forget = set(open(os.environ['LEDGER_FORGET']).read().split()) if os.environ.get('LEDGER_FORGET') else set()
     for spec in rounds:
         setdir, pattern = spec.split(':', 1)
         if setdir not in cache:
@@ -46,6 +50,8 @@ def main(argv):
                     continue
                 a = f[0]
                 if a not in now or then.get(a) != now[a]:
+                    continue
+                if a in forget and 'check-before' in path:
                     continue
                 e = acc.setdefault(a, [0, 0, 0, '', 0, 0, '', 0, 0])
                 e[0] += int(f[1]); e[1] += int(f[2]); e[2] += int(f[3])
