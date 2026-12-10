@@ -26,6 +26,13 @@ if [ "${PHYS_ONLY:-}" = 1 ]; then
   grep -xFf $S/phystree.txt out/unverified.txt > out/unverified.phys && mv out/unverified.phys out/unverified.txt
   echo "$(date +%H:%M) round: PHYS_ONLY: $(wc -l < out/unverified.txt) unverified physics functions" >> $S/progress.md
 fi
+# CLEAN_SET=<file> (10 Dec): a clean recheck: the checks enable the kept base and these candidates only, not every
+# unverified function: unverified callers fed 82665D18 inputs the game never makes (13% wrong in rounds, 0 of 16,384
+# with only the kept set around it). Pair with LEDGER_FORGET=<the same file> so their old failures don't count
+if [ -n "${CLEAN_SET:-}" ]; then
+  sort -u ${KEEP_BASE:?CLEAN_SET needs KEEP_BASE} $CLEAN_SET > out/unverified.txt
+  echo "$(date +%H:%M) round: CLEAN_SET: checks enable the kept base + $(wc -l < $CLEAN_SET) candidates ($(wc -l < out/unverified.txt))" >> $S/progress.md
+fi
 P "$(tail -2 $S/ledger.log | paste -sd' ')"
 RACES="race race3 race7 drive5 hvar hd5 hd2c3 aero aerowing crace cevent exhib exA exB"  # aero: a car with downforce (6 Dec: both race cars have none)
 (
