@@ -21,6 +21,12 @@ types (636 sites return a float: undeclared, Ghidra re-inferred float functions 
 the check treats a NaN against a NaN in the same word as equal (`FM2_LIFT_NAN_STRICT=1` restores bytes);
 `ledger.py` `LEDGER_FORGET=<addresses>` drops their archived evidence. `FM2_LIFT_TRACE=<addr>` (lift.cpp) logs every
 byte a failing check compared and the original's stores: how 826688D0's NaN lane was found.
+**Contamination (10 Dec):** a round's checks enable every unverified function at once, and an unverified (buggy)
+caller can hand a function inputs the game never makes: 82665D18 (the suspension force) was wrong on 13% of the aero
+route's calls in rounds, and 0 of 16,384 with only the kept set and itself enabled. Its failures stay in the ledger.
+`round2.sh CLEAN_SET=<file>` (with `LEDGER_FORGET=<same file>`) rechecks candidates with only the kept base around
+them; round 97 is the first (77 physics functions wrong on under 20% of their calls). A wrong-rate that differs a lot
+between routes (82665D18: aero 13%, race 0%) is the hint.
 Physics-only rounds: `PHYS_ONLY=1 KEEP_BASE=<last good kept list> ALL=out/lift-allNN TAG=NN
 INFO=out/lift-info20 tools/decomp/deck/round2.sh` (race routes only; keeps the base plus the physics tree).
 Gates for physics: racestart, racefreeze, racefps (retried once), `handgate.sh` (the handling gate: sorted per-car
