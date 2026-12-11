@@ -24,6 +24,11 @@ if [ "${PHYS_ONLY:-}" = 1 ]; then
   # virtual calls, which the static tree misses (8 Dec)
   [ -f $S/stepfns.txt ] && sort -u $S/phystree.txt $S/stepfns.txt -o $S/phystree.txt
   grep -xFf $S/phystree.txt out/unverified.txt > out/unverified.phys && mv out/unverified.phys out/unverified.txt
+  # not the ones that already differ on this same code (the ledger only has evidence of unchanged bodies): they can't
+  # be kept and they contaminate the others' checks (11 Dec: 82665D18 13% wrong among them, 0 alone). A lifter change
+  # gives a body a new hash, and it comes back
+  awk -F'\t' 'NR>1 && $3>0 {print $1}' out/ledger.tsv > $S/failing.txt
+  grep -vxFf $S/failing.txt out/unverified.txt > out/unverified.phys && mv out/unverified.phys out/unverified.txt
   echo "$(date +%H:%M) round: PHYS_ONLY: $(wc -l < out/unverified.txt) unverified physics functions" >> $S/progress.md
 fi
 # CLEAN_SET=<file> (10 Dec): a clean recheck: the checks enable the kept base and these candidates only, not every
