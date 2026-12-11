@@ -146,6 +146,27 @@ decompiled again), `out/check_*` and `out/check-before<round>/` (each round's ru
 `~/fm2-profiles-backup`), and the Ghidra project in `~/fm2-ghidra` (call-site overrides applied; the copy before them:
 `~/fm2-ghidra/FM2-before-calloverrides`).
 
+## 8-12 Dec: the physics extraction (run 4)
+
+The user's goal from 8 Dec: extract FM2's physics/handling model. What came of it:
+- **The model**, in [physics-model.md](physics-model.md): the car rigid body; four wheel structs at car+0x11D0 (0x3C0
+  apart); the call trace's substep (8 cars x 6 substeps per frame, 360 Hz) and its call tree; the suspension force
+  (82665D18), tyre force (826660C8), aerodynamics (8265EDB8), engine (8265F948), integration (8266AA18); the gamedb rows
+  behind them (suspension rows x `CurbWeight`; aero values = kgf at 150 mph x g / (100 x 67.056^2), exact on two cars).
+- **Verified code**: substep 154 -> 180 of 235 functions (round 99), physics tree 631 -> 671 of 1,380 (`CCarDynamics`
+  added to its roots). `tools/decomp/physextract.py` writes the substep's lifted code and an index to out/physics-extract.
+- **Lifter fixes** (each in lift.py with its example): unassigned stack locals from guest memory; vector call-site
+  overrides (cspec conventions per register set) and their mapping, by order when a function has several; override
+  return types (callrets.py); 128 branches; pieces of memory objects and floats; `_local_N` wide views and a vector read
+  from one aliased until reassigned; 8-byte arguments passed whole; callers of vector-result functions refused;
+  mangled definition names; fctid round trips rounded to nearest; (ulonglong)double under big masks as bits; vector-input
+  bails and vector save/restore on bail (`LiftVArgs`); Ghidra's decompiler patched (float + and * non-associative).
+- **Check fixes**: NaN against NaN in a word is equal; contamination by unverified callers (CLEAN_SET rechecks;
+  failing functions no longer enabled); LEDGER_FORGET with upto=N; FM2_LIFT_TRACE; a call trace (FM2_CALLTRACE_AT).
+- **Mistakes to not repeat**: three times a second round ran alongside the first (a launch that survived a failed
+  push; a chain killed without its child round2.sh): stop rounds by killing the whole process tree and check
+  `ps` before launching; the float-bits rule first caught sin/cos's `& 1` (rounds 100-102).
+
 ## 7 Dec: logged callees (bails past calls that store), physics field names, handling trace, rounds 71-74
 
 **Bails past calls that store** (b8b32fe). The bail tally (`reasons.tsv` now says what blocks each "not every branch
