@@ -163,7 +163,7 @@ The user's goal from 8 Dec: extract FM2's physics/handling model. What came of i
   bails and vector save/restore on bail (`LiftVArgs`); Ghidra's decompiler patched (float + and * non-associative).
 - **Check fixes**: NaN against NaN in a word is equal; contamination by unverified callers (CLEAN_SET rechecks;
   failing functions no longer enabled); LEDGER_FORGET with upto=N; FM2_LIFT_TRACE; a call trace (FM2_CALLTRACE_AT).
-- **Mistakes to not repeat**: three times a second round ran alongside the first (a launch that survived a failed
+- **Mistakes to not repeat**: twice a second round ran alongside the first (rounds 99 and 103) (a launch that survived a failed
   push; a chain killed without its child round2.sh): stop rounds by killing the whole process tree and check
   `ps` before launching; the float-bits rule first caught sin/cos's `& 1` (rounds 100-102).
 
