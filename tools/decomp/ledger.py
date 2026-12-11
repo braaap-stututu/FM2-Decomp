@@ -38,6 +38,9 @@ def main(argv):
     # afresh in the current round (10 Dec: functions whose only differences were a NaN's sign, which the check no
     # longer counts)
     forget = set(open(os.environ['LEDGER_FORGET']).read().split()) if os.environ.get('LEDGER_FORGET') else set()
+    # a token upto=N in the file: only archives check-beforeK with K <= N are ignored for them (11 Dec: the evidence
+    # of the clean rounds from N on must count, or round 98 dropped the 20 functions round 97's clean recheck kept)
+    upto = next((int(t[5:]) for t in forget if t.startswith('upto=')), None)
     for spec in rounds:
         setdir, pattern = spec.split(':', 1)
         if setdir not in cache:
@@ -52,7 +55,9 @@ def main(argv):
                 if a not in now or then.get(a) != now[a]:
                     continue
                 if a in forget and 'check-before' in path:
-                    continue
+                    m = re.search(r'check-before(\d+)', path)
+                    if upto is None or (m and int(m.group(1)) <= upto):
+                        continue
                 e = acc.setdefault(a, [0, 0, 0, '', 0, 0, '', 0, 0])
                 e[0] += int(f[1]); e[1] += int(f[2]); e[2] += int(f[3])
                 e[3] = e[3] or f[4]
