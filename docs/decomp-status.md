@@ -6,6 +6,30 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 
 ## Start here (next session)
 
+**Paused 12 Dec 2026 (00:15) at the user's request, mid run 5; nothing running, no check-ins scheduled.**
+
+To resume:
+- **Good set: round 104** (`out/lift` = `out/lift-kept104`, `~/fm2-round-state/kept104.txt`; build/deck-tu-kept is built
+  from it): physics tree 664 of 1,380, **substep 179 of 235** (`stepfns.txt`; 211 lifted), every gate right (handgate in
+  band, ab -1.6%). Lift set `out/lift-all53`, LiftInfo `out/lift-info22`, lifter at the last commit.
+- **Rounds**: `LEDGER_FORGET=~/fm2-round-state/forget101.txt PHYS_ONLY=1 KEEP_BASE=~/fm2-round-state/kept104.txt
+  ALL=out/lift-allNN TAG=105 INFO=out/lift-info22 tools/decomp/deck/round2.sh`. Run ONE round at a time: `ps` for
+  round2.sh/chain scripts before launching, and stop a round by killing its whole process tree (twice a second round
+  ran alongside and spoiled the evidence, rounds 99 and 103). Repeat rounds on an unchanged set now lose a little
+  (stray single mismatches); rounds pay off after lifter changes. `CLEAN_SET` for contamination rechecks.
+- **Next, by expected yield**: the 11 substep functions that still differ (a batch was started: `~/fm2-round-state/
+  tracebatch.txt` lists each with its worst route; `tracebatch.sh` traces each alone with FM2_LIFT_TRACE; only
+  8265DC68 was done: 3 differences on exB, in `traces/`); the 24 substep functions not lifted (reasons in
+  out/lift-all53/reasons.tsv); the vector lane-3 garbage in 8265EDB8 (aero; a piecewise vector's stale lane);
+  826688D0's ±FLT_MAX sign; 8266A198's "parse".
+- **The model** is in [physics-model.md](physics-model.md); the substep's verified code: `python3 -I tools/decomp/physextract.py
+  ~/fm2-round-state/stepfns.txt ~/fm2-round-state/kept104.txt out/lift-all53 out/lift-all53/reasons.tsv` -> out/physics-extract.
+- **Ghidra on this Deck is modified**: decompiler patched (float ops non-associative,
+  `tools/decomp/ghidra/patches/float-assoc.patch`; original `decompile.orig`), vector calling conventions in
+  `ppc_64_32.cspec` (`vec_conventions.py`; original `.orig`), all call overrides re-applied with return types. Project
+  backups `~/fm2-ghidra/FM2-before-*`.
+
+
 **Since 8 Dec the work is physics/handling only (the user: "extract the physics/handling model"; rendering may
 break).** The model as far as known is in [physics-model.md](physics-model.md): the car rigid body's fields, the
 substep's order (call trace) and call tree, the suspension force (82665D18), the tyre force candidate (826660C8).
