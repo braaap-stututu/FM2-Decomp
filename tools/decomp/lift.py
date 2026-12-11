@@ -773,8 +773,27 @@ class Lifter:
             return 'lift::V128(%s(%s))' % (u, code)
         raise Reject('vector from ' + t.kind)
 
+    def float_bits(self, x):
+        """(ulonglong)a_double under a bitwise operator: its bits (Ghidra's cast for a reinterpretation; a function
+        that also converts, with fctid, made it a conversion: 8242F088 tested 10.0's exponent as 10, 11 Dec)"""
+        if isinstance(x, c_ast.Cast):
+            tt = type_of(x.to_type)
+            if tt.kind == 'int' and tt.size in (4, 8):
+                ic, it = self.rv(x.expr)
+                if it.kind == 'float' and it.size == tt.size:
+                    u = T('int', tt.size, False)
+                    return 'std::bit_cast<%s>(%s(%s))' % (u.cpp(), it.cpp(), ic), u
+        return None
+
     def binary(self, n):
         op = n.op
+        if op in ('&', '|', '^') and FLOAT_BITS:
+            fa, fb = self.float_bits(n.left), self.float_bits(n.right)
+            if fa or fb:
+                a, at = fa or self.vrv(n.left)
+                b, bt = fb or self.vrv(n.right)
+                rt = promote(at, bt)
+                return ('r', '(%s(%s) %s %s(%s))' % (rt.cpp(), a, op, rt.cpp(), b), rt)
         a, at = self.vrv(n.left)
         b, bt = self.vrv(n.right)
         if at.kind == 'vec' or bt.kind == 'vec':
@@ -1053,6 +1072,9 @@ class Lifter:
                 raise Reject('SUB with a variable offset')
             src = T('int', int(m.group(1)), False)
             rt = T('int', size, False)
+            if t.kind == 'float' and t.size == src.size:
+                # SUB84(a double, 0): a piece of its bits, not of its value converted (8242F088, 11 Dec)
+                return ('r', '%s(std::bit_cast<%s>(%s(%s)) >> %d)' % (rt.cpp(), src.cpp(), t.cpp(), code, 8 * k), rt)
             return ('r', '%s(%s(%s) >> %d)' % (rt.cpp(), src.cpp(), code, 8 * k), rt)
         if name in VMX:
             h, nv, ni, fl = VMX[name]
@@ -1665,6 +1687,8 @@ VEC_BAIL = os.environ.get('LIFT_VEC_BAIL') != '0'
 VEC_SAVE = os.environ.get('LIFT_VEC_SAVE') != '0'
 # LIFT_FROUND (default on, 11 Dec): (double)(longlong)x in a function with fctid+fcfid rounds to nearest
 FROUND = os.environ.get('LIFT_FROUND') != '0'
+# LIFT_FLOAT_BITS (default on, 11 Dec): (ulonglong)double under & | ^ is its bits
+FLOAT_BITS = os.environ.get('LIFT_FLOAT_BITS') != '0'
 VIRTUALS = set()
 CALL = re.compile(r'\bsub_([0-9A-F]{8})\(ctx, base\)')
 
