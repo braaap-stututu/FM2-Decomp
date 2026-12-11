@@ -787,7 +787,16 @@ class Lifter:
 
     def binary(self, n):
         op = n.op
-        if op in ('&', '|', '^') and FLOAT_BITS:
+        def big_mask(x):
+            # a constant mask above 32 bits (0x7ff0000000000000: the exponent) is about a double's bits; a small one
+            # ((longlong)dVar2 & 1U: the quadrant's parity in sin/cos) is about its converted value (11 Dec: treating
+            # that as bits flipped sin's sign on 29% of calls)
+            v = x.value.rstrip('uUlL') if isinstance(x, c_ast.Constant) and x.type == 'int' else None
+            try:
+                return v is not None and int(v, 0) >= 1 << 32
+            except ValueError:
+                return False
+        if op in ('&', '|', '^') and FLOAT_BITS and (big_mask(n.left) or big_mask(n.right)):
             fa, fb = self.float_bits(n.left), self.float_bits(n.right)
             if fa or fb:
                 a, at = fa or self.vrv(n.left)
