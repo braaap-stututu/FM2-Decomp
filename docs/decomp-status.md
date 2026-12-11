@@ -9,8 +9,12 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 **Since 8 Dec the work is physics/handling only (the user: "extract the physics/handling model"; rendering may
 break).** The model as far as known is in [physics-model.md](physics-model.md): the car rigid body's fields, the
 substep's order (call trace) and call tree, the suspension force (82665D18), the tyre force candidate (826660C8).
-State on 10 Dec (16:30): **keep 95v is the good set** (`out/lift-kept95v`, `~/fm2-round-state/kept95v.txt`): physics tree
-660 of 1,380, **core substep 178 of 235** (211 lifted). Since round 90: mangled names (`?$TRefCountedObject...`) renamed before
+State on 11 Dec (08:00): **round 99 is the good set** (`out/lift-kept99`, `~/fm2-round-state/kept99.txt`): physics tree
+671 of 1,380, **core substep 180 of 235** (211 lifted). 11 Dec: Ghidra prints fctid (round to nearest) as a (longlong)
+cast like fctidz: in functions with fctid feeding fcfid the round trip is std::nearbyint (sin/cos/trig helpers: 16% wrong ->
+0); (ulonglong)double under & | ^ and SUBnm of a double are its bits; physics-only rounds no longer enable functions
+that already fail on unchanged code (the contaminators); LEDGER_FORGET files take upto=N. Before that (10 Dec, keep 95v,
+substep 178): Since round 90: mangled names (`?$TRefCountedObject...`) renamed before
 parsing; bails in functions with vector inputs (`vec_ok`), and bails that put the vector registers back (`LIFT_DIRECT`
 bails + 8, `LiftVArgs`: v0-v13, v125-v127). Earlier: Lift set `out/lift-all49`, LiftInfo `out/lift-info22` (Ghidra
 with all 7,574 call overrides re-applied *with return types*: `tools/decomp/callrets.py`, project before it
