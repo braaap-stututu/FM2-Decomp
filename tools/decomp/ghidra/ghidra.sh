@@ -7,6 +7,7 @@
 #   ghidra.sh call_overrides [callsites.txt]  indirect calls' real arguments (callsites.py)
 #   ghidra.sh stack_params [stackparams.txt]  callees' stack arguments (stackparams.py)
 #   ghidra.sh vec_params [vecparams.txt]      functions' vector arguments (vlivein.json)
+#   ghidra.sh vec_rets [vecrets.txt]          functions' vector results (vliveout.json & vwrites.json)
 #   ghidra.sh run <Script.java> [args...] any script here, read-only                           (run_script.cmd)
 #   ghidra.sh gui                         Ghidra's window                                      (ghidra.cmd)
 # Defaults: GHIDRA=~/.local/opt/ghidra_12.2_PUBLIC, PROJECTS=~/fm2-ghidra/projects (Ghidra refuses paths with a .folder),
@@ -51,6 +52,9 @@ case "$cmd" in
   vec_params)
     exec "$H" "$PROJECTS" FM2 -process image.bin -noanalysis \
       -scriptPath "$HERE" -postScript ApplyVecParamsFm2.java "${1:-$OUT/decomp/vecparams.txt}" < /dev/null ;;
+  vec_rets)
+    exec "$H" "$PROJECTS" FM2 -process image.bin -noanalysis \
+      -scriptPath "$HERE" -postScript ApplyVecRetFm2.java "${1:-$OUT/decomp/vecrets.txt}" < /dev/null ;;
   stack_params)
     exec "$H" "$PROJECTS" FM2 -process image.bin -noanalysis \
       -scriptPath "$HERE" -postScript ApplyStackParamsFm2.java "${1:-$OUT/decomp/stackparams.txt}" < /dev/null ;;

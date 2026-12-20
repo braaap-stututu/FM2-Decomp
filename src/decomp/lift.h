@@ -202,6 +202,7 @@ enum class LiftReturn : uint8_t
     None,
     Int,
     Float,
+    Vec, // a 128-bit vector in v1 (20 Dec: ApplyVecRetFm2 gives Ghidra the vector results)
 };
 
 struct LiftStats
@@ -219,8 +220,10 @@ struct LiftStats
     uint32_t branches;                   // lift.py marks each one with LIFT_BLOCK
     uint32_t outs;                       // other registers callers read after it returns (livein.py's liveout.json):
                                          // r3-r10 as bits 0-7, f1-f13 as 8-20; r3 and f1 are the return's
-    std::atomic<uint64_t> covered{ 0 };  // the branches checks have seen run, and pass
-    std::atomic<uint64_t> covered2{ 0 }; // branches 64-127 (8 Dec: the car step 82673CB0 has more than 64)
+    // the branches checks have seen run, and pass: 64 a word, up to 256 (8 Dec: the car step 82673CB0 has more than
+    // 64; 20 Dec: TireAeroHack 82663DF0 more than 128)
+    static constexpr int kCoverWords = 4;
+    std::atomic<uint64_t> covered[kCoverWords] = {};
     LiftStats* next = nullptr;
     LiftStats(uint32_t a, LiftReturn r, uint32_t branches, uint32_t outs = 0);
 };

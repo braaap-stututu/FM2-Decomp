@@ -113,6 +113,8 @@ def named_type(names):
         return T('void')
     if n == 'code':
         return T('func')
+    if n == 'vec128':  # ApplyVecRetFm2's typedef for a vector result (undefined1[16] in v1, 20 Dec)
+        return VEC
     return T('opaque', name=n)
 
 
@@ -407,6 +409,12 @@ def load_key(code):
 # ---- the function --------------------------------------------------------------------------------------------
 
 REG = re.compile(r'^(r|f)(\d+):(\d+)$')
+VEC_RET = re.compile(r'^(?:vs(\d+)|v(\d+)):16$')  # a vector result's storage: v1 is Ghidra's vs33
+
+
+def vreg(m):
+    """the VMX register number of a VEC_RET match"""
+    return int(m.group(1)) - 32 if m.group(1) else int(m.group(2))
 REG_INPUT = re.compile(r'^(in|extraout|unaff)_([rf])(\d+)(_\d+)?$')
 
 
@@ -1161,8 +1169,6 @@ class Lifter:
     def call(self, n, want, as_float=False):
         """a call: ('r', code, T); want = the type the result is assigned to, if it is"""
         b = self.builtin(n)
-        if b is None and want is not None and want.kind == 'vec':
-            raise Reject('vector result of a call')
         if b is not None:
             return b
         self.calls = True
@@ -1316,6 +1322,13 @@ class Lifter:
         frame_out = ' ctx.r1.u32 = sp;' if self.frame else ''
         body = '%s %s%s;%s' % (' '.join(sets), frame_in, how, frame_out)
         rt, cls = None, 'r'
+        if ret and VEC_RET.match(ret[0]):
+            # a vector result (ApplyVecRetFm2): v1 after the call
+            vm = VEC_RET.match(ret[0])
+            self.vmx = True
+            return ('r', '({ %s lift::VGet(ctx.v%d); })' % (body, vreg(vm)), VEC)
+        if want is not None and want.kind == 'vec':
+            raise Reject('vector result of a call')
         if ret and ret[0] != '<VOID>':
             m = REG.match(ret[0])
             if not m:
@@ -1458,8 +1471,8 @@ class Lifter:
 
     def block(self):
         """a branch's marker: a check records which ran, and lift.py keeps a function only once all have (lift.h)"""
-        if self.nblocks >= 128:  # (64 until 8 Dec; lift.h records 128 now: the car step 82673CB0)
-            raise Reject('more than 128 branches')
+        if self.nblocks >= 256:  # (64 until 8 Dec, 128 until 20 Dec: lift.h LiftStats::kCoverWords)
+            raise Reject('more than 256 branches')
         self.nblocks += 1
         return 'LIFT_BLOCK(%d);' % (self.nblocks - 1)
 
@@ -1469,6 +1482,15 @@ class Lifter:
             if n.expr is not None:
                 out.append(p + '(void)(%s);' % self.rv(n.expr)[0])
             out.append(p + 'return;')
+            return
+        vm = VEC_RET.match(r['storage'])
+        if vm:
+            if isinstance(n.expr, c_ast.FuncCall):
+                code, t = self.call(n.expr, VEC)[1:]
+            else:
+                code, t = self.vrv(n.expr)
+            out.append(p + 'lift::VSet(ctx.v%d.u8, %s); return;' % (vreg(vm), self.as_vec(code, t)))
+            self.vmx = True
             return
         m = REG.match(r['storage'])
         if not m:
@@ -1486,9 +1508,12 @@ class Lifter:
         r = self.info['ret']
         if r['storage'] != '<VOID>':
             self.rtype = type_of(decl.type)
-            if not self.rtype.scalar():
+            if VEC_RET.match(r['storage']) and is_vec16(self.rtype):
+                self.rtype = VEC
+            elif not self.rtype.scalar():
                 raise Reject('return type ' + self.rtype.kind)
-        self.ret_kind = 'LiftReturn::None' if r['storage'] == '<VOID>' else 'LiftReturn::Float' if r['storage'].startswith('f') else 'LiftReturn::Int'
+        self.ret_kind = ('LiftReturn::None' if r['storage'] == '<VOID>' else 'LiftReturn::Vec' if VEC_RET.match(r['storage'])
+                         else 'LiftReturn::Float' if r['storage'].startswith('f') else 'LiftReturn::Int')
 
         # which variables have their address taken (they live in guest memory, on the stack)
         class Addr(c_ast.NodeVisitor):
@@ -1644,14 +1669,17 @@ class Lifter:
             raise Reject('stack locals and calls')
         if self.sums:
             out = self.render_sums(out)
-        if self.vmx:
+        if True:
             # the recompiled code turns flush-to-zero on before each vector float instruction (lift_vmx.h does too)
-            # and off before each scalar one: after vector code, a scalar float statement turns it off first
+            # and off before each scalar one: a scalar float statement turns it off first. In every function, not
+            # only those with vector code: the mode is the thread's, and a caller's vector code leaves it on (20 Dec:
+            # 82669840, no vector code, stored a denormal force as 0 on 18 calls; comparisons too: DAZ makes a
+            # denormal equal 0)
             fixed = []
             for line in out:
                 body = line.lstrip()
                 if (SCALAR_FLOAT.search(line) and 'lift::vmx::' not in line
-                        and body.startswith(('v_', 'lift::Store', '(', 'return')) and not body.startswith('(void)')):
+                        and body.startswith(('v_', 'lift::Store', '(', 'return', 'if (')) and not body.startswith('(void)')):
                     line = line[:len(line) - len(body)] + 'ctx.fpscr.disableFlushMode(); ' + body
                 fixed.append(line)
             out = fixed
@@ -1729,7 +1757,7 @@ def vec_save_ok(code):
 
 
 def bail_unchecked(code, covered, nblocks, storeless=None):
-    if nblocks > 128:
+    if nblocks > 256:
         raise Reject('not every branch ran')
     body = code[code.index('{'):]
     restore = undo = undo_all = vsave = False
@@ -1861,7 +1889,7 @@ def storeless(calls, clean):
 # ---- input --------------------------------------------------------------------------------------------------
 
 HEADER = ''.join('typedef int %s;\n' % n for n in list(INT) + ['bool', 'code', 'float10', 'undefined3', 'undefined5',
-                                                                'undefined6', 'undefined7', 'undefined16', 'uint3',
+                                                                'undefined6', 'undefined7', 'undefined16', 'vec128', 'uint3',
                                                                 'int3', 'uint5', 'uint6', 'uint7'] if n not in ('char', 'short', 'int'))
 QUALIFIED = re.compile(r'[A-Za-z_~][\w~]*(?:::[A-Za-z_~][\w~]*)+')
 
@@ -1908,6 +1936,11 @@ def prepare(c, names_by_raw):
             found[s] = names_by_raw[m.group(0)]
         return s
     c = QUALIFIED.sub(repl, c)
+    # Ghidra prints a negation of a negation as --x, which C reads as a decrement (20 Dec): 82665D18, the suspension
+    # force, subtracted 1.0 in its bump-stop branch (if (--dVar9 < 0.0)), wrong on 13% of the aero route's calls; and
+    # --(double)x didn't parse (8266A198). Ghidra writes no ++ or -- operators (none in 18,774 functions' C but these
+    # five), so -- before an operand is always two minus signs
+    c = re.sub(r'(?<![\w)\]])--(?=[\w(])', '- -', c)
     return c, found
 
 
@@ -2243,9 +2276,9 @@ def main(argv):
                 raise Reject('crashes a check run')
             if f['addr'] in KEPT_BAD:
                 raise Reject('breaks a kept build (KEPT_BAD)')
-            if f['addr'] in vresult:
+            if f['addr'] in vresult and not VEC_RET.match(f.get('ret', {}).get('storage', '')):
                 raise Reject('vector result')
-            if any('%08X' % c in vresult for c in calls.get(addr, ())):
+            if any('%08X' % c in vresult and not VEC_RET.match(rets.get(c, ('',))[0]) for c in calls.get(addr, ())):
                 # its callee returns a vector (in v1...), which Ghidra's C doesn't see: the caller's C uses what it
                 # passed in instead (82572AF8 stored its own v1 after 825370F0, 9 Dec: always wrong). 7 lifted, 0 kept
                 raise Reject('calls a function with a vector result')

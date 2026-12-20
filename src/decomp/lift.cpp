@@ -171,11 +171,13 @@ void Writer()
             for (LiftStats* s = g_all.load(); s; s = s->next)
                 if (s->calls)
                 {
-                    char cov[40];  // the covered mask in hex, 128 bits when there are more than 64 branches
-                    if (s->covered2.load())
-                        snprintf(cov, sizeof(cov), "%llX%016llX", (unsigned long long)s->covered2.load(), (unsigned long long)s->covered.load());
-                    else
-                        snprintf(cov, sizeof(cov), "%llX", (unsigned long long)s->covered.load());
+                    char cov[80];  // the covered mask in hex, as wide as its highest nonzero word
+                    int top = LiftStats::kCoverWords - 1;
+                    while (top > 0 && !s->covered[top].load())
+                        top--;
+                    int len = snprintf(cov, sizeof(cov), "%llX", (unsigned long long)s->covered[top].load());
+                    for (int w = top - 1; w >= 0; w--)
+                        len += snprintf(cov + len, sizeof(cov) - len, "%016llX", (unsigned long long)s->covered[w].load());
                     fprintf(f, "%08X\t%u\t%u\t%u\t%s\t%u\t%s\t%s\t%u\t%u\n", s->address, s->calls.load(), s->wrong.load() + (s->big || s->escaped ? 1 : 0),
                             s->voidR3.load(), s->big ? "big" : s->escaped ? "escaped" : s->what == 1 ? "memory" : s->what == 2 ? "return" : s->what == 3 ? "register" : s->what == 4 ? "stack" : "",
                             s->branches, cov, s->escapedBy ? s->escapedBy : "", s->raced.load(), s->unchecked.load());
@@ -466,15 +468,23 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     }
     // enough to judge a function; after that it runs as the original, so a check run keeps a playable speed
     // checked enough: 64 calls once every branch has been seen, else up to 1,024 waiting for the rest
-    const uint64_t all = s.branches >= 64 ? ~0ull : (1ull << s.branches) - 1;
-    const uint64_t all2 = s.branches >= 128 ? ~0ull : s.branches > 64 ? (1ull << (s.branches - 64)) - 1 : 0;
+    auto allCovered = [&s] {
+        for (int w = 0; w < LiftStats::kCoverWords; w++)
+        {
+            const uint32_t lo = 64u * w;
+            const uint64_t all = s.branches >= lo + 64 ? ~0ull : s.branches > lo ? (1ull << (s.branches - lo)) - 1 : 0;
+            if ((s.covered[w] & all) != all)
+                return false;
+        }
+        return true;
+    };
     // (and a function whose lifted runs keep reaching imports isn't run lifted again: each costs a whole shadow run)
     static const uint32_t maxUnchecked = getenv("FM2_LIFT_UNCHECKED") ? uint32_t(atoi(getenv("FM2_LIFT_UNCHECKED"))) : 16;
     // FM2_LIFT_MAX_CALLS (default 1,024): the race routes raise it, since a function run every frame reaches 1,024
     // calls seconds into a race and a branch that first runs later (a spin, a wall) was never checked (2 Dec: 95 of 213
     // physics functions with an unchecked branch had hit the cap)
     static const uint32_t maxCalls = getenv("FM2_LIFT_MAX_CALLS") ? uint32_t(atoi(getenv("FM2_LIFT_MAX_CALLS"))) : 1024;
-    if ((s.calls >= 64 && (s.covered & all) == all && (s.covered2 & all2) == all2) || s.calls >= maxCalls || s.big || s.escaped || s.unchecked >= maxUnchecked)
+    if ((s.calls >= 64 && allCovered()) || s.calls >= maxCalls || s.big || s.escaped || s.unchecked >= maxUnchecked)
     {
         original(ctx, base);
         return;
@@ -514,7 +524,11 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     const uint32_t outerPoisonLo = t_poisonLo, outerPoisonHi = t_poisonHi;
     const uint32_t outerSaveLo = t_saveLo, outerSaveHi = t_saveHi;
     const uint8_t outerPoison = t_poison;
-    t_poison = kPoisons[s.calls % 3];
+    // chosen once for both runs: s.calls is shared, and another thread's check of the same function can move it on
+    // between the lifted run and the twin (20 Dec: 8265DC68's lane 3, a straight copy of an unwritten stack slot,
+    // "differed" as one call's pattern against the next's, A7/00 and 58/A7)
+    const uint8_t poison = kPoisons[s.calls % 3];
+    t_poison = poison;
     static const bool poisonSave = !getenv("FM2_LIFT_POISON_SAVE") || atoi(getenv("FM2_LIFT_POISON_SAVE"));
     if (poisonDepth)
         t_poisonLo = sp - (poisonDepth == 1 ? 0x8000 : poisonDepth), t_poisonHi = sp;
@@ -534,7 +548,7 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     PPCContext c = ctx;
     t_shadowLoads = 0;
     t_escapedBy = "a fault"; // unless an escape says otherwise
-    uint64_t branches[2] = { 0, 0 };
+    uint64_t branches[LiftStats::kCoverWords] = {};
     t_liftBranches = branches;
     t_liftBail = false;
     std::vector<uint32_t> liftPoisonReads;
@@ -580,7 +594,7 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         t_jmpbufs = &twinJmpbufs;
         t_poisonLo = poisonLo, t_poisonHi = poisonHi;
         t_saveLo = saveLo, t_saveHi = saveHi;
-        t_poison = kPoisons[s.calls % 3];
+        t_poison = poison;
         t_poisonReads = &twinPoisonReads;
         g_fm2Shadow = true;
         t_shadowLoads = 0;
@@ -715,10 +729,21 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
             auto r = seen.find(a);
             return r != seen.end() ? r->second : twinBefore[a];
         };
+        // a NaN in both runs' aligned word isn't a difference here either (see nanWord below; 20 Dec: 8266A7D0's lane 3,
+        // x86's default NaN 0xFFC00000 in the original's twin against 0x7FC00000, on 10,223 of 16,384 calls)
+        static const bool twinNanEqual = !getenv("FM2_LIFT_NAN_STRICT");
+        auto twinNanWord = [&](uint32_t a) {
+            const uint32_t w = a & ~3u;
+            uint32_t lw = 0, rw = 0;
+            for (uint32_t i = 0; i < 4; i++)
+                lw = lw << 8 | value(overlay, w + i), rw = rw << 8 | value(twinOverlay, w + i);
+            auto isNan = [](uint32_t x) { return (x & 0x7F800000u) == 0x7F800000u && (x & 0x007FFFFFu) != 0; };
+            return isNan(lw) && isNan(rw);
+        };
         for (const auto* m : { &overlay, &twinOverlay })
         {
             for (const auto& [a, v] : m->items())
-                if (!dead(a) && value(overlay, a) != value(twinOverlay, a))
+                if (!dead(a) && value(overlay, a) != value(twinOverlay, a) && !(twinNanEqual && twinNanWord(a)))
                 {
                     memSame = false, at = a, was = value(twinOverlay, a), now = value(overlay, a);
                     break;
@@ -772,6 +797,8 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         retSame = ref.r3.u32 == c.r3.u32;
     else if (s.ret == LiftReturn::Float)
         retSame = ref.f1.u64 == c.f1.u64;
+    else if (s.ret == LiftReturn::Vec)
+        retSame = !memcmp(ref.v1.u8, c.v1.u8, 16);
     else if (ref.r3.u32 != c.r3.u32)
         s.voidR3++;
     // registers a caller reads after the call, which the lifted code has to leave as the original does (with
@@ -835,14 +862,21 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         if (++s.wrong <= 3 && memSame && outDiff >= 0)
             Log("lift: %08X differs (%s%d, which a caller reads): original %016llX lifted %016llX", s.address, outDiff < 8 ? "r" : "f",
                 outDiff < 8 ? outDiff + 3 : outDiff - 7, (unsigned long long)outWas, (unsigned long long)outNow);
+        else if (s.wrong <= 3 && memSame && s.ret == LiftReturn::Vec)
+        {
+            uint32_t ow[4], lw[4]; // (lanes as the u32 view stores them: lane 0 last)
+            memcpy(ow, ref.v1.u8, 16), memcpy(lw, c.v1.u8, 16);
+            Log("lift: %08X differs (return register v1): original %08X %08X %08X %08X lifted %08X %08X %08X %08X", s.address,
+                ow[3], ow[2], ow[1], ow[0], lw[3], lw[2], lw[1], lw[0]);
+        }
         else if (s.wrong <= 3)
             Log("lift: %08X differs (%s): at %08X original %02X lifted %02X; r3 %08X / %08X, f1 %g / %g; sp %08X",
                 s.address, memSame ? "return register" : "memory", at, was, now, ref.r3.u32, c.r3.u32, ref.f1.f64, c.f1.f64, sp);
     }
     if (memSame && retSame)
     {
-        s.covered |= branches[0];
-        s.covered2 |= branches[1];
+        for (int w = 0; w < LiftStats::kCoverWords; w++)
+            s.covered[w] |= branches[w];
     }
     s.calls++;
     // a function that writes this much is slow to check (an overlay entry a byte): it isn't checked again, and

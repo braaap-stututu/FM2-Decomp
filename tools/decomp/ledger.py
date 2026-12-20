@@ -24,7 +24,11 @@ def bodies(d):
         t = open(f, encoding='utf-8', errors='replace').read()
         terms = dict(re.findall(r'LiftStats s\(0x([0-9A-F]{8}), ([^)]*)\)', t))
         for m in re.finditer(r'static \w+ lifted_([0-9A-F]{8})\(.*?\n\}', t, re.S):
-            out[m.group(1)] = hashlib.sha1((m.group(0) + terms.get(m.group(1), '')).encode()).hexdigest()
+            # (the flush-mode switch-offs don't count: lift.py has put them before every scalar float statement since
+            # 20 Dec, not only in functions with vector code, which only brings a body closer to the original's, which
+            # always has them; evidence gathered without them stands)
+            body = m.group(0).replace('ctx.fpscr.disableFlushMode(); ', '')
+            out[m.group(1)] = hashlib.sha1((body + terms.get(m.group(1), '')).encode()).hexdigest()
     return out
 
 
