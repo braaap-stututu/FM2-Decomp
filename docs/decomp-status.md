@@ -6,31 +6,33 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 
 ## Start here (next session)
 
-**PAUSED 21 Dec 2026 ~21:40 at the user's request, for the next model to continue. Nothing running, no check-ins
-scheduled.** Handoff:
-- **Good set: still round 104** (`out/lift-kept104`, `~/fm2-round-state/kept104.txt`). NOTE: `out/lift` and
-  build/deck-tu-kept currently hold **round 109's** set (`out/lift-kept109`); rebuild from kept104 if you need the
-  good build (`rm -rf out/lift && cp -a out/lift-kept104 out/lift && touch out/lift/*.cpp`, then cmake --build
-  build/deck-tu-kept --target fm2 inside `distrobox enter regpu`).
-- **Round 109 gated at 15 W (21 Dec 20:14-20:54):** racestart 14 s, racefreeze/raceshot/racefps ok, ab -0.4% (fine),
-  but **handgate SUSPECT**: field mean 59.29 / 59.19 m/s against plain 59.49-59.57 and round 104's 59.50-59.54.
-- **Handling bisect (kept build, FM2_LIFT_ENABLE subsets, one race each; files `~/fm2-round-state/handbisect-21dec/`,
-  `speed.sh <enable file> <tag>` measures one):** base = kept104 & kept109 (4,246 fns) 59.62 / 59.54 (in band);
-  **base + 8265EDB8 (the aero function) alone: 58.96** -> culprit 1. Each other quarter of the 45 new functions was
-  also low (59.16-59.41: q0000, q0001, q0101 in that folder); the eighths run (`b5.sh`, halves `eq0000*`, `eq0001*`,
-  `eq0101*`) was stopped unrun. Single checks in band: 821F6B78 59.67, 82665D18 (suspension) 59.52.
-  Next: finish the bisect (singles of the slow eighths), put culprits in lift.py `KEPT_BAD`, re-keep
-  (`keepgates.sh` with PHYS_ONLY-equivalent ledger, or a round), handgate again.
-- **Why 8265EDB8 passes every check but changes the race (hypothesis):** the original stores whole 16-byte vectors on
-  its stack (stvx) and a later call reads a lane it didn't write (the "lane 3" this doc mentions); the lifted code
-  writes pieces (12 bytes), so in a real run the next call reads other leftovers. A check gives both runs the same
-  poison, so it can't see it. Verify by tracing which stack slots its lane-3 reads come from across calls.
+**Resumed 21 Dec 2026 21:30.**
+- **Good set: round 109** (`out/lift` = `out/lift-kept109`, `~/fm2-round-state/kept109.txt`; build/deck-tu-kept is built
+  from it): physics 698 of 1,380, **substep 199/235**. Gated at 15 W: racestart 14 s, racefreeze/raceshot/racefps ok,
+  ab -0.4%, handling the same as plain (next bullet). Round 104 is the fallback (`out/lift-kept104`).
+- **Handling, replicated (21 Dec; `~/fm2-round-state/handrep-21dec/`, `run.sh`, `stats.py`):** 8 interleaved races per
+  arm, field mean speed over race clock 34-76 s, exact permutation tests:
+
+  | arm | mean m/s | sd | range |
+  |---|---|---|---|
+  | plain | 59.37 | 0.09 | 59.20-59.49 |
+  | round 109 | 59.51 | 0.18 | 59.23-59.84 |
+  | base (kept104 & kept109, 4,246 fns) | 59.32 | 0.16 | 59.04-59.51 |
+  | base + 8265EDB8 (aero) | 59.36 | 0.19 | 59.07-59.57 |
+
+  Round 109 - plain +0.14 (p 0.06, 95% CI -0.01..+0.29); aero - base +0.04 (p 0.64, CI -0.15..+0.23). So no slowdown:
+  anything slower than plain by more than about 0.01 m/s is outside that interval. What it can't rule out is a small
+  difference the other way, or one the field's mean speed doesn't show.
+- **Withdrawn:** the 21 Dec handoff's "round 109 suspect, 8265EDB8 is culprit 1, more in the other quarters". It
+  compared single races with a band from the first 4 plain runs (59.49-59.57); 17 plain runs span 59.20-59.57. No
+  function is implicated, and the leftover-stack-lane explanation had nothing to explain. `handgate.sh` now judges the
+  mean of 4 or more runs.
 - **The power cap:** a 4 W TDP cap (Steam's slider) made every speed gate fail 20-21 Dec; the user had it restored to
   15 W. Check `/sys/class/hwmon/hwmon7/power1_cap` (15000000) before trusting gates; round2.sh skips gates under 15 W.
-- Commits are pushed to decomp main up to this one; the user edits the repo too: pull --rebase before push.
+- The user edits the repo too: pull --rebase before push.
 
 **Run 6 (20-21 Dec 2026; physics only).** State on 21 Dec 08:00 (and the later bullets below):
-- **Best ungated set: round 109** (`out/lift-kept109`, lift-all61 with `LIFT_UNREAD_VOID=~/fm2-round-state/unread_void.txt`):
+- **Round 109** (gated since, see above; `out/lift-kept109`, lift-all61 with `LIFT_UNREAD_VOID=~/fm2-round-state/unread_void.txt`):
   physics 698, **substep 199/235**. Since 107: 82575A60 (a lone right product of + is an fmuls), 82480B18/82573630
   (pieces of in-memory integers read alone, raw stays raw), fsqrts single; the tyre force 826660C8 checks clean
   (0 of 170,012) but 27 of its 71 branches never ran (reversing / sliding the other way / swapped table axes).
@@ -49,7 +51,7 @@ scheduled.** Handoff:
   shrinks the double product), so the lifter decides: in a - b only the left product is exact (fmsubs tmp - fB; a right
   product is an fmuls), and an unmatched sum of products keeps Ghidra's nesting, each + an fmadds. Most of the step
   functions that differed had these instructions; 82575A60 (contact plane) 61% -> 11% wrong (1-ULP now).
-- **Good set still round 104.** Rounds 105 (`out/lift-kept105`, lift-all54) and 106 (`out/lift-kept106`, lift-all56:
+- (Superseded by round 109.) Rounds 105 (`out/lift-kept105`, lift-all54) and 106 (`out/lift-kept106`, lift-all56:
   physics 691 of 1,380, **substep 192/235**) are **ungated**: since 21:19 on 20 Dec the Deck runs at a **4 W TDP limit**
   (hwmon7 `power1_cap`, Steam's slider), and at 4 W even the plain build never reaches its race in time, so racestart,
   racefreeze, ab and handgate all fail whatever the code. round2.sh now skips the gates under 15 W; gate 106 with
@@ -305,7 +307,7 @@ plain 116.3. (The option acts only in the keep: a full lift with it is identical
 (8 in race=0), `track` samples race clock +0xF38, position +0x10 (x y z), velocity +0x50 (x y z) through `fm2ctl.py`
 (a copy of the state follows at +0xEA0), `compare` pairs two runs' cars. Races aren't deterministic: two plain runs
 drifted up to 840 m apart within 45 s, so the gate is the field's mean speed over a common clock window: race clock
-34-76 s, **plain 59.49-59.57 m/s (4 runs), kept 74i 59.39-59.50 (3 runs)**: overlapping (kept maybe 0.1% lower).
+34-76 s, **plain 59.49-59.57 m/s (4 runs; later runs widened it to 59.20-59.57), kept 74i 59.39-59.50 (3 runs)**: overlapping (kept maybe 0.1% lower).
 Traces: `~/fm2-round-state/handtrace/`.
 
 **R1 / downforce**: the aero route (class 9, car 415, R1) runs 15,748 functions, 4 of them on no other route, none in
