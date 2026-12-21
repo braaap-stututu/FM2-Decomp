@@ -70,6 +70,13 @@ P "keep: $(tail -1 $S/round_keep.log | cut -c1-120)"
 echo " $(cat $S/ledger_this.txt)" >> $S/ledger_rounds.txt  # later rounds count this one's files where they'll be archived
 rm -rf out/lift-kept$TAG; cp -a out/lift out/lift-kept$TAG
 distrobox enter regpu -- cmake --build build/deck-tu-kept --target fm2 >> $S/round_build.log 2>&1 || { P "FAILED kept build"; exit 1; }
+# the gates measure speed: under the Deck's full 15 W they mean nothing (21 Dec: a 4 W TDP limit from Steam's
+# slider, even plain never reached its race in time). Then the round ends after the kept build; keepgates.sh later
+CAP=$(cat /sys/class/hwmon/hwmon*/power1_cap 2>/dev/null | sort -n | tail -1)
+if [ -n "$CAP" ] && [ "$CAP" -lt 15000000 ] && [ "${GATES_ANYWAY:-}" != 1 ]; then
+  grep -oh 'lifted_[0-9A-F]*' out/lift/lift_*.cpp | sed 's/lifted_//' | sort -u > $S/kept$TAG.txt
+  P "gates SKIPPED: TDP limit $((CAP / 1000000)) W (keepgates.sh when it's 15 W)"; P "DONE"; exit 0
+fi
 P "racestart: $(tools/decomp/deck/racestart.sh build/deck-tu-kept/fm2.exe)"
 grep -oh 'lifted_[0-9A-F]*' out/lift/lift_*.cpp | sed 's/lifted_//' | sort -u > $S/kept$TAG.txt
 # the tourshot: a new vinyl layer's colour can drift with run timing (white 134 usually; purple 60 once, 4 Dec, not
