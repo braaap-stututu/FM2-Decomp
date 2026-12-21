@@ -6,7 +6,30 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 
 ## Start here (next session)
 
-**Run 6 (20-27 Dec 2026, a week the user granted; physics only).** State on 21 Dec 08:00:
+**PAUSED 21 Dec 2026 ~21:40 at the user's request, for the next model to continue. Nothing running, no check-ins
+scheduled.** Handoff:
+- **Good set: still round 104** (`out/lift-kept104`, `~/fm2-round-state/kept104.txt`). NOTE: `out/lift` and
+  build/deck-tu-kept currently hold **round 109's** set (`out/lift-kept109`); rebuild from kept104 if you need the
+  good build (`rm -rf out/lift && cp -a out/lift-kept104 out/lift && touch out/lift/*.cpp`, then cmake --build
+  build/deck-tu-kept --target fm2 inside `distrobox enter regpu`).
+- **Round 109 gated at 15 W (21 Dec 20:14-20:54):** racestart 14 s, racefreeze/raceshot/racefps ok, ab -0.4% (fine),
+  but **handgate SUSPECT**: field mean 59.29 / 59.19 m/s against plain 59.49-59.57 and round 104's 59.50-59.54.
+- **Handling bisect (kept build, FM2_LIFT_ENABLE subsets, one race each; files `~/fm2-round-state/handbisect-21dec/`,
+  `speed.sh <enable file> <tag>` measures one):** base = kept104 & kept109 (4,246 fns) 59.62 / 59.54 (in band);
+  **base + 8265EDB8 (the aero function) alone: 58.96** -> culprit 1. Each other quarter of the 45 new functions was
+  also low (59.16-59.41: q0000, q0001, q0101 in that folder); the eighths run (`b5.sh`, halves `eq0000*`, `eq0001*`,
+  `eq0101*`) was stopped unrun. Single checks in band: 821F6B78 59.67, 82665D18 (suspension) 59.52.
+  Next: finish the bisect (singles of the slow eighths), put culprits in lift.py `KEPT_BAD`, re-keep
+  (`keepgates.sh` with PHYS_ONLY-equivalent ledger, or a round), handgate again.
+- **Why 8265EDB8 passes every check but changes the race (hypothesis):** the original stores whole 16-byte vectors on
+  its stack (stvx) and a later call reads a lane it didn't write (the "lane 3" this doc mentions); the lifted code
+  writes pieces (12 bytes), so in a real run the next call reads other leftovers. A check gives both runs the same
+  poison, so it can't see it. Verify by tracing which stack slots its lane-3 reads come from across calls.
+- **The power cap:** a 4 W TDP cap (Steam's slider) made every speed gate fail 20-21 Dec; the user had it restored to
+  15 W. Check `/sys/class/hwmon/hwmon7/power1_cap` (15000000) before trusting gates; round2.sh skips gates under 15 W.
+- Commits are pushed to decomp main up to this one; the user edits the repo too: pull --rebase before push.
+
+**Run 6 (20-21 Dec 2026; physics only).** State on 21 Dec 08:00 (and the later bullets below):
 - **Best ungated set: round 109** (`out/lift-kept109`, lift-all61 with `LIFT_UNREAD_VOID=~/fm2-round-state/unread_void.txt`):
   physics 698, **substep 199/235**. Since 107: 82575A60 (a lone right product of + is an fmuls), 82480B18/82573630
   (pieces of in-memory integers read alone, raw stays raw), fsqrts single; the tyre force 826660C8 checks clean
