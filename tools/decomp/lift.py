@@ -391,6 +391,7 @@ def float_chains(body):
     return chains
 
 
+FUSED_TREE = os.environ.get('LIFT_FUSED_TREE', '1') != '0'  # render_sums' fallback (21 Dec); 0: flat, as before
 LOAD_KEY = (re.compile(r'^lift::Load<float>\(base, v_param_r(\d+)\)$'),
             re.compile(r'^lift::Load<float>\(base, uint32_t\(\(v_param_r(\d+) \+ int32_t\((0x[0-9a-f]+)u\)\)\)\)$'),
             re.compile(r'^lift::Load<float>\(base, uint32_t\(v_param_r(\d+) \+ int64_t\(int32_t\((0x[0-9a-f]+)u\)\) \* (\d+)\)\)$'))
@@ -763,7 +764,17 @@ class Lifter:
                             code = 'float(%s + double(%s))' % (self.products[by[k]], code)
                         self.matched_sums += 1
                         return code
+            if FUSED_TREE and ph in getattr(self, 'sumtree', {}):
+                # no chain matched: Ghidra's nesting, each + an fmadds (tmp = fA*fC, then tmp + fB): the left product
+                # exact, a right product (an fmuls) rounded (21 Dec: 82573570, the 3x3 transform, flattened
+                # A*x + (B*y + C*z) and rounded every product)
+                a, b = self.sumtree[ph]
+                left = '(%s)' % self.products[a] if a in self.products else 'double(%s)' % sub(a)
+                return 'float(%s + double(%s))' % (left, sub(b))
             return '(' + ' + '.join(terms) + ')'
+
+        def sub(code):
+            return render(code) if code in self.sums else code
         self.matched_sums = 0
         rendered = {ph: render(ph) for ph in self.sums}
         fixed = []
@@ -877,9 +888,20 @@ class Lifter:
                     # a sum of products: written out at the end, in the instructions' order if a chain matches
                     ph = '@SUM%d@' % len(self.sums)
                     self.sums[ph] = ta + tb
+                    if not hasattr(self, 'sumtree'):
+                        self.sumtree = {}
+                    self.sumtree[ph] = (a, b)  # Ghidra's nesting, for when no chain matches
                     return ('r', ph, rt)
             if op in ('+', '-'):
                 pa, pb = self.products.get(a), self.products.get(b)
+                if op == '-' and pa:
+                    # a - b: the fused product is the left one (fmsubs/fnmsubs compute tmp = fA*fC, then tmp - fB, and
+                    # Ghidra doesn't reorder a difference); a product on the right is an fmuls, rounded (21 Dec: the
+                    # cross products a*b - c*d rounded both, and 82575A60's x - f5*f2, an fsubs of an fmuls, rounded
+                    # neither)
+                    return ('r', 'float((%s) - double(%s))' % (pa, b), rt)
+                if op == '-' and pb:
+                    return ('r', '(%s - %s)' % (a, b), rt)
                 if pa and not pb:
                     return ('r', 'float((%s) %s double(%s))' % (pa, op, b), rt)
                 if pb and not pa:
