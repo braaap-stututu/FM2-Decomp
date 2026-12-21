@@ -167,7 +167,7 @@ static void Accelerate(Car car, Rates rates)
     const float ratio = car.currentRatio(), final = differential.ratio;
     const float shaft = car.shaftInertia * car.inertiaScale, gears = car.gearInertia * car.inertiaScale;
 
-    // everything turns twice as hard at a standstill as from 20 m/s up
+    // the wheels turn twice as hard at a standstill as from 20 m/s up (on top of Steadying)
     const float scale = Ramp(Dot(car.velocity, car.velocity), 0.0f, 2.0f, 400.0f, 1.0f) * car.inertiaScale;
     const auto inertia = [&](Wheel w) { return wheel_inertia::Steadying(w) * (w.tyre.inertia + w.inertia) * scale; };
     const float ia = inertia(a), ib = inertia(b), ic = inertia(c), id = inertia(d);

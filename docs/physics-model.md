@@ -10,7 +10,7 @@
   its cosine is between the ground's normal and the car's up axis.
 - **Gravity isn't constant** (`8266A7D0`): it is scaled up by settings (82A1C934; C93C for each wheel off the ground;
   C938 with none on it).
-- Slow wheels and engines are up to four times heavier to turn (`826617E0` and `8266AA18`), to keep them steady.
+- Slow wheels are up to four times heavier to turn (not the engine) (`826617E0` and `8266AA18`), to keep them steady.
 
 The goal (the user, 8 Dec 2026): extract FM2's physics/handling model, the hardest part to recreate. This file
 collects what the decomp has established about it: the objects, their fields, where the data comes from, and the order
