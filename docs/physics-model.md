@@ -245,6 +245,28 @@ event through `82674DE0` (a stall / launch? control logic rather than force).
 (Indices are float indices into the wheel struct: `wheel[0xC3]` is at +0x30C. Meanings are read from the code's
 shape; the names are provisional until a field is matched to its gamedb column.)
 
+### The tyre force: 826660C8 (verified lifted code, 21 Dec)
+
+Lifted since lift-all57/59 (fused multiply-add and fsqrts rules) and **0 wrong of 101,391 checked calls** in round 108.
+A reading of the code (field meanings provisional, from the code's shape):
+- **Tyre data** at `*(wheel + 0x3B0)` holds two 2-D tables of rows of 0x66 floats (408 bytes): a **longitudinal**
+  one at +0x384 (900) and a **lateral** one at +0x24. Each has a **load axis** (min/max at +0x384/+0x390 and
+  +0x24/+0x30, step scale +0x398 / +0x38, row count +0x39C / +0x3C) and a **combined-slip axis** (+0x3A0..+0x3B0 and
+  +0x40..+0x50: min, max, step, scale, count). The vertical load `f1` is clamped to the load axis and both tables are
+  **interpolated linearly** between rows (and between columns along the slip axis).
+- **Peak slips**: column 0xC of each table's rows is a load-dependent **peak slip** (peak slip ratio, longitudinal;
+  peak slip angle, lateral), interpolated by load like the rest.
+- **Slips**: the slip ratio `|f4| / max(|f2|, eps)` (stored at wheel+0x24C; `f2` the ground speed along the wheel,
+  `f4` the speed difference) and the slip angle `atan2(|f3|, |f2|)` (8242D888) are each **normalised by their peak**
+  (with a camber/temperature-like factor from `pfVar10[2]`, `pfVar10[4]`).
+- **Friction circle**: combined slip `s = sqrt(sx^2 + sy^2)` (at least DAT_82001F6C); the longitudinal force
+  `*r9 = Tlong(load, s) * (sx / s) * load * grip * sign` and the lateral `*r10 = Tlat(load, s) * (sy / s) * ...`, where
+  `grip` comes from the wheel's surface/grip product (`wheel+0x54 * wheel+0x44 * *pfVar10`, `wheel+0x50 * wheel+0x4C`)
+  and 82660800 (a load/grip term). The table values are also kept (wheel+0x78, +0x74) and the forces divided by the
+  car's mass (car+0xE0) times a constant (wheel+0x70, +0x6C).
+- An ABS/TCS-like branch (car+0xFDC set, driven wheels only) limits the slip ratio above 1 and feeds the excess back
+  into wheel+8 (the wheel's spin?).
+
 ### The tyre force (candidate): 826660C8 (code, 8 Dec)
 
 `826660C8(car r3, wheel r4, ..., float *r9, float *r10, f1, f2, f3, f4)`, once per wheel per substep (in the wheel
