@@ -81,6 +81,7 @@ endif()
 message(STATUS "memory: ${FM2_MEM_RESULT}")
 
 file(GLOB_RECURSE FM2_SOURCES CONFIGURE_DEPENDS src/*.cpp)
+list(FILTER FM2_SOURCES EXCLUDE REGEX "src/physics/")  # only with FM2_PHYSICS_MODEL, below
 # The native Vulkan renderer (experimental; the launcher's Vulkan switch). It needs the Vulkan headers
 # and dxc (see README), and is on by default when thirdparty/vulkan-headers is there.
 # linux/vk.sh builds its test tools natively.
@@ -178,6 +179,14 @@ if(FM2_TITLE_UPDATE)
         file(GLOB FM2_LIFTED_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/out/lift/*.cpp")
         set_source_files_properties(${FM2_LIFTED_SOURCES} PROPERTIES COMPILE_OPTIONS "-fwrapv;-ffp-contract=off;-Wno-everything")
         list(APPEND FM2_SOURCES ${FM2_LIFTED_SOURCES})
+    endif()
+    # The handling model written out as readable C++ (src/physics/README.md), in place of the game's functions. Not
+    # with FM2_LIFTED: both would replace the same functions.
+    option(FM2_PHYSICS_MODEL "Build in the readable handling model in src/physics" OFF)
+    if(FM2_PHYSICS_MODEL)
+        file(GLOB FM2_PHYSICS_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/physics/*.cpp")
+        set_source_files_properties(${FM2_PHYSICS_SOURCES} PROPERTIES COMPILE_OPTIONS "-fwrapv;/clang:-ffp-contract=off;-Wno-microsoft")
+        list(APPEND FM2_SOURCES ${FM2_PHYSICS_SOURCES})
     endif()
 endif()
 set(FM2_DLSS "${CMAKE_SOURCE_DIR}/thirdparty/dlss")

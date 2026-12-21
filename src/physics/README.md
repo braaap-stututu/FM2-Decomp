@@ -1,0 +1,15 @@
+# FM2's handling model, readable
+
+The game's physics functions rewritten as ordinary C++ with named fields, from the asm and the lifted code. Each runs
+under the same check as the lifted functions (`src/decomp/lift.h`): in the check build every call is compared with the
+game's own code, bit for bit, so what's here is known to be what the game does on the calls that happened.
+
+- `guest.h`: fields of the game's structures (big-endian guest memory) as plain-looking members.
+- `mathf.h`: the PowerPC float operations that matter for exact results, and the game's small table and ramp helpers.
+- `car.h`: the structures: `Car`, `Wheel`, `TyreData`, `Settings`.
+- one `.cpp` per part of the model, each function registered with `PHYSICS_MODEL`.
+
+`IF (condition)` is an `if` whose two sides the check counts, so a function's row in `check_*.tsv` says which branches
+were ever compared. Build and run: `-DFM2_PHYSICS_MODEL=ON -DFM2_STORE_LOG=ON -DFM2_LIFTED=OFF` (build/deck-tu-model),
+then `FM2_CHECK_EXE=build/deck-tu-model/fm2.exe tools/decomp/deck/routes.sh check _m <route>`.
+Units: metres, seconds, mass in 100 kg, force in 100 N, temperatures in Fahrenheit, pressures in psi.

@@ -1,9 +1,11 @@
-/* The driver assists' step, once per car update (param_f1 = the step's time). Per wheel (0x3c0 apart, from +0x11d8):
-   [0] slip speed, [3] time since the brake was last released, [4] brake command (0-1), [0x7a] slip.
-   ABS (on when the car has its own settings, +0xf60, or the throttle byte +0x11c1 is under a limit): a wheel slipping
-   past a limit that opens with the steering byte (+0x11c2), front and rear apart, has its brake released; a wheel off
-   the ground has its command capped by the load it had. Sets +0xf0c while it acts.
-   Traction control (+0xf7c): from the driven wheels' slip, a throttle cut into +0xefc (0 none, 1 all).
+/* The driver assists' step, once per car update (param_f1 = the step's time). `wheel` points at a wheel's +0x8 (wheels
+   0x3c0 apart from car+0x11d0): [0] spin, [3] time since the brake was last released, [4] brake command (0-1), [0x7a]
+   slip ratio, [0xb9] ground contact, [0xbe] radius.
+   ABS (on when the car has its own settings, +0xf60, or the brake pedal +0x11c1 is under a limit): a wheel locking past
+   a slip limit that opens with the steering byte (+0x11c2), front and rear apart, has its brake released; a wheel off
+   the ground has its command capped. Sets +0xf0c while it acts.
+   Traction control (+0xf7c): from the driven wheels' slip ratio and slip angle, a throttle cut into +0xefc (0 none, 1
+   all); with +0x11c8 = 1 it also takes spin off them.
    Ghidra read the four slip limits, written as floats at local_70, as byte arrays, and a vector through the same slot. */
 void FUN_8266a198(int param_r3,double param_f1)
 {

@@ -27,6 +27,16 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   compared single races with a band from the first 4 plain runs (59.49-59.57); 17 plain runs span 59.20-59.57. No
   function is implicated, and the leftover-stack-lane explanation had nothing to explain. `handgate.sh` now judges the
   mean of 4 or more runs.
+- **The readable model, `src/physics/` (started 22 Dec; README there):** the handling functions as plain C++ with named
+  fields, in place of the game's in a check build of its own (`-DFM2_PHYSICS_MODEL=ON`, build/deck-tu-model,
+  `~/fm2-round-state/modelbuild.sh`; `modelcheck.sh <tag> <route>...` runs it). Written so far: tyre force, tyre heat and
+  grip, tyre tables, suspension, engine/clutch/brakes/differential, driver assists, state and integration.
+  **Compiled, not yet checked against the game (22 Dec 00:00).**
+- **Stale failures:** the ledger drops evidence when a function's own body changes, not when a callee's does. On 21 Dec
+  82665208, 82664CB0, 82667050, 82668280, 8266B6D8 and 8266B7C0 (the whole substep), all listed as differing, traced
+  clean. `LEDGER_FORGET` takes `ADDR=N` to forget one function's archives up to check-beforeN.
+- **Corrected C (`tools/decomp/cfix/`):** replaces Ghidra's C for a function before lifting; checked like the rest.
+- **Round 110** (lift-all66, `~/fm2-round-state/chain110.sh`) started 21 Dec 23:30.
 - **The power cap:** a 4 W TDP cap (Steam's slider) made every speed gate fail 20-21 Dec; the user had it restored to
   15 W. Check `/sys/class/hwmon/hwmon7/power1_cap` (15000000) before trusting gates; round2.sh skips gates under 15 W.
 - The user edits the repo too: pull --rebase before push.

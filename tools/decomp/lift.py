@@ -1458,6 +1458,10 @@ class Lifter:
             rt = T('float', 8) if as_float and cls == 'f' else parse_type(ret[1])
             if rt is None or not rt.scalar():
                 rt = T('float', int(m.group(3))) if cls == 'f' else T('int', int(m.group(3)), False)
+            if as_float and cls == 'r' and self.f1only:
+                # Ghidra has the callee return an int, but this function only ever reads its calls' f1 (821F8E98,
+                # 21 Dec: fmr f3,f1 after 821F8AA8, whose r3 is a leftover pointer; 64 of 64 calls wrong)
+                cls, rt = 'f', T('float', 8)
         elif want is not None:
             rt = want
             # an untyped (undefinedN) result where the original only ever reads a call's f1 (8247B9D0: a double from

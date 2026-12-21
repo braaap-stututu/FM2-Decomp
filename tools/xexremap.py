@@ -103,6 +103,8 @@ def scan(args):
     lo = min(v[0] for k, v in base.items() if k != '_code')
     hi = max(v[0] + v[1] for k, v in base.items() if k != '_code')
     for root, _, names in os.walk(src_dir):
+        if os.path.relpath(root, src_dir) == 'physics':  # the handling model is written in title-update addresses
+            continue
         for name in sorted(names):
             if not name.endswith(('.cpp', '.h')):
                 continue
