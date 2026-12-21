@@ -9,7 +9,7 @@ P(){ echo "$(date +%H:%M) round: $*" >> $S/progress.md; }
 P "start (set $ALL, ledger mode)"
 # the lifter the set was made with, for the keep at the end: lift.py changing during a round kept bodies no check had
 # run (round 61, 5 Dec: race start None)
-rm -rf $S/lifter && mkdir -p $S/lifter && cp tools/decomp/lift.py tools/decomp/ppcdir.py $S/lifter/
+rm -rf $S/lifter && mkdir -p $S/lifter && cp -r tools/decomp/lift.py tools/decomp/ppcdir.py tools/decomp/cfix $S/lifter/
 rm -rf out/lift && cp -a $ALL out/lift && touch out/lift/*.cpp
 distrobox enter regpu -- cmake --build build/deck-tu-lift --target fm2 > $S/round_build.log 2>&1 || { P "FAILED check build"; exit 1; }
 P "check build done"

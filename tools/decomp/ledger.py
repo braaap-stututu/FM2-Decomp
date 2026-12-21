@@ -45,6 +45,9 @@ def main(argv):
     # a token upto=N in the file: only archives check-beforeK with K <= N are ignored for them (11 Dec: the evidence
     # of the clean rounds from N on must count, or round 98 dropped the 20 functions round 97's clean recheck kept)
     upto = next((int(t[5:]) for t in forget if t.startswith('upto=')), None)
+    # a token ADDR=N: the same for that function alone (21 Dec: failures from when a callee was still lifted wrong; the
+    # hash covers a function's own body, so fixing 82575A60 left 82665208's 96,138 stale failures in place)
+    own = {t.split('=')[0]: int(t.split('=')[1]) for t in forget if re.fullmatch(r'[0-9A-F]{8}=\d+', t)}
     for spec in rounds:
         setdir, pattern = spec.split(':', 1)
         if setdir not in cache:
@@ -58,9 +61,11 @@ def main(argv):
                 a = f[0]
                 if a not in now or then.get(a) != now[a]:
                     continue
-                if a in forget and 'check-before' in path:
+                if (a in forget or a in own) and 'check-before' in path:
                     m = re.search(r'check-before(\d+)', path)
-                    if upto is None or (m and int(m.group(1)) <= upto):
+                    if a in own and m and int(m.group(1)) <= own[a]:
+                        continue
+                    if a in forget and (upto is None or (m and int(m.group(1)) <= upto)):
                         continue
                 e = acc.setdefault(a, [0, 0, 0, '', 0, 0, '', 0, 0])
                 e[0] += int(f[1]); e[1] += int(f[2]); e[2] += int(f[3])

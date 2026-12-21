@@ -219,6 +219,25 @@ STACK_STORE = re.compile(r'PPC_STORE_U(?:8|16|32|64)\(ctx\.r1\.u32 \+ (\d+),')
 STACK_ARGS = 0x50  # the first stack argument (the ninth integer one): stw r11,84(r1) before 82774DA0's call
 
 
+def stack_pairs(body):
+    """{(call target, argument register): {r1 offsets}} for the argument registers the original loads whole (ld) from its
+    own frame before a call: a structure passed by value, two floats a register"""
+    out, last = {}, {}
+    for line in body.split('\n'):
+        w = ARG_WRITE.match(line)
+        if w and w.group(1) == 'r':
+            m = re.search(r'PPC_LOAD_U64\(ctx\.r1\.u32 \+ (\d+)\)', line)
+            last['r' + w.group(2)] = int(m.group(1)) if m else None
+        c = ARG_CALL.search(line)
+        if c:
+            target = int(c.group(1), 16) if c.group(1) else c.group(2) or 'indirect'
+            for r, n in last.items():
+                if n is not None:
+                    out.setdefault((target, r), set()).add(n)
+            last = {}
+    return out
+
+
 def call_setup(body):
     """{call target (an address, or 'indirect'): the argument registers the original writes before calling it, and
     'sN' for each stack argument slot it stores to (the lifter passes none)}"""
@@ -284,6 +303,13 @@ def call_setup(body):
                         n = int(r[1:])
                         if r in used and any('%s%d' % (k, i) not in regs for i in range(first, n)):
                             regs.discard(r)
+                # vectors likewise go in v1, v2, ...: v0 or a v13 alone is scratch (21 Dec: 826635B8, the tyre heat
+                # model, rejected over v0 and v13)
+                if VEC_GAPS:
+                    run = 1
+                    while 'v%d' % run in regs:
+                        run += 1
+                    regs = {r for r in regs if r[0] != 'v' or 1 <= int(r[1:]) < run}
             out.setdefault(target, set()).update(regs | stack)
             written, last, stack, used = {}, {}, set(), set()
             ctr = None
@@ -391,6 +417,22 @@ def float_chains(body):
     return chains
 
 
+def rounded_products(body):
+    """whether every fctid/fctiw(z) of a recompiled body converts the result of an fmuls (163 functions; 26 mix it with
+    others and are left alone)"""
+    last, srcs = {}, []
+    for line in body.split('\n'):
+        m = INSN.match(line)
+        if not m:
+            continue
+        op, ops = m.group(1), [x.strip() for x in m.group(2).split(',')]
+        if op.startswith('fcti'):
+            srcs.append(last.get(ops[1]))
+        if ops and re.fullmatch(r'f\d+', ops[0]) and not op.startswith(('stf', 'fcmp')):
+            last[ops[0]] = op
+    return bool(srcs) and all(x == 'fmuls' for x in srcs)
+
+
 # a + b with only b a product: an fadds of an fmuls (rounded), as in a - b (21 Dec: 82575A60's fadds f11,f9,f6 after
 # fmuls f6); LIFT_FUSED_LEFT_ONLY=0 treats it as a reordered fmadds, as before
 FUSED_LEFT_ONLY = os.environ.get('LIFT_FUSED_LEFT_ONLY', '1') != '0'
@@ -401,6 +443,11 @@ UNREAD_VOID = (set(open(os.environ['LIFT_UNREAD_VOID']).read().upper().split()) 
                else set())
 RAW_LIVEOUT = None  # liveout.json as read (main)
 PIECE_LOAD = os.environ.get('LIFT_PIECE_LOAD', '1') != '0'  # pieces of in-memory integers read alone, raw stays raw
+FOLD_CONST = os.environ.get('LIFT_FOLD_CONST', '1') != '0'  # branches on read-only constants (const_cond); 0: as printed
+VEC_GAPS = os.environ.get('LIFT_VEC_GAPS', '1') != '0'  # a call through a pointer takes v1.. without gaps; 0: any vN set
+CFIX = os.environ.get('LIFT_CFIX', '1') != '0'  # corrected C (cfix/); 0: Ghidra's
+STACK_PAIRS = os.environ.get('LIFT_STACK_PAIRS', '1') != '0'  # structures by value in registers (stack_pairs); 0: as before
+INT_ROUND = os.environ.get('LIFT_INT_ROUND', '1') != '0'  # the fmuls before a fctidz (rounded_products); 0: as before
 SQRT_SINGLE = os.environ.get('LIFT_SQRT_SINGLE', '1') != '0'  # SQRT of a float is a float (fsqrts); 0: double, as before  # render_sums' fallback (21 Dec); 0: flat, as before
 LOAD_KEY = (re.compile(r'^lift::Load<float>\(base, v_param_r(\d+)\)$'),
             re.compile(r'^lift::Load<float>\(base, uint32_t\(\(v_param_r(\d+) \+ int32_t\((0x[0-9a-f]+)u\)\)\)\)$'),
@@ -458,6 +505,8 @@ class Lifter:
         self.prod_ops = {}  # product code -> its two operands' codes
         self.sums = {}  # '@SUMn@' -> [product code, ...] (a float sum of products, rendered in lift())
         self.fchains = []  # float_chains() of the recompiled function
+        self.pairs = {}  # stack_pairs() of the recompiled function
+        self.mulint = False  # every float-to-int conversion of the original takes an fmuls' result (rounded_products)
         self.convs = (1, 1)  # (fcfid count, fctiw/fctid count): the conversions the original makes
         self.i2f_mem = self.i2f_other = 0  # int-to-float casts of 4-byte memory reads, and the others
         self.reinterp_mem = False  # those memory reads' casts are reinterpretations
@@ -630,6 +679,10 @@ class Lifter:
                          or (t.kind == 'int' and st.kind == 'float' and not self.convs[1]))):
                 # a conversion the original never makes: Ghidra's cast is a reinterpretation of the bits
                 return ('r', 'std::bit_cast<%s>(%s(%s))' % (t.cpp(), st.cpp(), code), t)
+            if self.mulint and t.kind == 'int' and st.kind == 'float' and st.size == 8 and isinstance(n.expr, c_ast.BinaryOp) and n.expr.op == '*':
+                # fmuls then fctidz/fctiwz: Ghidra's C has the product in double and loses its rounding to single, so a
+                # product just under an integer truncated one lower (21 Dec: 8265F878's table index, 5 of 156,359)
+                code = 'float(%s)' % code
             return ('r', '%s(%s)' % (t.cpp(), code), t)
         if isinstance(n, c_ast.UnaryOp):
             return self.unary(n)
@@ -1321,6 +1374,14 @@ class Lifter:
                     if it.kind == 'int' and it.size == 8:
                         code, t = ic, it
             m = REG.match(sig[i]) if sig and i < len(sig) and sig[i] else None
+            sl = re.fullmatch(r'uint32_t\(sp \+ (-?\d+)\)', v[1]) if self.pairs and v[0] == 'mem' and t.size == 4 else None
+            if sl and int(sl.group(1)) % 8 == 4:
+                # a structure passed by value: the original loads each register whole (ld r5,96(r1)) and Ghidra's C has
+                # the low word only (21 Dec: 82573038 and 82574808 pass a matrix so; the callee got half of it)
+                reg = m.group(1) + m.group(2) if m else 'r%d' % ri
+                at = int(sl.group(1)) - 4
+                if at + self.frame in self.pairs.get((target[1] if target[0] == 'fn' else 'indirect', reg), ()):
+                    code, t = 'lift::Load<uint64_t>(base, uint32_t(sp + %d))' % at, T('int', 8, False)
             sm = re.fullmatch(r'Stack\[(0x[0-9a-fA-F]+)\]:4', sig[i]) if sig and i < len(sig) and sig[i] else None
             if sm and t.kind in ('int', 'ptr', 'bool'):
                 # a stack argument: into the outgoing slot of this function's frame, which the callee finds above its
@@ -1473,7 +1534,17 @@ class Lifter:
         elif isinstance(n, c_ast.Return):
             self.ret_stmt(n, out, p)
         elif isinstance(n, c_ast.If):
-            out.append(p + 'if (%s) {' % self.rv(n.cond)[0])
+            cond = self.rv(n.cond)[0]
+            known = const_cond(cond)
+            if known is not None:
+                # a clamp's fsel on a constant (-1.0 < 0.0): one side never runs, so as a branch it could never be
+                # covered and the function never kept (21 Dec: 82665208, 82664CB0, 8265DC68)
+                out.append(p + '{ // %s: always %s' % (cond, str(known).lower()))
+                if known or n.iffalse:
+                    self.st(n.iftrue if known else n.iffalse, out, ind + 1)
+                out.append(p + '}')
+                return
+            out.append(p + 'if (%s) {' % cond)
             out.append(p + '    ' + self.block())
             self.st(n.iftrue, out, ind + 1)
             out.append(p + '} else {')
@@ -1992,6 +2063,38 @@ def sanitize(name):
     return re.sub(r'[^\w]', '_', name.replace('::~', '__dtor_').replace('::', '__'))
 
 
+CONST_COND = re.compile(r'\(+lift::Load<(float|double)>\(base, 0x(8[0-9A-F]{7})u\)\)* (<|<=) 0\.0\)')
+RDATA = (0x82000600, 0x82000600 + 0x18345C)  # the image's read-only data (out/tu4/image.sections)
+IMAGE = None
+
+
+def const_cond(code):
+    """True or False for a rendered condition that compares a constant in the read-only data with 0.0, else None"""
+    global IMAGE
+    m = CONST_COND.fullmatch(code) if FOLD_CONST else None
+    if not m or not RDATA[0] <= int(m.group(2), 16) < RDATA[1]:
+        return None
+    if IMAGE is None:
+        IMAGE = open(os.path.join(ROOT, 'out', 'tu4', 'image.bin'), 'rb').read()
+    v = struct.unpack_from('>f' if m.group(1) == 'float' else '>d', IMAGE, int(m.group(2), 16) - 0x82000000)[0]
+    return v < 0 if m.group(3) == '<' else v <= 0
+
+
+def cfix(f):
+    """(C, LiftInfo entry) of a function: its corrected C (cfix/<address>.c next to this file, so a round's copy of the
+    lifter has its own) or Ghidra's. A corrected file's local_<hex> variables are at entry r1 minus that"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cfix', f['addr'] + '.c')
+    if not CFIX or not os.path.exists(path):
+        return f['c'], f
+    c = open(path).read()
+    stack = [{'name': n, 'type': '', 'size': 0, 'storage': 'Stack[-0x%x]:4' % int(h, 16)}
+             for n, h in sorted(set(re.findall(r'\b(local_([0-9a-f]+))\b', c)))]
+    # (its other undefined1 name [16] variables are vector registers, as Ghidra's auVar)
+    stack += [{'name': n, 'type': '', 'size': 16, 'storage': 'HASH:0:16'}
+              for n in sorted(set(re.findall(r'\bundefined1 (\w+) ?\[16\];', c))) if not n.startswith('local_')]
+    return c, dict(f, c=c, locals=[l for l in f['locals'] if l['name'] not in {x['name'] for x in stack}] + stack)
+
+
 def prepare(c, names_by_raw):
     """Ghidra's C -> (parseable C, sanitized name -> address for the qualified names it uses)"""
     c = re.sub(r'/\*.*?\*/', '', c, flags=re.S)
@@ -2233,6 +2336,8 @@ def main(argv):
     fround = set()  # functions with fctid then fcfid: a rounding to nearest (Lifter.fround)
     fchains = {}  # their fmuls/fmadds chains (float_chains)
     convs = {}  # (has fcfid, has fctiw/fctid) per function
+    pairs = {}  # argument registers loaded whole from the frame (stack_pairs)
+    mulint = set()  # functions converting only fmuls results to int (rounded_products)
     frame_only = set()  # functions that store only into their own frame (stores_outside_frame)
     nolog = set()  # functions a logged copy can't record (LOGGABLE)
     f1only = set()  # functions whose calls' results are read from f1 only (results_after_calls)
@@ -2251,6 +2356,7 @@ def main(argv):
                 if re.search(r'memcpy\(|memset\(|simde_mm_store\w*\(\(\w+\*\)\(base|__savevmx|ctx\.v(?:1[4-9]|2\d|3[01]|6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.', body):
                     nolog.add(a)
                 setups[a] = call_setup(body)
+                pairs[a] = stack_pairs(body) if STACK_PAIRS else {}
                 if re.search(r'// fn?m(?:add|sub)s ', body):
                     fused.add(a)
                     fchains[a] = float_chains(body)
@@ -2261,6 +2367,8 @@ def main(argv):
                 # Ghidra's C is a reinterpretation, without fctiw/fctid a float-to-int one (82675618: stfs of a float
                 # through Ghidra's uint *, printed param_r3[3] = (uint)fVar1)
                 convs[a] = (len(re.findall(r'// fcfid', body)), len(re.findall(r'// fcti', body)))
+                if INT_ROUND and rounded_products(body):
+                    mulint.add(a)
                 if FROUND and re.search(r'// fctid (f\d+),f\d+\n(?:.*\n){0,4}?\s*// fcfid f\d+,\1\b', body):
                     fround.add(a)
                 after = results_after_calls(body)
@@ -2351,7 +2459,7 @@ def main(argv):
                 # its callee returns a vector (in v1...), which Ghidra's C doesn't see: the caller's C uses what it
                 # passed in instead (82572AF8 stored its own v1 after 825370F0, 9 Dec: always wrong). 7 lifted, 0 kept
                 raise Reject('calls a function with a vector result')
-            c = f['c']
+            c, f = cfix(f)
             if SELF_POINTER.search(c):
                 raise Reject('Ghidra stores a string buffer pointer into the buffer')
             if len(c) > 150000:  # 82750DE0, the 74 KB D3D function: too big for this lifter to finish
@@ -2423,11 +2531,13 @@ def main(argv):
             lifter.fchains = fchains.get(addr, [])
             lifter.convs = convs.get(addr, (1, 1))
             lifter.f1only = addr in f1only
+            lifter.mulint = addr in mulint
+            lifter.pairs = pairs.get(addr, {})
             lifter.extended = extended.get(addr, set())
             code = lifter.lift(fn[0])
             if lifter.i2f_mem and lifter.convs[0] and lifter.i2f_other >= lifter.convs[0]:
                 again = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
-                for k_ in ('overridden', 'vecsets', 'vecsites', 'fround', 'fused', 'fchains', 'convs', 'f1only', 'extended'):
+                for k_ in ('overridden', 'vecsets', 'vecsites', 'fround', 'fused', 'fchains', 'convs', 'mulint', 'pairs', 'f1only', 'extended'):
                     setattr(again, k_, getattr(lifter, k_))
                 again.reinterp_mem = True
                 code, lifter = again.lift(fn[0]), again
