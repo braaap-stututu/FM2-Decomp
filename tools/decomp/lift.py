@@ -820,6 +820,14 @@ class Lifter:
             if op in ('<<', '>>') and at.kind == 'vec' and bt.kind == 'int':
                 return ('r', '(%s %s int(%s))' % (a, op, b), VEC)
             raise Reject('vector ' + op)
+        if op in ('+', '-', '*', '/', '==', '!=', '<', '>', '<=', '>='):
+            # Ghidra's undefinedN (raw bits) in float arithmetic is that float's bits: a conversion would be printed
+            # as a cast. (82576538, a vector clamp: param_v1._0_4_ - (float)param_f1 compared the lane's bits as an
+            # integer, 1.1e9, and returned the bound 20000 for every lane; 581 wrong of 72,852, 21 Dec)
+            if at.kind == 'float' and bt.kind == 'int' and bt.raw and bt.size == at.size:
+                b, bt = 'std::bit_cast<%s>(%s(%s))' % (at.cpp(), bt.cpp(), b), at
+            elif bt.kind == 'float' and at.kind == 'int' and at.raw and at.size == bt.size:
+                a, at = 'std::bit_cast<%s>(%s(%s))' % (bt.cpp(), at.cpp(), a), bt
         if op in ('&&', '||'):
             return ('r', '(%s %s %s)' % (a, op, b), T('int', 4, True))
         if op in ('==', '!=', '<', '>', '<=', '>='):
