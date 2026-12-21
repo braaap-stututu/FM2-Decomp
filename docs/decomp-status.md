@@ -7,6 +7,15 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 ## Start here (next session)
 
 **Run 6 (20-27 Dec 2026, a week the user granted; physics only).** State on 21 Dec 08:00:
+- **Best ungated set: round 107** (`out/lift-kept107`, `~/fm2-round-state/kept107.txt`, lift-all57): physics **698** of
+  1,380, **substep 196/235** (round 104: 664, 179). New in the substep: 82665D18 (suspension force), 8265EDB8 (aero),
+  82663DF0 (TireAeroHack), 82576538, 825370F0/82572AF8 (vector results), 82572F48/82573400/82573570/82675180 (fused
+  multiply-add rules), 82662E48, 826688D0, 82669840, 8266A7D0, 82664C60, 82668870, 8266B560, 824831F8. Gate it first:
+  `TAG=107 INFO=out/lift-info23 tools/decomp/deck/keepgates.sh` (or a round on it) at 15 W.
+- **Fused multiply-adds (21 Dec, lift-all57):** Ghidra prints fmadds/fmsubs as float arithmetic (its SubfloatFlow
+  shrinks the double product), so the lifter decides: in a - b only the left product is exact (fmsubs tmp - fB; a right
+  product is an fmuls), and an unmatched sum of products keeps Ghidra's nesting, each + an fmadds. Most of the step
+  functions that differed had these instructions; 82575A60 (contact plane) 61% -> 11% wrong (1-ULP now).
 - **Good set still round 104.** Rounds 105 (`out/lift-kept105`, lift-all54) and 106 (`out/lift-kept106`, lift-all56:
   physics 691 of 1,380, **substep 192/235**) are **ungated**: since 21:19 on 20 Dec the Deck runs at a **4 W TDP limit**
   (hwmon7 `power1_cap`, Steam's slider), and at 4 W even the plain build never reaches its race in time, so racestart,
