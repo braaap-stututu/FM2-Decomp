@@ -6,7 +6,29 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 
 ## Start here (next session)
 
-**Paused 12 Dec 2026 (00:15) at the user's request, mid run 5; nothing running, no check-ins scheduled.**
+**Run 6 (20-27 Dec 2026, a week the user granted; physics only).** State on 21 Dec 08:00:
+- **Good set still round 104.** Rounds 105 (`out/lift-kept105`, lift-all54) and 106 (`out/lift-kept106`, lift-all56:
+  physics 691 of 1,380, **substep 192/235**) are **ungated**: since 21:19 on 20 Dec the Deck runs at a **4 W TDP limit**
+  (hwmon7 `power1_cap`, Steam's slider), and at 4 W even the plain build never reaches its race in time, so racestart,
+  racefreeze, ab and handgate all fail whatever the code. round2.sh now skips the gates under 15 W; gate 106 with
+  `keepgates.sh` once the limit is back. Game jobs run under `kde-inhibit --power --screenSaver` (the screen went off
+  after 30 min idle on AC: no frames).
+- **Checker fixes (20 Dec):** one poison pattern for both runs of a check (s.calls is shared between threads: 8265DC68's
+  and 8265EDB8's lane-3 "differences" were one call's pattern against the next's); NaN words equal in the twin compare
+  (8266A7D0); 256 branches; vector results (LiftReturn::Vec). FM2_LIFT_TRACE now prints lifted/twin/real bytes, the
+  store sequences and the (non-stack) read sequences from where the two runs part.
+- **Lifter fixes:** Ghidra's `--x` is two negations (82665D18, the suspension force, subtracted 1.0 in its bump-stop
+  branch); flush mode off before scalar floats in every function (82669840 stored a denormal force as 0; the ledger hash
+  ignores these calls, so no kept function changed); vector results via `ApplyVecRetFm2` (vec128 in v1, LiftInfo 23,
+  Ghidra backup `~/fm2-ghidra/FM2-before-vecrets`); raw lane bits in float arithmetic are the float (82576538);
+  raw casts between sizes (std/lfd/fcfid, lfs); doubles into 4-byte pieces rounded (82662E48 lifted).
+- **Verified alone (traces):** 8265DC68, 8265EDB8 (aero), 8265F878, 82665D18, 826688D0, 82669840, 8266A7D0,
+  82663DF0 (TireAeroHack), 82576538, 82662E48: no wrong calls.
+- **Open:** 82665208 and 82664CB0 (wheel ground contact) differ in lane 3 of the contact plane at wheel+0x90
+  ((0,1,0,d): d 181.48 vs 181.50; 203 vs 1.23); every input matches the asm on paper; the read-sequence trace is next.
+  8266B7C0 (substep) differs on some drive5 runs only. 8266A198 uses local_70 as value and address (not lifted).
+
+Paused 12 Dec 2026 (00:15) before this run:
 
 To resume:
 - **Good set: round 104** (`out/lift` = `out/lift-kept104`, `~/fm2-round-state/kept104.txt`; build/deck-tu-kept is built

@@ -896,6 +896,31 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         };
         Log("lift trace %08X: stores part at #%zu of %zu/%zu; lifted %s", s.address, k, liftSeq.size(), twinSeq.size(), dump(liftSeq, k).c_str());
         Log("lift trace %08X: twin from #%zu: %s", s.address, k, dump(twinSeq, k).c_str());
+        // the reads outside the dead stack, as runs of addresses with their bytes, from where the two runs part
+        auto runs = [&](const std::vector<ReadByte>& rs) {
+            std::vector<std::pair<uint32_t, std::string>> out;
+            for (const ReadByte& r : rs)
+            {
+                if (dead(r.addr))
+                    continue;
+                if (!out.empty() && out.back().first + out.back().second.size() / 2 == r.addr && out.back().second.size() < 32)
+                    out.back().second += Hex(r.value, 2);
+                else
+                    out.push_back({ r.addr, Hex(r.value, 2) });
+            }
+            return out;
+        };
+        const auto lr = runs(reads), tr = runs(twinReads);
+        size_t j = 0;
+        while (j < lr.size() && j < tr.size() && lr[j] == tr[j])
+            j++;
+        std::string ls, ts;
+        for (size_t i = j; i < lr.size() && i < j + 10; i++)
+            ls += Hex(lr[i].first, 8) + ":" + lr[i].second + " ";
+        for (size_t i = j; i < tr.size() && i < j + 10; i++)
+            ts += Hex(tr[i].first, 8) + ":" + tr[i].second + " ";
+        Log("lift trace %08X: reads part at #%zu of %zu/%zu; lifted %s", s.address, j, lr.size(), tr.size(), ls.c_str());
+        Log("lift trace %08X: twin reads from #%zu: %s", s.address, j, ts.c_str());
     }
     if (!(memSame && retSame) && !twin)
     {
