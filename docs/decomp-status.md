@@ -11,6 +11,12 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   physics 698, **substep 199/235**. Since 107: 82575A60 (a lone right product of + is an fmuls), 82480B18/82573630
   (pieces of in-memory integers read alone, raw stays raw), fsqrts single; the tyre force 826660C8 checks clean
   (0 of 170,012) but 27 of its 71 branches never ran (reversing / sliding the other way / swapped table axes).
+- **Coverage, not correctness, now holds back most clean physics-step functions** (ledger, round 109): 8265DC68
+  (wheel frame) misses blocks 3, 6, 8, 9, 13, 17, 19, 20 (13 = the whole path for `wheel+764 != 1`, a second
+  suspension geometry; wheel+764 is set by the car setup 82656CF8 from car data: find a car that has it and add a
+  route), 826633D0 blocks 5, 8, 8266AEB8 11 of 62, the tyre 826660C8 27 of 71 (reversing, the other slide direction,
+  swapped table axes). 8265F878 (5 of 156,359 wrong): fmuls then fctidz (a table index); Ghidra's C loses the
+  single rounding of the product, the lifted code truncates the double product.
 - Round 107 (for reference) (`out/lift-kept107`, `~/fm2-round-state/kept107.txt`, lift-all57): physics **698** of
   1,380, **substep 196/235** (round 104: 664, 179). New in the substep: 82665D18 (suspension force), 8265EDB8 (aero),
   82663DF0 (TireAeroHack), 82576538, 825370F0/82572AF8 (vector results), 82572F48/82573400/82573570/82675180 (fused
