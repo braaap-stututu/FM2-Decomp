@@ -65,7 +65,7 @@ if [ "${PHYS_ONLY:-}" = 1 ]; then  # keep: the last good kept set (KEEP_BASE, a 
   sort -u ${KEEP_BASE:?PHYS_ONLY needs KEEP_BASE} $S/phystree.txt > $S/allow$TAG.txt
   awk 'NR==FNR{a[$1]=1;next} FNR==1||($1 in a)' $S/allow$TAG.txt out/ledger.tsv > $S/ledger$TAG.tsv; LEDGER=$S/ledger$TAG.tsv
 fi
-distrobox enter regpu -- env LIFT_ROOT="$D" LIFT_LOGGED_INDIRECT=${LIFT_LOGGED_INDIRECT:-1} python3 -I $S/lifter/lift.py $INFO/info.jsonl --keep $LEDGER > $S/round_keep.log 2>&1
+distrobox enter regpu -- env LIFT_ROOT="$D" LIFT_LOGGED_INDIRECT=${LIFT_LOGGED_INDIRECT:-1} LIFT_UNREAD_VOID="${LIFT_UNREAD_VOID:-}" python3 -I $S/lifter/lift.py $INFO/info.jsonl --keep $LEDGER > $S/round_keep.log 2>&1
 P "keep: $(tail -1 $S/round_keep.log | cut -c1-120)"
 echo " $(cat $S/ledger_this.txt)" >> $S/ledger_rounds.txt  # later rounds count this one's files where they'll be archived
 rm -rf out/lift-kept$TAG; cp -a out/lift out/lift-kept$TAG

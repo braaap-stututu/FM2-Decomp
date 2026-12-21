@@ -395,6 +395,11 @@ def float_chains(body):
 # fmuls f6); LIFT_FUSED_LEFT_ONLY=0 treats it as a reordered fmadds, as before
 FUSED_LEFT_ONLY = os.environ.get('LIFT_FUSED_LEFT_ONLY', '1') != '0'
 FUSED_TREE = os.environ.get('LIFT_FUSED_TREE', '1') != '0'
+# LIFT_UNREAD_VOID=<file of addresses>: only these (functions whose checks failed on the return register alone; as
+# every int function it changed the check terms of 4,042, 739 of them kept)
+UNREAD_VOID = (set(open(os.environ['LIFT_UNREAD_VOID']).read().upper().split()) if os.environ.get('LIFT_UNREAD_VOID')
+               else set())
+RAW_LIVEOUT = None  # liveout.json as read (main)
 PIECE_LOAD = os.environ.get('LIFT_PIECE_LOAD', '1') != '0'  # pieces of in-memory integers read alone, raw stays raw
 SQRT_SINGLE = os.environ.get('LIFT_SQRT_SINGLE', '1') != '0'  # SQRT of a float is a float (fsqrts); 0: double, as before  # render_sums' fallback (21 Dec); 0: flat, as before
 LOAD_KEY = (re.compile(r'^lift::Load<float>\(base, v_param_r(\d+)\)$'),
@@ -1569,6 +1574,13 @@ class Lifter:
                 raise Reject('return type ' + self.rtype.kind)
         self.ret_kind = ('LiftReturn::None' if r['storage'] == '<VOID>' else 'LiftReturn::Vec' if VEC_RET.match(r['storage'])
                          else 'LiftReturn::Float' if r['storage'].startswith('f') else 'LiftReturn::Int')
+        if (UNREAD_VOID and self.ret_kind == 'LiftReturn::Int' and RAW_LIVEOUT is not None
+                and self.info['addr'].upper() in UNREAD_VOID
+                and 'r3' not in RAW_LIVEOUT.get(self.info['addr'].upper(), [])):
+            # an int return no direct caller reads (21 Dec: 826602A0 "returns" a later call's leftover r3, 6% of
+            # 5.1M calls differed): checked as void, so its r3 is only counted (void_r3), and the keep's void-r3
+            # rule keeps it only where no caller can read r3 (no reads after direct calls, address not held)
+            self.ret_kind = 'LiftReturn::None'
 
         # which variables have their address taken (they live in guest memory, on the stack)
         class Addr(c_ast.NodeVisitor):
@@ -2138,6 +2150,8 @@ def main(argv):
     # the registers besides r3 and f1 that callers read after each function returns (livein.py), for the check to
     # compare: bits r3-r10 0-7, f1-f13 8-20, as LiftStats::outs
     liveout = {}
+    global RAW_LIVEOUT
+    RAW_LIVEOUT = {k.upper(): v for k, v in json.load(open(os.path.join(ROOT, 'out', 'decomp', 'liveout.json'))).items()}
     for a, regs in json.load(open(os.path.join(ROOT, 'out', 'decomp', 'liveout.json'))).items():
         bits = 0
         for r in regs:
