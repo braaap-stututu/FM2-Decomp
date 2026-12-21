@@ -27,6 +27,8 @@ mass and multiplied by the car's `CurbWeight` (units of 100 kg) into the wheel's
 Verified so far (12 Dec, round 104, where the work paused): **179 of the substep's 235 functions** (211 lifted), the trig helpers among them are lifted code that agreed with the
 original on every checked call and are kept in the build: the tyre force, the integration and the setup among them;
 not yet the suspension force (`82665D18`: differs on 1.8% of calls) or the ground contact (`82665208`: on nearly all).
+Since then (21 Dec, round 109): **199 of 235**, the suspension force and the aerodynamics among them; the ground contact
+and the whole substep (`8266B7C0`) agree with the original on 16,384 of 16,384 traced calls each.
 
 ## Classes
 
@@ -278,6 +280,59 @@ per-wheel function) not either (Ghidra's "restarted to delay deadcode eliminatio
 
 **235 functions** run in the substeps (`~/fm2-round-state/stepfns.txt`), **154 kept** (round 75). The other 81: not
 lifted 44, differ 33 (memory 25, big 3, stack 3, return 2), other 4. These are the core of the handling model.
+
+### Tyre temperature, pressure, wear and grip: 826635B8 (code, 21 Dec; lifted, checks pending)
+
+Per wheel and step (`dt` = param_f1). `w` = wheel (car+0x11D0 + 0x3C0 i), `t` = its tyre data (`*(w+0x3B0)`),
+`surf` = the ground's grip factor (surface record +4; 1 with no contact). Temperatures are in °F, ambient fixed at 70.
+
+    load  = w[0x264] + w[0x284]                      speed = |(w[0x288], w[0x290])|
+    slip' = w[0x220] * C(load) / C(0.425 m g)        (C = the piecewise curve at t+0x24, 8266E548)
+    kL = load * t[0xB98] + 1      kV = speed * t[0xB94] + 1
+    q  = |w[0x8] * w[0x300]| * kL * t[0xB88]  +  kL * kV * A(slip') * t[0xB8C] * surf     (0 off the ground)
+    A  = piecewise linear through (t[0xB9C], t[0xBA0]), (t[0xBA4], t[0xBA8]), (t[0xBAC], t[0xBB0])
+
+    tread k (w+0x2C, +0x30, +0x34; one edge, middle, other edge):
+      dT/dt = (70 - T)(1 + air * t[0xB84]) t[0xB78]  -  max(T - t[0xB80], 0) t[0xB7C]
+              + q * (1 + e, 1, 1 - e)  +  h            e = the camber's share, clamped to +-t[0xBE4] over +-t[0xBE0]
+    core (w+0x38):
+      dT/dt = B(slip') kL kV t[0xBB8] surf  -  T t[0xBBC]  -  max(Tavg - t[0xBC0], 0) t[0xBC4]  -  h
+      B through (t[0xBC8], t[0xBCC]), (t[0xBD0], t[0xBD4]);  h = min(T t[0xBD8], t[0xBDC]);  Tavg = mean(treads) + core
+    pressure (w+0x3C): follows the gas law, p -> cold p (w+0x34C) * K(Tavg) / K(cold T, w+0x348) at rate t[0xBB4],
+      K(F) = 0.5556 F + 255.37 (kelvin)
+    wear (w+0x40), kept in 0..limit: += W1(Tavg) W2(p) q t[0xB90] * rate * dt      (tables t+0x754, t+0x824)
+
+Then the two grip multipliers the tyre force uses, w+0x48 and w+0x4C (longitudinal and lateral, or the reverse: they
+differ only in the camber table). With `f(x) = surf * scale * (table(x) - 1)`:
+
+    grip = w[0x370] * (1 + f_temp(Tavg) + f_pressure(p) + f_wear(wear) + f_load + f_camber)
+
+Tables (82675708, linear with clamped ends): temperature t+0x6EC, pressure t+0x7BC, wear t+0x95C, camber t+0x88C and
+t+0x8F4, t+0x9C4 (of the air speed over the wheel). The scales are settings in memory (82A1C8F0 temperature, F4
+pressure, F8 wear, FC camber; f_load has none). The first three are also multiplied by 0 or 1 from car+0xFD8 (0 = tyre
+heat, pressure and wear have no effect, and wear stays 0; 1 or 2 = they count). car+0xF10 set (an
+assist preset) also skips the temperature, pressure and wear tables; car+0xF98 set makes both multipliers just w[0x370].
+
+### Driver assists: 8266A198 (code, corrected C in `tools/decomp/cfix/8266A198.c`, 21 Dec; checks pending)
+
+Per step, before the forces. Per wheel from w+0x8: slip speed [0], time since the last release [3], brake command [4]
+(0-1, from the pedal byte car+0x11C1 / 255), slip [0x7A].
+- **ABS** (on when car+0xF60 is set, a car with its own settings, or the pedal is under a limit): a limit for the front
+  pair and one for the rear, each opening linearly with |steering byte car+0x11C2| / 127. A braked wheel whose slip
+  passes its limit has its brake command zeroed and its timer restarted; the command stays zero until the timer passes
+  the reapply time. A braked wheel off the ground has its command capped by what its last load could hold
+  (`(t[0xB64] + w[0x33C]) g / max(..., 1e-4)`), clamped to 0..1. car+0xF0C says it acted.
+- **Traction control** (car+0xF7C): the driven wheels' (car+0xD4C: 0 or 1 two wheels, 2 four) mean slip and lateral slip
+  give a throttle cut in car+0xEFC: 0 below a threshold, 1 past threshold + 82A1C918, linear between; the threshold
+  (car+0xF80, or +0xF84 above a set speed) is scaled down as the lateral slip grows, with a floor per drivetrain.
+  In one mode (car+0x11C8 = 1) it also bleeds the driven wheels' slip speed directly.
+
+### Tyre tables: 8266E318 (code, corrected C, 21 Dec; checks pending)
+
+Builds the tables 826660C8 interpolates (0x198-byte rows): [0], [1] = first and last load, [4] row step and [5] its
+inverse, [6] rows; [8], [9], [10] the same for the slip axis, [0xB] columns; then per row the slip at the peak, the peak
+and the values. Axis loads are the source's kgf times 0.0980665 (100 N units). [2] = the load at which the peaks' trend
+(a line through the first and last row's scale) would reach its maximum, and [3] = the smaller of that and the rated load.
 
 ## Coverage (8 Dec)
 
