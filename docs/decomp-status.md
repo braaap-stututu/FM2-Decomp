@@ -7,7 +7,11 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 ## Start here (next session)
 
 **Run 6 (20-27 Dec 2026, a week the user granted; physics only).** State on 21 Dec 08:00:
-- **Best ungated set: round 107** (`out/lift-kept107`, `~/fm2-round-state/kept107.txt`, lift-all57): physics **698** of
+- **Best ungated set: round 109** (`out/lift-kept109`, lift-all61 with `LIFT_UNREAD_VOID=~/fm2-round-state/unread_void.txt`):
+  physics 698, **substep 199/235**. Since 107: 82575A60 (a lone right product of + is an fmuls), 82480B18/82573630
+  (pieces of in-memory integers read alone, raw stays raw), fsqrts single; the tyre force 826660C8 checks clean
+  (0 of 170,012) but 27 of its 71 branches never ran (reversing / sliding the other way / swapped table axes).
+- Round 107 (for reference) (`out/lift-kept107`, `~/fm2-round-state/kept107.txt`, lift-all57): physics **698** of
   1,380, **substep 196/235** (round 104: 664, 179). New in the substep: 82665D18 (suspension force), 8265EDB8 (aero),
   82663DF0 (TireAeroHack), 82576538, 825370F0/82572AF8 (vector results), 82572F48/82573400/82573570/82675180 (fused
   multiply-add rules), 82662E48, 826688D0, 82669840, 8266A7D0, 82664C60, 82668870, 8266B560, 824831F8. Gate it first:
