@@ -391,7 +391,11 @@ def float_chains(body):
     return chains
 
 
-FUSED_TREE = os.environ.get('LIFT_FUSED_TREE', '1') != '0'  # render_sums' fallback (21 Dec); 0: flat, as before
+# a + b with only b a product: an fadds of an fmuls (rounded), as in a - b (21 Dec: 82575A60's fadds f11,f9,f6 after
+# fmuls f6); LIFT_FUSED_LEFT_ONLY=0 treats it as a reordered fmadds, as before
+FUSED_LEFT_ONLY = os.environ.get('LIFT_FUSED_LEFT_ONLY', '1') != '0'
+FUSED_TREE = os.environ.get('LIFT_FUSED_TREE', '1') != '0'
+SQRT_SINGLE = os.environ.get('LIFT_SQRT_SINGLE', '1') != '0'  # SQRT of a float is a float (fsqrts); 0: double, as before  # render_sums' fallback (21 Dec); 0: flat, as before
 LOAD_KEY = (re.compile(r'^lift::Load<float>\(base, v_param_r(\d+)\)$'),
             re.compile(r'^lift::Load<float>\(base, uint32_t\(\(v_param_r(\d+) \+ int32_t\((0x[0-9a-f]+)u\)\)\)\)$'),
             re.compile(r'^lift::Load<float>\(base, uint32_t\(v_param_r(\d+) \+ int64_t\(int32_t\((0x[0-9a-f]+)u\)\) \* (\d+)\)\)$'))
@@ -904,7 +908,7 @@ class Lifter:
                     return ('r', '(%s - %s)' % (a, b), rt)
                 if pa and not pb:
                     return ('r', 'float((%s) %s double(%s))' % (pa, op, b), rt)
-                if pb and not pa:
+                if pb and not pa and not FUSED_LEFT_ONLY:
                     return ('r', 'float(double(%s) %s (%s))' % (a, op, pb), rt)
         if op in ('+', '-', '*', '/', '%', '&', '|', '^'):
             return ('r', '(%s %s %s)' % (a, op, b), rt)
@@ -1206,6 +1210,9 @@ class Lifter:
             return ('r', '%s(%s < 0 ? -%s : %s)' % (t.cpp(), code, code, code), t)
         if name == 'SQRT':
             code, t = self.rv(args[0])
+            if SQRT_SINGLE and t.kind == 'float' and t.size == 4:
+                # fsqrts: the root rounded to single (21 Dec: 82485808 kept it double, then 1 ULP off)
+                return ('r', 'float(__builtin_sqrt(double(%s)))' % code, T('float', 4))
             return ('r', 'double(__builtin_sqrt(double(%s)))' % code, T('float', 8))
         return None
 
