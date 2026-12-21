@@ -590,6 +590,15 @@ class Lifter:
                 raise Reject('cast to ' + t.kind)
             if st.kind == 'float' and t.kind == 'ptr':
                 raise Reject('float to pointer')
+            if t.kind == 'float' and st.kind == 'int' and st.raw and t.size != st.size:
+                # raw bits of another size than the float (21 Dec, 8266A198/826635B8 in the car step):
+                if st.size == 8:
+                    # (float)_local_70 of an 8-byte stack slot: the original's std/lfd/fcfid, a conversion of the
+                    # 64-bit integer
+                    return ('r', '%s(int64_t(%s))' % (t.cpp(), code), t)
+                if st.size == 4 and t.size == 8:
+                    # (double)local_e0._0_4_: lfs, the single's bits widened
+                    return ('r', 'double(std::bit_cast<float>(uint32_t(%s)))' % code, t)
             if (t.kind == 'float' and st.kind == 'int' and st.raw) or (st.kind == 'float' and t.kind == 'int' and t.raw):
                 if t.size != st.size:
                     raise Reject('reinterpret between sizes')
@@ -961,6 +970,10 @@ class Lifter:
             rc, rt = self.rv(n.rvalue)
             u = 'uint%d_t' % (8 * size)
             if rt.kind == 'float':
+                if rt.size == 8 and size == 4:
+                    # a double into a 4-byte piece: the original rounds it to single first (frsp; 82662E48's
+                    # auVar8._0_4_ = DAT / SQRT(x), 21 Dec)
+                    rc, rt = 'float(%s)' % rc, T('float', 4)
                 if rt.size != size:
                     raise Reject('piece of a float between sizes')
                 bits = 'std::bit_cast<%s>(%s(%s))' % (u, rt.cpp(), rc)

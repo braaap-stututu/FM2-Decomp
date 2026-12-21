@@ -381,10 +381,32 @@ void Fm2CheckLongjmp(uint32_t buffer)
     }
 }
 
+// FM2_LIFT_TRACE's store sequences (21 Dec): every store of the traced function's lifted run and of its twin, in
+// order, so the trace shows where the two first part (a final overlay can't: 82665208's contact point lane)
+struct SeqStore
+{
+    uint32_t addr, size;
+    uint8_t bytes[16];
+};
+thread_local std::vector<SeqStore>* t_storeSeq = nullptr;
+thread_local uint32_t t_seqSp = 0; // the traced call's sp: its dead stack (as the check's dead()) isn't recorded
+static void SeqRecord(uint32_t addr, uint32_t size, const uint8_t* b)
+{
+    if (addr < t_seqSp + 0x60 && addr >= t_seqSp - 0x10000)
+        return;
+    if (t_storeSeq && t_storeSeq->size() < 4096)
+    {
+        SeqStore e{ addr, size, {} };
+        memcpy(e.bytes, b, size < 16 ? size : 16);
+        t_storeSeq->push_back(e);
+    }
+}
+
 void Fm2ShadowWrite(uint32_t addr, const void* in, uint32_t size)
 {
     ShadowSizeGuard();
     const uint8_t* b = static_cast<const uint8_t*>(in);
+    SeqRecord(addr, size, b);
     for (uint32_t i = 0; i < size; i++)
         (*t_overlay)[addr + i] = b[i];
 }
@@ -402,6 +424,13 @@ static void ShadowSizeGuard()
 void Fm2ShadowStore(uint32_t addr, uint32_t size, uint64_t value)
 {
     ShadowSizeGuard();
+    if (t_storeSeq)
+    {
+        uint8_t b[8];
+        for (uint32_t i = 0; i < size && i < 8; i++)
+            b[i] = uint8_t(value >> (8 * (size - 1 - i)));
+        SeqRecord(addr, size, b);
+    }
     for (uint32_t i = 0; i < size; i++)
         (*t_overlay)[addr + i] = uint8_t(value >> (8 * (size - 1 - i)));
 }
@@ -553,7 +582,13 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     t_liftBail = false;
     std::vector<uint32_t> liftPoisonReads;
     t_poisonReads = &liftPoisonReads;
+    static const uint32_t traceSeq = getenv("FM2_LIFT_TRACE") ? uint32_t(strtoul(getenv("FM2_LIFT_TRACE"), nullptr, 16)) : 0;
+    std::vector<SeqStore> liftSeq, twinSeq;
+    const bool seq = traceSeq == s.address && s.wrong < 2;
+    if (seq)
+        t_storeSeq = &liftSeq, t_seqSp = sp;
     bool escaped = !RunShadow(lifted, c, base);
+    t_storeSeq = nullptr;
     t_poisonReads = nullptr;
     if (!escaped && t_liftBail) // (a kept build's LIFT_BAIL in a check run: that call isn't judged)
     {
@@ -599,7 +634,10 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         g_fm2Shadow = true;
         t_shadowLoads = 0;
         t_escapedBy = "a fault";
+        if (seq)
+            t_storeSeq = &twinSeq;
         twin = RunShadow(original, o, base);
+        t_storeSeq = nullptr;
         g_fm2Shadow = false;
         t_poisonReads = nullptr;
         t_poisonLo = outerPoisonLo, t_poisonHi = outerPoisonHi;
@@ -825,15 +863,39 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         const auto items = overlay.items();
         std::map<uint32_t, uint8_t> sorted(items.begin(), items.end());
         std::string line;
+        // (lifted/twin/real: the twin's value is what the check compared against, 21 Dec; "--" where it didn't store)
         for (const auto& [a, v] : sorted)
             if (!dead(a))
-                line += Hex(a, 8) + "=" + Hex(v, 2) + "/" + Hex(base[a], 2) + " ";
-        Log("lift trace %08X: overlay (lifted/real) %s", s.address, line.c_str());
+            {
+                const uint8_t* tw = twin ? twinOverlay.get(a) : nullptr;
+                line += Hex(a, 8) + "=" + Hex(v, 2) + "/" + (tw ? Hex(*tw, 2) : std::string("--")) + "/" + Hex(base[a], 2) + " ";
+            }
+        Log("lift trace %08X: overlay (lifted/twin/real) %s", s.address, line.c_str());
         line.clear();
         for (const Logged& e : log)
             if (!dead(e.addr))
                 line += Hex(e.addr, 8) + ":" + std::to_string(e.size) + " ";
         Log("lift trace %08X: original stored %s", s.address, line.c_str());
+        // the two store sequences from where they first part (address, size or bytes), 12 of each
+        size_t k = 0;
+        auto same = [](const SeqStore& x, const SeqStore& y) {
+            return x.addr == y.addr && x.size == y.size && !memcmp(x.bytes, y.bytes, x.size < 16 ? x.size : 16);
+        };
+        while (k < liftSeq.size() && k < twinSeq.size() && same(liftSeq[k], twinSeq[k]))
+            k++;
+        auto dump = [](const std::vector<SeqStore>& v, size_t from) {
+            std::string out;
+            for (size_t i = from; i < v.size() && i < from + 12; i++)
+            {
+                out += Hex(v[i].addr, 8) + ":";
+                for (uint32_t j = 0; j < v[i].size && j < 16; j++)
+                    out += Hex(v[i].bytes[j], 2);
+                out += " ";
+            }
+            return out;
+        };
+        Log("lift trace %08X: stores part at #%zu of %zu/%zu; lifted %s", s.address, k, liftSeq.size(), twinSeq.size(), dump(liftSeq, k).c_str());
+        Log("lift trace %08X: twin from #%zu: %s", s.address, k, dump(twinSeq, k).c_str());
     }
     if (!(memSame && retSame) && !twin)
     {
