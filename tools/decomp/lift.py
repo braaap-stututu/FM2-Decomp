@@ -395,6 +395,7 @@ def float_chains(body):
 # fmuls f6); LIFT_FUSED_LEFT_ONLY=0 treats it as a reordered fmadds, as before
 FUSED_LEFT_ONLY = os.environ.get('LIFT_FUSED_LEFT_ONLY', '1') != '0'
 FUSED_TREE = os.environ.get('LIFT_FUSED_TREE', '1') != '0'
+PIECE_LOAD = os.environ.get('LIFT_PIECE_LOAD', '1') != '0'  # pieces of in-memory integers read alone, raw stays raw
 SQRT_SINGLE = os.environ.get('LIFT_SQRT_SINGLE', '1') != '0'  # SQRT of a float is a float (fsqrts); 0: double, as before  # render_sums' fallback (21 Dec); 0: flat, as before
 LOAD_KEY = (re.compile(r'^lift::Load<float>\(base, v_param_r(\d+)\)$'),
             re.compile(r'^lift::Load<float>\(base, uint32_t\(\(v_param_r(\d+) \+ int32_t\((0x[0-9a-f]+)u\)\)\)\)$'),
@@ -653,7 +654,11 @@ class Lifter:
             off, size = int(m.group(1)), int(m.group(2))
             e = self.ex(n.name)
             if e[0] == 'mem' and size in (1, 2, 4, 8) and (e[2].kind in ('array', 'struct', 'opaque', 'float') or not e[2].scalar()
-                                                            or off + size > e[2].bytes()):
+                                                            or off + size > e[2].bytes()
+                                                            or (PIECE_LOAD and e[2].kind == 'int' and size < e[2].bytes())):
+                # (21 Dec, PIECE_LOAD: also a piece of an integer in memory: its own bytes, not the whole read and
+                # shifted, which read bytes the original hadn't written yet (82573630's uStack_78._0_4_, a "stack"
+                # difference) and lost Ghidra's raw type (the piece was converted in float arithmetic))
                 # a piece of something in memory (s__UUUelement_82119984._0_4_: a global Ghidra typed as a 1-byte char
                 # of a string, read as a float, 4 bytes, by 826660C8, the tyre force candidate, 8 Dec): those bytes at
                 # that address, as bits, whatever Ghidra's type
@@ -668,7 +673,7 @@ class Lifter:
                 code, t = 'std::bit_cast<uint%d_t>(%s(%s))' % (8 * t.size, t.cpp(), code), T('int', t.size, False)
             if t.kind not in ('int', 'ptr') or size not in (1, 2, 4) or off + size > t.bytes():
                 raise Reject('piece of ' + t.kind)
-            rt = T('int', size, False)
+            rt = T('int', size, False, raw=t.kind == 'int' and t.raw and PIECE_LOAD)  # (a piece of raw bits is raw bits)
             return ('r', '%s(uint64_t(%s) >> %d)' % (rt.cpp(), code, 8 * (t.bytes() - off - size)), rt)
         if isinstance(n, c_ast.ExprList):
             keep = getattr(self, 'void_ok', False)
