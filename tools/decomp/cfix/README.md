@@ -10,3 +10,5 @@ like any other lifted function, so nothing here is trusted.
 - Float rules (`lift.py`, "fused"): in a function with multiply-adds, `a * b + c` and `a * b - c` round once (fmadds,
   fmsubs), `c + a * b` and `c - a * b` round the product first (fmuls, then fadds or fsubs).
 - `fsel` is `if (x < 0.0)`, as Ghidra prints it.
+- `82239C08` (22 Dec): counts to 0, 1 or 2; Ghidra typed it `bool`, so the lifted one could never return 2. No race
+  reaches 2; the altered-state checks found it.

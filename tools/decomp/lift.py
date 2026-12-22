@@ -447,6 +447,9 @@ FOLD_CONST = os.environ.get('LIFT_FOLD_CONST', '1') != '0'  # branches on read-o
 VEC_GAPS = os.environ.get('LIFT_VEC_GAPS', '1') != '0'  # a call through a pointer takes v1.. without gaps; 0: any vN set
 CFIX = os.environ.get('LIFT_CFIX', '1') != '0'  # corrected C (cfix/); 0: Ghidra's
 STACK_PAIRS = os.environ.get('LIFT_STACK_PAIRS', '1') != '0'  # structures by value in registers (stack_pairs); 0: as before
+# an fsel printed as if (x < 0.0): it takes the 'less' side for a NaN too (it tests x >= 0). Only in functions with no
+# float compare instruction, where every such if is an fsel (22 Dec, altered states: 8265FC00); LIFT_FSEL_NAN=0: as before
+FSEL_NAN = os.environ.get('LIFT_FSEL_NAN', '1') != '0'
 INT_ROUND = os.environ.get('LIFT_INT_ROUND', '1') != '0'  # the fmuls before a fctidz (rounded_products); 0: as before
 SQRT_SINGLE = os.environ.get('LIFT_SQRT_SINGLE', '1') != '0'  # SQRT of a float is a float (fsqrts); 0: double, as before  # render_sums' fallback (21 Dec); 0: flat, as before
 LOAD_KEY = (re.compile(r'^lift::Load<float>\(base, v_param_r(\d+)\)$'),
@@ -506,6 +509,7 @@ class Lifter:
         self.sums = {}  # '@SUMn@' -> [product code, ...] (a float sum of products, rendered in lift())
         self.fchains = []  # float_chains() of the recompiled function
         self.pairs = {}  # stack_pairs() of the recompiled function
+        self.fselonly = False  # float comparisons are all fsels (FSEL_NAN)
         self.mulint = False  # every float-to-int conversion of the original takes an fmuls' result (rounded_products)
         self.convs = (1, 1)  # (fcfid count, fctiw/fctid count): the conversions the original makes
         self.i2f_mem = self.i2f_other = 0  # int-to-float casts of 4-byte memory reads, and the others
@@ -1548,6 +1552,9 @@ class Lifter:
                     self.st(n.iftrue if known else n.iffalse, out, ind + 1)
                 out.append(p + '}')
                 return
+            if (self.fselonly and isinstance(n.cond, c_ast.BinaryOp) and n.cond.op == '<' and
+                    isinstance(n.cond.right, c_ast.Constant) and n.cond.right.value == '0.0' and cond.endswith(' < 0.0)')):
+                cond = '!%s >= 0.0)' % cond[:-len(' < 0.0)')]
             out.append(p + 'if (%s) {' % cond)
             out.append(p + '    ' + self.block())
             self.st(n.iftrue, out, ind + 1)
@@ -2341,6 +2348,7 @@ def main(argv):
     fchains = {}  # their fmuls/fmadds chains (float_chains)
     convs = {}  # (has fcfid, has fctiw/fctid) per function
     pairs = {}  # argument registers loaded whole from the frame (stack_pairs)
+    fselonly = set()  # functions whose float comparisons are all fsels (FSEL_NAN)
     mulint = set()  # functions converting only fmuls results to int (rounded_products)
     frame_only = set()  # functions that store only into their own frame (stores_outside_frame)
     nolog = set()  # functions a logged copy can't record (LOGGABLE)
@@ -2373,6 +2381,8 @@ def main(argv):
                 convs[a] = (len(re.findall(r'// fcfid', body)), len(re.findall(r'// fcti', body)))
                 if INT_ROUND and rounded_products(body):
                     mulint.add(a)
+                if FSEL_NAN and re.search(r'// fsel', body) and not re.search(r'// fcmp', body):
+                    fselonly.add(a)
                 if FROUND and re.search(r'// fctid (f\d+),f\d+\n(?:.*\n){0,4}?\s*// fcfid f\d+,\1\b', body):
                     fround.add(a)
                 after = results_after_calls(body)
@@ -2536,12 +2546,13 @@ def main(argv):
             lifter.convs = convs.get(addr, (1, 1))
             lifter.f1only = addr in f1only
             lifter.mulint = addr in mulint
+            lifter.fselonly = addr in fselonly
             lifter.pairs = pairs.get(addr, {})
             lifter.extended = extended.get(addr, set())
             code = lifter.lift(fn[0])
             if lifter.i2f_mem and lifter.convs[0] and lifter.i2f_other >= lifter.convs[0]:
                 again = Lifter(f, names, rets, frame, known, sigs, setups.get(addr, {}), livein, imports)
-                for k_ in ('overridden', 'vecsets', 'vecsites', 'fround', 'fused', 'fchains', 'convs', 'mulint', 'pairs', 'f1only', 'extended'):
+                for k_ in ('overridden', 'vecsets', 'vecsites', 'fround', 'fused', 'fchains', 'convs', 'mulint', 'fselonly', 'pairs', 'f1only', 'extended'):
                     setattr(again, k_, getattr(lifter, k_))
                 again.reinterp_mem = True
                 code, lifter = again.lift(fn[0]), again
