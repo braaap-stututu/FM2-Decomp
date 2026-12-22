@@ -71,7 +71,8 @@ PHYSICS_MODEL(82668628, None, 0x0)
 namespace engine_from_wheels
 {
 PHYSICS_BRANCHES
-static void Update(Car car)
+// The gearbox turns with the driven wheels, by their mean, and the engine with the gearbox unless the clutch slips
+void Update(Car car)
 {
     const float axle = car.driveWheel(1).spin + car.driveWheel(0).spin;
     float turning;

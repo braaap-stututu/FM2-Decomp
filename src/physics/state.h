@@ -33,6 +33,10 @@ namespace load_state
 {
 void Load(Car car, State state);
 }
+namespace derived
+{
+void Update(Car car);
+}
 namespace integrate
 {
 void Step(Car car, State to, State from, Rates rates, float dt);

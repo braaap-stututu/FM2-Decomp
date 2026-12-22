@@ -1,11 +1,13 @@
 // What moves, and how a substep moves it: the state is copied out of the car (8265D198), stepped by its rates
 // (82662E48) and put back (8266A090, up to the call that derives the rest).
 #include "physics/state.h"
+#include "physics/forces.h"
+#include "physics/rotation.h"
 
 #include "ppc_recomp_shared.h"
 
-PPC_FUNC(sub_82573400); // turns a 3x3 by a rotation vector
-PPC_FUNC(sub_82668230); // the world inertia and what else follows from the state
+PPC_FUNC(sub_8242DD68); // tan
+PPC_FUNC(sub_8242D7A0); // atan
 
 namespace physics
 {
@@ -47,6 +49,72 @@ PHYSICS_MODEL(8265D198, None, 0x0)
 }
 } // namespace save_state
 
+// ---- what follows from the state --------------------------------------------------------------------------------
+namespace inertia
+{
+PHYSICS_BRANCHES
+// The body's inertia and its inverse, turned with the car
+static void Turn(Car car)
+{
+    const Axes axes = Axes::At(car.base, car.at + Car::kOrientation);
+    InWorld(Axes::At(car.base, car.at + Car::kInertia), axes).store(car.base, car.at + Car::kWorldInertia);
+    InWorld(Axes::At(car.base, car.at + Car::kInverseInertia), axes).store(car.base, car.at + Car::kWorldInverseInertia);
+}
+PHYSICS_MODEL(826752B8, None, 0x0)
+{
+    Turn(Car{ { base, ctx.r3.u32 - 0x10 } });
+}
+} // namespace inertia
+
+namespace ackermann
+{
+PHYSICS_BRANCHES
+// Each steered wheel's own angle, so that all wheels go round one point: on the rear axle's line, wheelbase / tan(steer)
+// to the side of the car. The inner wheel turns further
+static void Turn(Car car)
+{
+    const StackFrame frame(car.base, 160);
+    const float wheelbase = car.wheel(1).placeForward - car.wheel(2).placeForward;
+    const auto straight = [](float steer) { return std::fabs(steer) <= 9.99999975e-05f; };
+    const auto centre = [&](float steer) { return wheelbase / CallGame(sub_8242DD68, car.base, car.at, steer); };
+    const auto own = [&](float centre, Wheel wheel) { return CallGame(sub_8242D7A0, car.base, car.at, wheelbase / (centre - wheel.side)); };
+    float to = 0.0f, toShown = 0.0f;
+    const bool turns = !straight(car.steer), turnsShown = !straight(car.steerWheel);
+    IF (turns)
+        to = centre(car.steer);
+    IF (turnsShown)
+        toShown = centre(car.steerWheel);
+    for (uint32_t i = 0; i < 4; i++)
+    {
+        const Wheel wheel = car.wheel(i);
+        IF (wheel.steers == 0)
+            continue;
+        wheel.steer = turns ? own(to, wheel) : float(car.steer);
+        wheel.steerShown = turnsShown ? own(toShown, wheel) : float(car.steerWheel);
+    }
+}
+PHYSICS_MODEL(8265F6E8, None, 0x0)
+{
+    Turn(Car{ { base, ctx.r3.u32 - 0x4E0 } });
+}
+} // namespace ackermann
+
+namespace derived
+{
+PHYSICS_BRANCHES
+void Update(Car car)
+{
+    const StackFrame frame(car.base, 96);
+    inertia::Turn(car);
+    ackermann::Turn(car);
+    engine_from_wheels::Update(car);
+}
+PHYSICS_MODEL(82668230, None, 0x0)
+{
+    Update(Car{ { base, ctx.r3.u32 } });
+}
+} // namespace derived
+
 namespace load_state
 {
 PHYSICS_BRANCHES
@@ -68,7 +136,7 @@ void Load(Car car, State state)
         car.wheel(i).spin = state.wheel(i).spin;
         car.wheel(i).angle = state.wheel(i).angle;
     }
-    CallGame(sub_82668230, car.base, car.at);
+    derived::Update(car);
 }
 PHYSICS_MODEL(8266A090, None, 0x0)
 {
@@ -97,9 +165,7 @@ void Step(Car car, State to, State from, Rates rates, float dt)
         to.angularMomentum = Transform(to.angularVelocity, Matrix{ { car.base, car.at + Car::kWorldInertia } });
     }
     to.position = MulAdd(to.velocity, dt, from.position);
-    lift::VSet(t_context->v1.u8, (to.angularVelocity * dt).v);
-    t_context->r4.u64 = from.at + State::kOrientation;
-    CallGame(sub_82573400, car.base, to.at + State::kOrientation);
+    (Axes::At(car.base, from.at + State::kOrientation) * About(to.angularVelocity * dt)).store(car.base, to.at + State::kOrientation);
 
     to.steer = Within(MulAdd(rates.steer, dt, from.steer), car.steerMost);
     float following = (to.steer - from.steerWheel) / dt;
@@ -144,3 +210,6 @@ PHYSICS_MODEL(82662E48, None, 0x0)
 PHYSICS_REPLACE(8265D198, physics::save_state)
 PHYSICS_REPLACE(8266A090, physics::load_state)
 PHYSICS_REPLACE(82662E48, physics::integrate)
+PHYSICS_REPLACE(826752B8, physics::inertia)
+PHYSICS_REPLACE(8265F6E8, physics::ackermann)
+PHYSICS_REPLACE(82668230, physics::derived)

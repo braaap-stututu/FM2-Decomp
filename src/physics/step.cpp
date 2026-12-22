@@ -1,11 +1,11 @@
 // A frame of one car (the game's 8266B7C0): some substeps, each the forces on the car as it stands, a step by them, and
 // the new contact with the ground.
 #include "physics/forces.h"
+#include "physics/rotation.h"
 #include "physics/state.h"
 
 #include "ppc_recomp_shared.h"
 
-PPC_FUNC(sub_825741C0); // makes a 3x3 orthogonal
 PPC_FUNC(sub_82663DF0); // force feedback
 
 namespace physics
@@ -218,7 +218,9 @@ static void Update(Car car, float dt)
     car.sinceSquared = dt + car.sinceSquared;
     IF (car.sinceSquared > 60.0f)
     {
-        CallGame(sub_825741C0, car.base, car.at + Car::kOrientation);
+        const Axes axes = Orthogonal(Axes::At(car.base, car.at + Car::kOrientation));
+        for (uint32_t i = 0; i < 3; i++)
+            lift::StoreV(car.base, car.at + Car::kOrientation + i * 16, axes.row[i].v);
         car.sinceSquared = 0.0f;
     }
     const float perStep = 1.0f / dt;

@@ -2,11 +2,11 @@
 // the tyres' grip and heat.
 #include "physics/forces.h"
 #include "physics/random.h"
+#include "physics/rotation.h"
 
 #include "ppc_recomp_shared.h"
 
 PPC_FUNC(sub_82666FE0); // tells the world of a gear change
-PPC_FUNC(sub_82574270); // holds a vector to a length
 
 namespace physics
 {
@@ -487,7 +487,7 @@ void Update(Car car, float dt)
         const Vector now = (velocity.all - car.velocityShown) * perTime;
         smooth.all = MulAdd(now - smooth.all, AtMost(time * 15.0f, 1.0f), smooth.all);
     }
-    CallGame(sub_82574270, car.base, smooth.at, 196.132996f); // at most 20 g
+    smooth.all = LimitLength(smooth.all, 196.132996f); // at most 20 g
     car.positionLast = car.position;
     car.velocityShown = velocity.all;
 }

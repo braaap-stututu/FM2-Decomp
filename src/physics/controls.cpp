@@ -7,7 +7,6 @@
 
 PPC_FUNC(sub_82675580); // a new event
 PPC_FUNC(sub_82674DE0); // tells the world of it
-PPC_FUNC(sub_82572F48); // vector times matrix
 
 namespace physics
 {
@@ -260,9 +259,7 @@ static void Update(Car car, float dt)
         damping = settings.GimbalSpringDCompress;
     const float push = MulSub(settings.GimbalCosAngle0 - upright, -settings.GimbalSpringK, over * damping) * dt;
     car.angularVelocity = MulAdd(axis, push, car.angularVelocity);
-    lift::VSet(t_context->v1.u8, car.angularVelocity.v);
-    t_context->r4.u64 = car.at + Car::kWorldInertia;
-    CallGame(sub_82572F48, car.base, car.at + 0x70); // the angular momentum
+    car.angularMomentum = Transform(car.angularVelocity, Matrix{ { car.base, car.at + Car::kWorldInertia } });
 }
 PHYSICS_MODEL(8265D900, None, 0x0)
 {

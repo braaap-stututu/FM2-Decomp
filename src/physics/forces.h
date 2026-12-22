@@ -69,6 +69,10 @@ namespace coasting_throttle
 {
 float Find(Engine engine); // drivetrain.cpp
 }
+namespace engine_from_wheels
+{
+void Update(Car car); // assists.cpp
+}
 namespace assists
 {
 void Update(Car car, float dt);

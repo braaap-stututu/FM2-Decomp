@@ -2,16 +2,13 @@
 // the one it stands on; through the substeps the wheel follows that triangle's plane (82665208). Both go along a line from
 // the end of the wheel's travel to where the wheel is, with the surface's own bumps added on top of the plane.
 #include "physics/forces.h"
+#include "physics/rotation.h"
 
 #include "ppc_recomp_shared.h"
 
-PPC_FUNC(sub_826752F0); // a point of the car in the world
 PPC_FUNC(sub_82672898); // how high a surface's bumps are at a point (m)
 PPC_FUNC(sub_826757A8); // whether a surface has any
 PPC_FUNC(sub_82575A60); // the normal at a point, between the triangle's corners' normals
-PPC_FUNC(sub_82574270); // holds a vector to a length
-PPC_FUNC(sub_825732B8); // the rotation of a vector (its length the angle)
-PPC_FUNC(sub_82572F48); // vector times matrix
 PPC_FUNC(sub_82574CE0); // copies a Contact
 PPC_FUNC(sub_82575FC0); // whether a point is within a radius of a triangle, seen along its normal
 
@@ -19,30 +16,13 @@ namespace physics
 {
 namespace contact
 {
-// The two functions' frames have the same things in other places
-struct Frame : StackFrame
-{
-    Out turn, top, local, bottom;
-    uint32_t rotation; // Matrix
-    Frame(uint8_t* base, uint32_t size, uint32_t turn, uint32_t top, uint32_t local, uint32_t bottom, uint32_t rotation)
-        : StackFrame(base, size), turn{ { base, at + turn } }, top{ { base, at + top } }, local{ { base, at + local } },
-          bottom{ { base, at + bottom } }, rotation(at + rotation)
-    {
-    }
-};
 constexpr float kLowest = -0.300000012f, kHighest = 0.0799999982f; // m: how far the ground may be past the travel's ends
 constexpr float kSteepest = 0.170000002f;                          // of up: less is a wall (80 degrees)
 
 // A point on the wheel's line in the world: the wheel this far up its travel, with the search's radius for its own
-static Vector OnLine(Car car, Wheel wheel, float spring, const Frame& frame, Out to)
+static Vector OnLine(Car car, Wheel wheel, float spring)
 {
-    frame.local.axis[0] = wheel.side;
-    frame.local.axis[2] = wheel.placeForward;
-    frame.local.axis[1] = (spring - wheel.radius) + wheel.castRadius;
-    t_context->r4.u64 = to.at;
-    t_context->r5.u64 = frame.local.at;
-    CallGame(sub_826752F0, car.base, car.at + 0x10);
-    return to.all;
+    return car.toWorld(Point(wheel.side, (spring - wheel.radius) + wheel.castRadius, wheel.placeForward));
 }
 // How far a point is over a triangle's plane with the wheel standing on it
 static float Over(Vector point, Contact ground, Wheel wheel, float bump)
@@ -71,7 +51,7 @@ struct Bumps
 
 // Puts the wheel on the ground: the spring `part` of the way from the end of its travel to where it was, and the normal,
 // tilted by the bumps' slope
-static void Stand(Car car, Wheel wheel, Contact ground, Vector hit, float part, float above, float bump, const Bumps& bumps, const Frame& frame)
+static void Stand(Car car, Wheel wheel, Contact ground, Vector hit, float part, float above, float bump, const Bumps& bumps)
 {
     PPCContext& ctx = *t_context;
     wheel.bump = bump;
@@ -92,17 +72,12 @@ static void Stand(Car car, Wheel wheel, Contact ground, Vector hit, float part, 
     // the slope from the height a millimetre further on each way; it tilts the normal by up to 0.6 rad
     const auto slope = [&](float x, float z)
     {
-        const Vector on{ lift::vmx::FromW(0, std::bit_cast<uint32_t>(z), 0, std::bit_cast<uint32_t>(x)) };
+        const Vector on = Point(x, 0.0f, z);
         return MulSub(bumps.at(hit + on), bumps.bySpeed, bump) * 1000.0f;
     };
     const float alongX = slope(0.00100000005f, 0.0f), alongZ = -slope(0.0f, 0.00100000005f);
-    frame.turn.all = { lift::vmx::FromW(0, std::bit_cast<uint32_t>(alongX), 0, std::bit_cast<uint32_t>(alongZ)) };
-    CallGame(sub_82574270, car.base, frame.turn.at, 0.600000024f);
-    lift::VSet(ctx.v1.u8, frame.turn.all.v);
-    CallGame(sub_825732B8, car.base, frame.rotation);
-    lift::VSet(ctx.v1.u8, wheel.groundNormal.v);
-    ctx.r4.u64 = frame.rotation;
-    CallGame(sub_82572F48, car.base, wheel.at + Wheel::kGroundNormal);
+    const Vector turn = LimitLength(Point(alongZ, 0.0f, alongX), 0.600000024f);
+    wheel.groundNormal = Turn(wheel.groundNormal, About(turn));
 }
 static void Copy(Wheel wheel, Contact ground)
 {
@@ -114,13 +89,13 @@ PHYSICS_BRANCHES
 // Stays on the triangle it has, or leaves the ground until the next search
 void Follow(Car car, uint32_t index)
 {
-    const Frame frame(car.base, 368, 96, 112, 144, 160, 176);
+    const StackFrame frame(car.base, 368);
     const Wheel wheel = car.wheel(index);
     const Contact ground = wheel.contactData;
     IF (!wheel.touching)
         return;
-    const Vector top = OnLine(car, wheel, wheel.travelBottom, frame, frame.top);
-    const Vector bottom = OnLine(car, wheel, wheel.spring, frame, frame.bottom);
+    const Vector top = OnLine(car, wheel, wheel.travelBottom);
+    const Vector bottom = OnLine(car, wheel, wheel.spring);
     const float was = wheel.bump;
     float above = 0.0f, below = 0.0f, part = 0.0f;
     bool on = false;
@@ -160,7 +135,7 @@ void Follow(Car car, uint32_t index)
         return;
     }
     wheel.bumpChange = bump - was;
-    Stand(car, wheel, ground, hit, part, above, bump, bumps, frame);
+    Stand(car, wheel, ground, hit, part, above, bump, bumps);
     wheel.touching = 1;
     Copy(wheel, ground); // (onto itself)
 }
@@ -178,11 +153,11 @@ using namespace contact;
 // is past its travel (a car being placed)
 static void Find(Car car, uint32_t list, uint32_t count, uint32_t index, bool held)
 {
-    const Frame frame(car.base, 480, 128, 176, 144, 208, 224);
+    const StackFrame frame(car.base, 480);
     const Wheel wheel = car.wheel(index);
     wheel.touching = 0;
-    const Vector top = OnLine(car, wheel, wheel.travelBottom, frame, frame.top);
-    const Vector bottom = OnLine(car, wheel, wheel.spring, frame, frame.bottom);
+    const Vector top = OnLine(car, wheel, wheel.travelBottom);
+    const Vector bottom = OnLine(car, wheel, wheel.spring);
     const float was = wheel.bump;
 
     Contact best{ { car.base, 0 } };
@@ -233,7 +208,7 @@ static void Find(Car car, uint32_t list, uint32_t count, uint32_t index, bool he
     Copy(wheel, best);
     IF (held)
         part = part < 0.0f ? 0.0f : part > 1.0f ? 1.0f : part;
-    Stand(car, wheel, best, hit, part, above, bump, bumps, frame);
+    Stand(car, wheel, best, hit, part, above, bump, bumps);
 }
 PHYSICS_MODEL(82664CB0, None, 0x0)
 {

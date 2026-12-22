@@ -342,6 +342,9 @@ struct Car : Object
     FIELD(uint8_t, light, 0x3A1C);     // a simpler step: no heat in the brakes and more left out
     static constexpr uint32_t kOrientation = 0x20;                              // Matrix
     static constexpr uint32_t kWorldInertia = 0x80, kWorldInverseInertia = 0xB0; // Matrix
+    static constexpr uint32_t kInertia = 0xF0, kInverseInertia = 0x120; // Matrix: in its own axes, which don't change
+    Matrix orientation() const { return Matrix{ { base, at + kOrientation } }; }
+    Vector toWorld(Vector point) const { return Transform(point, orientation()) + position; } // of a point in its own axes
     FIELD(float, mass, 0xE0);
     FIELD(float, perMass, 0xE4);
     POINTER(SurfaceTable, surfaces, 0x160);
