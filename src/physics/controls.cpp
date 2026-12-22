@@ -1,13 +1,12 @@
 // Before each substep (the game's 8266B770): the engine's throttle through gear changes, limiter and misfires, nitrous,
 // the assists, and the help against rolling over. Also the boosts, which the game updates after the substep.
+#include "physics/events.h"
 #include "physics/forces.h"
 #include "physics/random.h"
 #include "physics/rotation.h"
 
 #include "ppc_recomp_shared.h"
 
-PPC_FUNC(sub_82675580); // a new event
-PPC_FUNC(sub_82674DE0); // tells the world of it
 
 namespace physics
 {
@@ -189,23 +188,7 @@ void Update(Car car, float dt)
     {
         engine.turboShut = 1;
         IF (car.surfaces.at != 0)
-        {
-            // the blow-off's sound, by a virtual that says whether this car makes any
-            PPCContext& ctx = *t_context;
-            uint8_t* const base = car.base;
-            ctx.r3.u64 = car.at;
-            PPC_CALL_INDIRECT_FUNC(lift::Load<uint32_t>(base, lift::Load<uint32_t>(base, car.at) + 8));
-            ctx.fpscr.disableFlushMode();
-            IF (ctx.r3.u8 != 0)
-            {
-                CallGame(sub_82675580, base, frame.at + 80);
-                const float loud = Ramp(engine.turboBoost, car.turboLow, 0.0f, car.turboHigh, 1.0f);
-                lift::Store<uint32_t>(base, frame.at + 88, car.at);
-                lift::Store<float>(base, frame.at + 92, loud);
-                ctx.r4.u64 = frame.at + 80;
-                CallGame(sub_82674DE0, base, car.surfaces.at);
-            }
-        }
+            TellBlowOff(car, frame.at + 80, Ramp(engine.turboBoost, car.turboLow, 0.0f, car.turboHigh, 1.0f));
     }
 
     const bool shut = engine.turboShut != 0;

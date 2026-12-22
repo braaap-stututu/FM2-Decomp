@@ -2,18 +2,16 @@
 // Each way has a table of friction against slip, a curve per load. Slips are measured in shares of the slip the tyre
 // peaks at, so forward and side slip combine into one (the friction ellipse), which is looked up in both tables.
 #include "physics/forces.h"
+#include "physics/solve.h"
 #include "physics/state.h"
 #include "physics/tyre_table.h"
 
 #include "ppc_recomp_shared.h"
 
-PPC_FUNC(sub_8242D888); // atan2
 
 namespace physics::tyre_force
 {
 static float Sign(float v) { return v < 0.0f ? 1.0f : -1.0f; } // the way the force pushes: against the sliding
-
-static float Atan2(uint8_t* base, float y, float x) { return CallGame(sub_8242D888, base, t_context->r3.u32, y, x); }
 
 PHYSICS_BRANCHES
 
@@ -67,7 +65,7 @@ void Compute(Car car, Wheel wheel, ForceOut forwardOut, ForceOut sideOut, float 
     const float speedSquared = MulAdd(aheadSpeed, aheadSpeed, sideSpeed * sideSpeed);
     float sideSlip;
     IF (speedSquared > 1.0f)
-        sideSlip = Atan2(car.base, sideSpeed, aheadSpeed) / loosePeak;
+        sideSlip = Atan2(sideSpeed, aheadSpeed) / loosePeak;
     else
     {
         const float slow = sideSpeed * 1.4285715f;
@@ -75,7 +73,7 @@ void Compute(Car car, Wheel wheel, ForceOut forwardOut, ForceOut sideOut, float 
             sideSlip = slow;
         else
         {
-            const float angle = Atan2(car.base, sideSpeed, aheadSpeed) / loosePeak;
+            const float angle = Atan2(sideSpeed, aheadSpeed) / loosePeak;
             sideSlip = MulAdd((angle - slow) * (Sqrt(speedSquared) - 0.7f), 3.3333332f, slow);
         }
     }

@@ -3,11 +3,10 @@
 #include "physics/state.h"
 #include "physics/forces.h"
 #include "physics/rotation.h"
+#include "physics/solve.h"
 
 #include "ppc_recomp_shared.h"
 
-PPC_FUNC(sub_8242DD68); // tan
-PPC_FUNC(sub_8242D7A0); // atan
 
 namespace physics
 {
@@ -76,8 +75,8 @@ static void Turn(Car car)
     const StackFrame frame(car.base, 160);
     const float wheelbase = car.wheel(1).placeForward - car.wheel(2).placeForward;
     const auto straight = [](float steer) { return std::fabs(steer) <= 0.0001f; };
-    const auto centre = [&](float steer) { return wheelbase / CallGame(sub_8242DD68, car.base, car.at, steer); };
-    const auto own = [&](float centre, Wheel wheel) { return CallGame(sub_8242D7A0, car.base, car.at, wheelbase / (centre - wheel.side)); };
+    const auto centre = [&](float steer) { return wheelbase / Tan(steer); };
+    const auto own = [&](float centre, Wheel wheel) { return Atan(wheelbase / (centre - wheel.side)); };
     float to = 0.0f, toShown = 0.0f;
     const bool turns = !straight(car.steer), turnsShown = !straight(car.steerWheel);
     IF (turns)

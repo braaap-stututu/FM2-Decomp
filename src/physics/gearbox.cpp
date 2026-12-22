@@ -1,12 +1,12 @@
 // Once a frame, before the substeps (the game's 82669FB0): what the driver asks for, fuel, the gears and the clutch, and
 // the tyres' grip and heat.
+#include "physics/events.h"
 #include "physics/forces.h"
 #include "physics/random.h"
 #include "physics/rotation.h"
 
 #include "ppc_recomp_shared.h"
 
-PPC_FUNC(sub_82666FE0); // tells the world of a gear change
 
 namespace physics
 {
@@ -26,13 +26,6 @@ uint32_t GearFor(Car car)
     return car.gears - 1;
 }
 
-static void Tell(Car car, uint32_t wanted, uint32_t gear, uint32_t mode)
-{
-    t_context->r4.u64 = wanted;
-    t_context->r5.u64 = gear;
-    t_context->r6.u64 = mode;
-    CallGame(sub_82666FE0, car.base, car.at);
-}
 static void MatchSpeeds(Car car)
 {
     car.shiftTime = 0.0f;
@@ -64,7 +57,7 @@ static void Update(Car car, float dt)
         {
             car.clutchMode = ClutchMode::Opening;
             car.gearWanted = car.gearWanted + 1;
-            Tell(car, car.gearWanted, car.gear, ClutchMode::Opening);
+            TellGearShift(car, car.gearWanted, car.gear, ClutchMode::Opening);
         }
         car.buttons = car.buttons & ~Buttons::GearUp;
     }
@@ -76,7 +69,7 @@ static void Update(Car car, float dt)
             car.gearWanted = car.gearWanted - 1;
             IF (speedSquared < 9.0f && car.gearWanted > 1)
                 car.gearWanted = 1; // almost stopped: straight to first
-            Tell(car, car.gearWanted, car.gear, ClutchMode::Opening);
+            TellGearShift(car, car.gearWanted, car.gear, ClutchMode::Opening);
             car.revving = 1;
         }
         car.buttons = car.buttons & ~Buttons::GearDown;
@@ -186,7 +179,7 @@ static void Update(Car car, float dt)
         IF (!(car.shiftTime < 0.05f) && car.revving == 0)
         {
             car.clutchMode = ClutchMode::Closing;
-            Tell(car, car.gear, car.gear, ClutchMode::Closing);
+            TellGearShift(car, car.gear, car.gear, ClutchMode::Closing);
         }
         break;
     case ClutchMode::Closing:

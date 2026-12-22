@@ -54,7 +54,7 @@ IF (engine.speed > car.limiterSpeed)      // IF is an ordinary if. The check not
 | `...Mean` | the average of the last four substeps |
 | `...Share` | a fraction, mostly 0 to 1. A slip share of 1 is where the tyre grips best |
 | `StackFrame frame(...)` | bookkeeping for the check. Skip it |
-| `CallGame(sub_82572AF8, ...)` | one of the few places that still use the game's own function |
+| `CallGame(...)` | a service of the game's, such as memory (`events.cpp`). No physics is left in there |
 | `PHYSICS_MODEL(82662E48, ...)` | ties the function above it to the game's function at that address. Skip it |
 
 **Units:** metres, seconds and radians. **Mass is in 100 kg, force in 100 N** and torque in 100 Nm, so they work together
@@ -73,6 +73,8 @@ the game to the last bit. Don't simplify them without checking.
 | `settings.h` | every physics setting |
 | `mathf.h`, `rotation.h` | the arithmetic, tables, vectors and rotations |
 | `tyre_table.h`, `tyre_tables.cpp`, `tyre_heat.cpp` | grip curves; temperature, pressure and wear |
+| `solve.h`, `solve.cpp` | four equations at once (four-wheel drive), tangents |
+| `events.h`, `events.cpp` | what the car tells the rest of the game, such as a gear change |
 | `geometry.cpp` | where each wheel is and how it leans |
 | `guest.h`, `guest.cpp` | how fields reach the game's memory, and the check's bookkeeping |
 

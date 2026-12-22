@@ -2,8 +2,8 @@
 // (826698B0), and the wheels' and engine's accelerations through a limited-slip differential (8266AA18).
 // Torques are in 100 Nm, inertias in 100 kg m^2.
 #include "physics/forces.h"
+#include "physics/solve.h"
 
-PPC_FUNC(sub_82572AF8); // solves a 4x4
 
 namespace physics
 {
@@ -419,29 +419,21 @@ void Accelerate(Car car, Rates rates)
     const float turned = MulAdd(shaft, 0.25f, gears * 0.0625f);
     const float ff = turned * toFront * toFront, rr = turned * toRear * toRear;
     const float fr = gears * toRear * toFront * 0.0625f;
-    const float matrix[16] = { ia + ff, ff, fr, fr, //
-                               ff, ib + ff, fr, fr, //
-                               fr, fr, ic + rr, rr, //
-                               fr, fr, rr, id + rr };
-    const float torques[4] = { frontDrive + ta, frontDrive + tb, tc + rearDrive, td + rearDrive };
-    for (uint32_t i = 0; i < 16; i++)
-        lift::Store<float>(car.base, frame.at + 112 + i * 4, matrix[i]);
-    for (uint32_t i = 0; i < 4; i++)
-        lift::Store<float>(car.base, frame.at + 96 + i * 4, torques[i]);
-    lift::VSet(t_context->v1.u8, lift::LoadV(car.base, frame.at + 96));
-    t_context->r4.u64 = frame.at + 112;
-    CallGame(sub_82572AF8, car.base, frame.at + 96); // (solves it)
-    const auto turn = [&](uint32_t i) { return lift::Load<float>(car.base, frame.at + 96 + i * 4); };
+    const Vector turn = Solve({ { { ia + ff, ff, fr, fr }, //
+                                 { ff, ib + ff, fr, fr }, //
+                                 { fr, fr, ic + rr, rr }, //
+                                 { fr, fr, rr, id + rr } } },
+                               Point(frontDrive + ta, frontDrive + tb, tc + rearDrive, td + rearDrive));
 
     float de;
     IF (car.declutched == 0)
-        de = MulAdd((turn(3) + turn(2)) * toRear, 0.5f, (turn(1) + turn(0)) * toFront * 0.5f) * 0.5f * ratio;
+        de = MulAdd((turn[3] + turn[2]) * toRear, 0.5f, (turn[1] + turn[0]) * toFront * 0.5f) * 0.5f * ratio;
     else
         de = (torque - passed) / engine.inertia;
-    rates.setWheelSpin(car.wheelIndex(a), turn(0));
-    rates.setWheelSpin(car.wheelIndex(b), turn(1));
-    rates.setWheelSpin(car.wheelIndex(c), turn(2));
-    rates.setWheelSpin(car.wheelIndex(d), turn(3));
+    rates.setWheelSpin(car.wheelIndex(a), turn[0]);
+    rates.setWheelSpin(car.wheelIndex(b), turn[1]);
+    rates.setWheelSpin(car.wheelIndex(c), turn[2]);
+    rates.setWheelSpin(car.wheelIndex(d), turn[3]);
     rates.engine = de;
     rates.clutch = clutch_pedal::Rate(car);
     gauges::Show(car, torque, de);

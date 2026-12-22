@@ -16,11 +16,11 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   handling 59.51 m/s over 4 races (59.41-59.60), about 12,200 frames in 120 s, as round 112's kept build. In the check build
   (stores logged, slow) 8 interleaved races each gave 59.092 (model) and 59.022 (`FM2_DECOMP_OFF=1`), p 0.36: that build's own
   level is about 0.4 lower for both, so judge handling there only against its own off arm (`~/fm2-round-state/handrep-22dec/`).
-- **What is readable, measured in instructions (22 Dec 16:05):** one car's frame and the slipstream (8266B7C0, 82673680 and what they
-  call in 82658000-82678000): 10,572 of 10,760, 98%; the rest are messages to the world. Of that whole range: 11,436 of 32,664, 35%;
-  of what the routes run in it: 11,040 of 27,077, 41%. With verified lifted code 54% and 64%. **Not written: collisions** (826724A0 ->
-  826705E8, 82671C48, 82671420; 826738E0; 82676140: 2,153 instructions, 569 kept) and about 19,000 of other code, not
-  all looked at (loading, upgrades, small getters). Outside the range the model still calls the 4x4 solver and tan/atan/atan2.
+- **What is readable, measured in instructions (22 Dec 16:45): all of the handling.** One car's frame and the slipstream (8266B7C0,
+  82673680 and what they call in 82658000-82678000): all 10,760. Of that whole range: 11,624 of 32,664, 35.6%; of what the routes run in it:
+  11,228 of 27,077, 41.5%. **Not written: collisions** (826724A0 -> 826705E8, 82671C48, 82671420; 826738E0; 82676140: 2,153
+  instructions, 569 kept) and about 19,000 of other code, not all looked at (loading, upgrades, small getters). What the model still
+  calls is no physics: memory, a lock, a list (events.cpp), and the tangent's error report for impossible angles.
 - **[handling-guide.md](handling-guide.md)** says it in plain words, with values read from running races (`~/fm2-round-state/guide/`).
 - **Handling, replicated (21 Dec; `~/fm2-round-state/handrep-21dec/`, `run.sh`, `stats.py`):** 8 interleaved races per
   arm, field mean speed over race clock 34-76 s, exact permutation tests:
@@ -81,7 +81,9 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
     notes)**: `_g8`, `_g10` (hd5 74 of 74, race 72 of 72 clean; 980 of 1,008 sides). The two altered states of 67,104 that differ have a
     surface number that doesn't exist.
   - `~/fm2-round-state/samecode.sh <old src/physics>`: whether an edit of names or comments leaves the machine code as it was.
-  - Still the game's own code: the 4x4 solver 82572AF8, tan/atan/atan2, messages to the world (82666FE0, 82675580, 82674DE0).
+  - **The rest of the handling** (`_g11`, race 78 of 78 and hd5 79 of 79 clean, 982 of 1,012 sides; `_g12`): solve.cpp (the 4x4 solver 82572AF8,
+    tan, atan, atan2) and events.cpp (82674DE0, 82666FE0: CGearShiftEvent, COpenBlowOffValveEvent). A full-speed build of it
+    all races at 59.44 m/s (4 races, 59.14-59.59).
 - **Stale failures:** the ledger drops evidence when a function's own body changes, not when a callee's does. On 21 Dec
   82665208, 82664CB0, 82667050, 82668280, 8266B6D8 and 8266B7C0 (the whole substep), all listed as differing, traced
   clean. `LEDGER_FORGET` takes `ADDR=N` to forget one function's archives up to check-beforeN.
