@@ -83,33 +83,46 @@ inline simde__m128i Raw(const uint8_t* base, uint32_t a)
 }
 
 // ---- float arithmetic (flush mode on) ----
-inline V128 Add(PPCContext& ctx, V128 a, V128 b) { ctx.fpscr.enableFlushMode(); return V(simde_mm_add_ps(F(a), F(b))); }
-inline V128 Sub(PPCContext& ctx, V128 a, V128 b) { ctx.fpscr.enableFlushMode(); return V(simde_mm_sub_ps(F(a), F(b))); }
-inline V128 Mul(PPCContext& ctx, V128 a, V128 b) { ctx.fpscr.enableFlushMode(); return V(simde_mm_mul_ps(F(a), F(b))); }
-inline V128 MAdd(PPCContext& ctx, V128 a, V128 b, V128 c) // operands 1 * 2 + 3
+// The compiler takes the mode for no business of the arithmetic's, and moved a dot product to before the switch: a car
+// almost standing still had an endless drag (22 Dec, the readable model). So an operand goes through here after it.
+// (Only in the model's build yet: the lifted code has the same trouble, with denormals only; it needs a round.)
+inline V128 AfterFlushOn(PPCContext& ctx, V128 a)
 {
     ctx.fpscr.enableFlushMode();
+#ifdef FM2_PHYSICS_MODEL
+    simde__m128 x = F(a);
+    __asm__ volatile("" : "+x"(x));
+    a = V(x);
+#endif
+    return a;
+}
+inline V128 Add(PPCContext& ctx, V128 a, V128 b) { a = AfterFlushOn(ctx, a); return V(simde_mm_add_ps(F(a), F(b))); }
+inline V128 Sub(PPCContext& ctx, V128 a, V128 b) { a = AfterFlushOn(ctx, a); return V(simde_mm_sub_ps(F(a), F(b))); }
+inline V128 Mul(PPCContext& ctx, V128 a, V128 b) { a = AfterFlushOn(ctx, a); return V(simde_mm_mul_ps(F(a), F(b))); }
+inline V128 MAdd(PPCContext& ctx, V128 a, V128 b, V128 c) // operands 1 * 2 + 3
+{
+    a = AfterFlushOn(ctx, a);
     return V(simde_mm_add_ps(simde_mm_mul_ps(F(a), F(b)), F(c)));
 }
 inline V128 NMSub(PPCContext& ctx, V128 a, V128 b, V128 c) // -(operands 1 * 2 - 3)
 {
-    ctx.fpscr.enableFlushMode();
+    a = AfterFlushOn(ctx, a);
     return V(simde_mm_xor_ps(simde_mm_sub_ps(simde_mm_mul_ps(F(a), F(b)), F(c)), simde_mm_castsi128_ps(simde_mm_set1_epi32(int(0x80000000)))));
 }
-inline V128 Dot3(PPCContext& ctx, V128 a, V128 b) { ctx.fpscr.enableFlushMode(); return V(simde_mm_dp_ps(F(a), F(b), 0xEF)); }
-inline V128 Dot4(PPCContext& ctx, V128 a, V128 b) { ctx.fpscr.enableFlushMode(); return V(simde_mm_dp_ps(F(a), F(b), 0xFF)); }
+inline V128 Dot3(PPCContext& ctx, V128 a, V128 b) { a = AfterFlushOn(ctx, a); return V(simde_mm_dp_ps(F(a), F(b), 0xEF)); }
+inline V128 Dot4(PPCContext& ctx, V128 a, V128 b) { a = AfterFlushOn(ctx, a); return V(simde_mm_dp_ps(F(a), F(b), 0xFF)); }
 inline V128 RSqrtE(PPCContext& ctx, V128 a)
 {
-    ctx.fpscr.enableFlushMode();
+    a = AfterFlushOn(ctx, a);
     return V(simde_mm_div_ps(simde_mm_set1_ps(1), simde_mm_sqrt_ps(F(a))));
 }
-inline V128 RecipE(PPCContext& ctx, V128 a) { ctx.fpscr.enableFlushMode(); return V(simde_mm_div_ps(simde_mm_set1_ps(1), F(a))); }
-inline V128 CmpEq(PPCContext& ctx, V128 a, V128 b) { ctx.fpscr.enableFlushMode(); return V(simde_mm_cmpeq_ps(F(a), F(b))); }
-inline V128 CmpGt(PPCContext& ctx, V128 a, V128 b) { ctx.fpscr.enableFlushMode(); return V(simde_mm_cmpgt_ps(F(a), F(b))); }
-inline V128 CmpGe(PPCContext& ctx, V128 a, V128 b) { ctx.fpscr.enableFlushMode(); return V(simde_mm_cmpge_ps(F(a), F(b))); }
+inline V128 RecipE(PPCContext& ctx, V128 a) { a = AfterFlushOn(ctx, a); return V(simde_mm_div_ps(simde_mm_set1_ps(1), F(a))); }
+inline V128 CmpEq(PPCContext& ctx, V128 a, V128 b) { a = AfterFlushOn(ctx, a); return V(simde_mm_cmpeq_ps(F(a), F(b))); }
+inline V128 CmpGt(PPCContext& ctx, V128 a, V128 b) { a = AfterFlushOn(ctx, a); return V(simde_mm_cmpgt_ps(F(a), F(b))); }
+inline V128 CmpGe(PPCContext& ctx, V128 a, V128 b) { a = AfterFlushOn(ctx, a); return V(simde_mm_cmpge_ps(F(a), F(b))); }
 inline V128 Min(PPCContext& ctx, V128 va, V128 vb)
 {
-    ctx.fpscr.enableFlushMode();
+    va = AfterFlushOn(ctx, va);
     simde__m128 a = F(va), b = F(vb);
     simde__m128 m = simde_mm_or_ps(simde_mm_min_ps(a, b), simde_mm_min_ps(b, a));
     simde__m128 q = simde_mm_or_ps(simde_mm_blendv_ps(b, a, simde_mm_cmpunord_ps(a, a)), simde_mm_castsi128_ps(simde_mm_set1_epi32(0x00400000)));
@@ -117,7 +130,7 @@ inline V128 Min(PPCContext& ctx, V128 va, V128 vb)
 }
 inline V128 Max(PPCContext& ctx, V128 va, V128 vb)
 {
-    ctx.fpscr.enableFlushMode();
+    va = AfterFlushOn(ctx, va);
     simde__m128 a = F(va), b = F(vb);
     simde__m128 m = simde_mm_and_ps(simde_mm_max_ps(a, b), simde_mm_max_ps(b, a));
     simde__m128 q = simde_mm_or_ps(simde_mm_blendv_ps(b, a, simde_mm_cmpunord_ps(a, a)), simde_mm_castsi128_ps(simde_mm_set1_epi32(0x00400000)));
@@ -126,7 +139,7 @@ inline V128 Max(PPCContext& ctx, V128 va, V128 vb)
 // vcfsx / vcsxwfp128 / vcuxwfp128: words to floats, times 2^-scale
 inline V128 CvtS(PPCContext& ctx, V128 a, uint32_t scale)
 {
-    ctx.fpscr.enableFlushMode();
+    a = AfterFlushOn(ctx, a);
     if (scale == 0)
         return V(simde_mm_cvtepi32_ps(I(a)));
     const float value = ldexpf(1.0f, -int32_t(scale));
@@ -136,7 +149,7 @@ inline V128 CvtS(PPCContext& ctx, V128 a, uint32_t scale)
 }
 inline V128 CvtU(PPCContext& ctx, V128 a, uint32_t scale)
 {
-    ctx.fpscr.enableFlushMode();
+    a = AfterFlushOn(ctx, a);
     if (scale == 0)
         return V(simde_mm_cvtepu32_ps_(I(a)));
     const float value = ldexpf(1.0f, -int32_t(scale));

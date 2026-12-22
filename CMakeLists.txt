@@ -181,12 +181,14 @@ if(FM2_TITLE_UPDATE)
         list(APPEND FM2_SOURCES ${FM2_LIFTED_SOURCES})
     endif()
     # The handling model written out as readable C++ (src/physics/README.md), in place of the game's functions. Not
-    # with FM2_LIFTED: both would replace the same functions.
+    # with FM2_LIFTED: both would replace the same functions. (fp-exception-behavior: scalar arithmetic keeps its side of
+    # the vector unit's mode switches)
     option(FM2_PHYSICS_MODEL "Build in the readable handling model in src/physics" OFF)
     if(FM2_PHYSICS_MODEL)
         file(GLOB FM2_PHYSICS_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/physics/*.cpp")
-        set_source_files_properties(${FM2_PHYSICS_SOURCES} PROPERTIES COMPILE_OPTIONS "-fwrapv;/clang:-ffp-contract=off;-Wno-microsoft")
+        set_source_files_properties(${FM2_PHYSICS_SOURCES} PROPERTIES COMPILE_OPTIONS "-fwrapv;/clang:-ffp-contract=off;/clang:-ffp-exception-behavior=strict;-Wno-microsoft")
         list(APPEND FM2_SOURCES ${FM2_PHYSICS_SOURCES})
+        add_compile_definitions(FM2_PHYSICS_MODEL)
     endif()
 endif()
 set(FM2_DLSS "${CMAKE_SOURCE_DIR}/thirdparty/dlss")

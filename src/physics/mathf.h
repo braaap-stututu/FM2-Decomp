@@ -138,9 +138,10 @@ struct Vector
 };
 template <typename F> inline Vector OnVectorUnit(F op)
 {
-    const Vector r{ op(*t_context) };
+    auto r = std::bit_cast<__m128i>(op(*t_context));
+    __asm__ volatile("" : "+x"(r)); // (worked out before the mode is switched back, not after: AfterFlushOn)
     t_context->fpscr.disableFlushMode();
-    return r;
+    return { std::bit_cast<lift::V128>(r) };
 }
 inline Vector operator+(Vector a, Vector b) { return OnVectorUnit([&](PPCContext& c) { return lift::vmx::Add(c, a.v, b.v); }); }
 inline Vector operator-(Vector a, Vector b) { return OnVectorUnit([&](PPCContext& c) { return lift::vmx::Sub(c, a.v, b.v); }); }

@@ -89,6 +89,13 @@ PHYSICS_MODEL(82666FE0, None, 0x0)
 } // namespace gear_shift
 void TellGearShift(Car car, uint32_t wanted, uint32_t gear, uint32_t mode) { gear_shift::Tell(car, wanted, gear, mode); }
 
+void TellCollision(uint8_t* base, uint32_t world, uint32_t event)
+{
+    const EventData data{ { base, event } };
+    data.begin(Event::Collision);
+    world_events::Add(base, world, data);
+}
+
 void TellBlowOff(Car car, uint32_t frame, float loud)
 {
     const EventData event{ { car.base, frame } };

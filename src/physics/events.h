@@ -11,4 +11,5 @@ struct Event // the game's kinds of CPhysicsEventBase
 };
 void TellGearShift(Car car, uint32_t wanted, uint32_t gear, uint32_t mode); // mode: ClutchMode::Opening or Closing
 void TellBlowOff(Car car, uint32_t frame, float loud);                      // the turbo's, loud 0-1
+void TellCollision(uint8_t* base, uint32_t world, uint32_t event);           // an event with all but its kind filled in
 } // namespace physics
