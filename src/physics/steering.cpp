@@ -33,7 +33,7 @@ static void AtOnce(Car car, Rates rates, float target, float speed, float dt)
     const float left = target - car.steer;
     car.steerTarget = target;
     float rate;
-    IF (speed * dt >= std::fabs(left))
+    IF (!(speed * dt < std::fabs(left)))
         rate = left / dt;
     else
         rate = (left < 0.0f ? -1.0f : 1.0f) * speed;
@@ -99,10 +99,10 @@ static void Turn(Car car, Rates rates, float dt)
     const bool over = std::abs(stick) >= 124; // the stick right over
     IF (over)
     {
-        IF (std::fabs(steer) >= SubMul(angle, most, dt) && !(std::fabs(frontSlip) >= 1.04999995f))
+        IF (!(std::fabs(steer) < SubMul(angle, most, dt)) && std::fabs(frontSlip) < 1.04999995f)
         {
             car.steerHeld = car.steerHeld + dt;
-            IF (car.steerHeld >= 0.0f)
+            IF (!(car.steerHeld < 0.0f))
             {
                 most = AtMost(most, car.steerSpeedExtra);
                 car.steerExtra = MulAdd((wanted < 0.0f ? -1.0f : 1.0f) * most, dt, car.steerExtra);

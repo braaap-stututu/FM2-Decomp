@@ -215,7 +215,7 @@ struct LiftSide
     bool first;
 };
 extern thread_local std::vector<LiftSide>* t_liftSides;
-extern void (*g_liftSideAgreed)(const LiftSide&);
+extern bool (*g_liftSideAgreed)(const LiftSide&); // whether it was new
 
 struct LiftStats
 {

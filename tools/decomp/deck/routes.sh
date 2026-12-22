@@ -58,11 +58,15 @@ echo "$ROUTES" | while IFS='|' read -r name secs args tourname base; do
     # next with FM2_RACENOW_WAIT=150, so not that. Every thread in an ordinary wait; not understood, 2 Dec.)
     # and no checks until 40 s after boot (FM2_LIFT_CHECK_DELAY, lift.cpp): the more functions the load checked, the
     # more often it stalled (1 of 6 race routes raced in round 43, 3 of 4 in round 40)
-    case "$args" in --racenow*) export FM2_LIFT_NESTED=0 FM2_LIFT_CHECK_DELAY=40 ;; *) unset FM2_LIFT_NESTED FM2_LIFT_CHECK_DELAY ;; esac
+    case "$args" in --racenow*) export FM2_LIFT_NESTED=0 FM2_LIFT_CHECK_DELAY=${ROUTES_CHECK_DELAY:-40} ;; *) unset FM2_LIFT_NESTED FM2_LIFT_CHECK_DELAY ;; esac
     # race-now routes check every call up to 16,384 (FM2_LIFT_MAX_CALLS): per-frame physics passed 1,024 seconds in.
     # Not the menu-launched races: checking that much in the menus slowed them to 1-2 fps and they never reached the
     # race (round 48: exB 6 race-only functions against 476)
     case "$args" in --racenow*) export FM2_LIFT_MAX_CALLS=16384 ;; *) unset FM2_LIFT_MAX_CALLS ;; esac
+    # altered-state checks (22 Dec, lift.cpp FuzzRun), and the rate of checks that goes with them, only there too
+    F=${FM2_LIFT_FUZZ:-} RT=${FM2_LIFT_RATE:-}
+    case "$args" in --racenow*) ;; *) unset FM2_LIFT_FUZZ FM2_LIFT_RATE ;; esac
     "$HERE/check.sh" "$secs" "$name$TAG" $args < /dev/null | tail -8
+    [ -n "$F" ] && export FM2_LIFT_FUZZ=$F; [ -n "$RT" ] && export FM2_LIFT_RATE=$RT
   fi
 done

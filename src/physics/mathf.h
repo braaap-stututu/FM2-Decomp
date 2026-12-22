@@ -36,6 +36,14 @@ inline float Ramp(float x, float x0, float y0, float x1, float y1, Place at = Pl
     return Select(lo - x, y0, Select(x - hi, y1, inside, at, 1), at, 2);
 }
 
+// 1, but not to the compiler: the game multiplies by it, and that isn't nothing on the vector unit
+inline float One()
+{
+    float one = 1.0f;
+    __asm__("" : "+x"(one));
+    return one;
+}
+
 // The game's own function, for the parts not written out here: r3 and up to three floats in, f1 back. The recompiled
 // code changes no register the model holds. Callers have a StackFrame of the game function's size: the check compares
 // what the called function finds on the stack too.

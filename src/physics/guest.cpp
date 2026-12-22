@@ -12,11 +12,13 @@ namespace physics
 // open addressing by place; an entry is its key and two bits, one a side
 static std::atomic<uint64_t> g_seen[4096];
 
-static void Agreed(const LiftSide& side)
+static bool Agreed(const LiftSide& side)
 {
     const uint64_t bit = side.first ? 1 : 2;
-    if (!(g_seen[side.slot].fetch_or(bit) & bit))
+    const bool fresh = !(g_seen[side.slot].fetch_or(bit) & bit);
+    if (fresh)
         Log("model side: %s:%u:%u part %d %s", side.file, side.line, side.column, side.part, side.first ? "first" : "second");
+    return fresh;
 }
 
 void NoteSide(const Place& at, int part, bool first)

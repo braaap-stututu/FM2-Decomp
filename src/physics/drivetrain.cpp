@@ -200,7 +200,7 @@ static float Rate(Car car)
         const float time = car.clutchTime;
         const float idle = Ramp(time, 0.0f, idleFrom, 1.5f, idleTo), full = Ramp(time, 0.0f, fullFrom, 1.5f, fullTo);
         const float target = MulAdd(full - idle, float(car.throttle) * 0.00392156886f, idle);
-        IF (gears <= target || slip >= 0.699999988f)
+        IF (!(gears > target) || !(slip < 0.699999988f))
         {
             const float perRedline = 1.0f / redline;
             const float soon = MulAdd(car.engine.acceleration, 0.0399999991f, car.engine.speed) * perRedline; // in 0.04 s

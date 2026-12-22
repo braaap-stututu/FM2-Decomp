@@ -339,7 +339,9 @@ static void Choose(Car car, float dt)
 static void Ask(Car car, float dt)
 {
     const Settings settings(car.base);
+    const uint8_t waiting = car.buttons & 0x30; // gear changes asked for and not yet begun stay asked for
     car.pedals = car.askedPedals;
+    car.buttons = (car.buttons & 0xCF) | waiting;
     car.steerWord = car.askedSteer;
     IF (car.automatic == 1 && car.clutchMode != 8)
         Choose(car, dt);
@@ -377,7 +379,8 @@ static void Burn(Car car, float dt)
     const float rolling = fastest * 0.0250000004f * settings.value(0xDC);
     const float burnt = MulAdd(car.fuelFull - car.fuelIdle, Share(car.throttle), car.fuelIdle) * rolling * counts;
     const float least = car.assistPreset != 0 ? 0.00100000005f : 0.0f; // (the AI never runs out)
-    const float left = AtLeast(SubMul(engine.fuel, burnt, dt), least);
+    const float after = SubMul(engine.fuel, burnt, dt);
+    const float left = Select(least - after, least, after); // (AtLeast would leave an empty tank at -0)
     engine.fuel = left;
     IF (left != 0.0f)
     {

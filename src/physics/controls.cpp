@@ -318,6 +318,8 @@ void Update(Car car, float dt)
         misfires::Update(car, dt);
         nitrous::Update(car, dt);
         assists::Update(car, dt);
+        // (8266A198 saves its caller's r30 here, and righting's Transform leaves it in an unused lane, car+0x7C)
+        lift::Store<uint64_t>(car.base, frame.at - 24, t_context->r30.u64);
     }
     righting::Update(car, dt);
     shift_ratio::Update(car);

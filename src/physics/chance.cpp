@@ -49,7 +49,7 @@ void Update(Car car, float dt)
     IF (car.gustLeft > 0.0f)
     {
         const float left = car.gustLeft - dt;
-        car.windForce = car.gust.all * 1.0f;
+        car.windForce = car.gust.all * One(); // (this flushes denormals)
         car.gustLeft = Select(-left, 0.0f, left);
     }
     else

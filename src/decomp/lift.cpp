@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <cstdio>
 #include <cstring>
@@ -306,15 +307,81 @@ static bool RunShadow(PPCFunc* lifted, PPCContext& c, uint8_t* base)
 }
 
 thread_local std::vector<LiftSide>* t_liftSides = nullptr;
-void (*g_liftSideAgreed)(const LiftSide&) = nullptr;
-static void SidesAgreed(const std::vector<LiftSide>& sides)
+bool (*g_liftSideAgreed)(const LiftSide&) = nullptr;
+static bool SidesAgreed(const std::vector<LiftSide>& sides)
 {
+    bool fresh = false;
     if (g_liftSideAgreed)
         for (const LiftSide& side : sides)
-            g_liftSideAgreed(side);
+            fresh |= g_liftSideAgreed(side);
+    return fresh;
 }
 
 #ifdef FM2_STORE_LOG
+// FM2_LIFT_UNUSED=<hex offset>[,<hex offset>...]: words that aren't compared, as offsets from the function's r3. For the
+// readable model: the fourth lanes of the car's vectors. The game's code stores whole vectors whose fourth lane is
+// whatever its stack held (825759E0's normals, Transform, force.w), which the model's functions leave otherwise. The other
+// three are compared, so a lane that mattered would show in them.
+static bool UnusedWord(uint32_t offset)
+{
+    static const std::unordered_set<uint32_t> unused = [] {
+        std::unordered_set<uint32_t> u;
+        for (const char* p = getenv("FM2_LIFT_UNUSED"); p && *p;)
+        {
+            char* end;
+            u.insert(uint32_t(strtoul(p, &end, 16)));
+            p = *end == ',' ? end + 1 : nullptr;
+        }
+        return u;
+    }();
+    return !unused.empty() && unused.count(offset & ~3u);
+}
+
+// Ends a run on an altered state that doesn't end by itself (a wheel's angle of 1e30 or infinity never comes back between
+// -pi and pi, in the game's code or anyone's): after 2 s its thread is stopped and sent into a function that raises an
+// exception, which RunShadow catches like a fault. One run at a time is watched, in whichever thread it is
+static std::atomic<uint32_t> g_watched{ 0 }; // the run's number, 0: none
+static std::atomic<HANDLE> g_watchedThread{ nullptr };
+static void EndRun()
+{
+    RaiseException(0xE0000F12, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+}
+static void Watch()
+{
+    const uint64_t image = uint64_t(GetModuleHandleA(nullptr));
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + reinterpret_cast<const IMAGE_DOS_HEADER*>(image)->e_lfanew);
+    uint32_t run = 0, seen = 0;
+    for (;;)
+    {
+        Sleep(100);
+        const uint32_t now = g_watched;
+        if (!now || now != run)
+        {
+            run = now, seen = 0;
+            continue;
+        }
+        if (++seen < 20)
+            continue;
+        const HANDLE thread = g_watchedThread;
+        if (SuspendThread(thread) == DWORD(-1))
+            continue;
+        CONTEXT c = {};
+        c.ContextFlags = CONTEXT_FULL;
+        // only in the program's own code (not in the heap's, holding its lock) and where a call could be
+        if (g_watched == run && GetThreadContext(thread, &c) && c.Rip - image < nt->OptionalHeader.SizeOfImage && c.Rsp % 16 == 0)
+        {
+            c.Rsp -= 8;
+            *reinterpret_cast<uint64_t*>(c.Rsp) = c.Rip;
+            c.Rip = uint64_t(&EndRun);
+            SetThreadContext(thread, &c);
+            static uint32_t ended = 0;
+            if (++ended <= 20)
+                Log("lift: ended a run on an altered state after 2 s");
+        }
+        ResumeThread(thread);
+    }
+}
+
 // FM2_LIFT_FUZZ=<n>: after a check that agreed, n more on altered states: a few of the values the function read are
 // changed (scaled, negated, zeroed, set to another it read; bytes and small integers to other small ones), both
 // versions run on that against overlays of their own, and the two are compared. The game sees none of it. A state the
@@ -322,11 +389,12 @@ static void SidesAgreed(const std::vector<LiftSide>& sides)
 // no route does (22 Dec: the readable model's rollover help, limiter and nitrous "agreed" on three routes without once
 // having had anything to do). Runs that fault, spin or reach an import aren't judged.
 static void FuzzRun(LiftStats& s, const PPCContext& entry, uint8_t* base, PPCFunc* original, PPCFunc* lifted, uint32_t sp,
-                    const std::vector<ReadByte>& reads, uint32_t count, uint32_t unusedWord)
+                    const std::vector<ReadByte>& reads, uint32_t count)
 {
     thread_local uint32_t random = 88172645u;
     auto next = [&] { random ^= random << 13, random ^= random >> 17, random ^= random << 5; return random; };
-    auto dead = [sp, unusedWord](uint32_t a) { return (a < sp + 0x60 && a >= sp - 0x10000) || a - unusedWord < 4; };
+    const uint32_t r3 = entry.r3.u32;
+    auto dead = [sp, r3](uint32_t a) { return (a < sp + 0x60 && a >= sp - 0x10000) || UnusedWord(a - r3); };
     // the words it read, but for constants (the model has those as numbers) and its own dead stack
     std::vector<uint32_t> words;
     std::unordered_set<uint32_t> bytes;
@@ -337,16 +405,23 @@ static void FuzzRun(LiftStats& s, const PPCContext& entry, uint8_t* base, PPCFun
     std::sort(words.begin(), words.end());
     words.erase(std::unique(words.begin(), words.end()), words.end());
     auto word = [&](uint32_t a) { return uint32_t(base[a]) << 24 | uint32_t(base[a + 1]) << 16 | uint32_t(base[a + 2]) << 8 | base[a + 3]; };
-    // not pointers: a value with something read close after it
+    // not pointers (a value with something read close after it), nor NaNs (the unused lanes of positions)
+    const std::vector<uint32_t> all = words;
     std::erase_if(words, [&](uint32_t a) {
         const uint32_t v = word(a);
         if (v < 0x10000)
             return false;
-        auto it = std::lower_bound(words.begin(), words.end(), v & ~3u);
-        return v >= 0x82000000 && v < 0x83000000 || it != words.end() && *it - v < 0x4000;
+        auto it = std::lower_bound(all.begin(), all.end(), v & ~3u);
+        return (v & 0x7FFFFFFFu) > 0x7F800000u && (v & 0xFFFFF) == 0 || v >= 0x82000000 && v < 0x83000000 || it != all.end() && *it - v < 0x4000;
     });
+    // FM2_LIFT_FUZZ_THREE=<hex offset>: the word there from r3 only ever becomes 0, 1 or 2 (car+0xFD8, the simulation of
+    // tyres and fuel: from 3 up the game's code reads a variable it never set)
+    static const uint32_t threeAt = getenv("FM2_LIFT_FUZZ_THREE") ? uint32_t(strtoul(getenv("FM2_LIFT_FUZZ_THREE"), nullptr, 16)) : ~0u;
+    const uint32_t threeWord = threeAt == ~0u ? ~0u : entry.r3.u32 + threeAt;
     if (words.empty())
         return;
+    if (reads.size() > 20000)
+        count = std::min(count, 2u); // (a whole frame of a car)
     const uint8_t poison = 0xA7;
     const uint32_t oldLo = t_poisonLo, oldHi = t_poisonHi, oldSaveLo = t_saveLo, oldSaveHi = t_saveHi;
     const uint8_t oldPoison = t_poison;
@@ -357,35 +432,83 @@ static void FuzzRun(LiftStats& s, const PPCContext& entry, uint8_t* base, PPCFun
     std::vector<uint32_t>* const outerPoisonReads = t_poisonReads;
     std::vector<LiftSide>* const outerSides = t_liftSides;
     auto* const outerBranches = t_liftBranches;
-    auto run = [&](PPCFunc* f, PPCContext& c, ShadowOverlay& overlay, std::vector<LiftSide>* sides, uint64_t* branches) {
+    auto run = [&](PPCFunc* f, PPCContext& c, ShadowOverlay& overlay, std::vector<LiftSide>* sides, uint64_t* branches,
+                   std::vector<uint32_t>& poisonReads) {
         std::vector<ReadByte> read;
-        std::vector<uint32_t> jmpbufs, poisonReads;
+        std::vector<uint32_t> jmpbufs;
         t_overlay = &overlay, t_reads = &read, t_jmpbufs = &jmpbufs, t_poisonReads = &poisonReads;
         t_liftSides = sides, t_liftBranches = branches;
         t_poison = poison, t_poisonLo = sp - 0x8000, t_poisonHi = sp, t_saveLo = sp + 0x10, t_saveHi = sp + 0x50;
         g_fm2StoreLog = false, g_fm2Shadow = true, t_shadowLoads = 0, t_escapedBy = "a fault", t_liftBail = false;
+        static std::atomic<uint32_t> number{ 0 };
+        uint32_t mine = 0;
+        do
+            mine = ++number;
+        while (!mine);
+        thread_local const HANDLE self = [] {
+            HANDLE h = nullptr;
+            DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &h, 0, FALSE, DUPLICATE_SAME_ACCESS);
+            return h;
+        }();
+        static std::once_flag watching;
+        std::call_once(watching, [] { std::thread(Watch).detach(); });
+        static std::mutex oneAtATime;
+        std::lock_guard lock(oneAtATime);
+        g_watchedThread = self;
+        g_watched = mine;
         const bool ok = RunShadow(f, c, base) && !t_liftBail;
+        g_watched = 0;
         t_liftBail = false, g_fm2Shadow = false, g_fm2StoreLog = logging;
         t_overlay = outerOverlay, t_reads = outerReads, t_jmpbufs = outerJmpbufs, t_poisonReads = outerPoisonReads;
         t_liftSides = outerSides, t_liftBranches = outerBranches;
         t_poison = oldPoison, t_poisonLo = oldLo, t_poisonHi = oldHi, t_saveLo = oldSaveLo, t_saveHi = oldSaveHi;
         return ok;
     };
+    // Changes that took a run somewhere new, and agreed, are kept (from r3, or as they are outside its structure) and
+    // tried again under further changes: the way to a branch behind several conditions
+    struct Change
+    {
+        uint32_t at, value;
+        bool fromR3;
+    };
+    static std::mutex seedsLock;
+    static std::unordered_map<uint32_t, std::vector<std::vector<Change>>> seeds;
     for (uint32_t n = 0; n < count; n++)
     {
         ShadowOverlay a, b;
         PPCContext ca = entry, cb = entry;
         std::string changes;
+        std::vector<Change> made;
         auto put = [&](uint32_t at, uint32_t v) {
+            const bool inside = at - entry.r3.u32 < 0x4000;
+            made.push_back({ inside ? at - entry.r3.u32 : at, v, inside });
             for (uint32_t i = 0; i < 4; i++)
                 a[at + i] = b[at + i] = uint8_t(v >> (24 - i * 8));
             changes += " " + Hex(at, 8) + ":" + Hex(word(at), 8) + ">" + Hex(v, 8);
         };
+        if (next() % 4)
+        {
+            std::lock_guard lock(seedsLock);
+            if (auto it = seeds.find(s.address); it != seeds.end())
+                for (const Change& change : std::vector<Change>(it->second[next() % it->second.size()]))
+                    if (const uint32_t at = change.fromR3 ? entry.r3.u32 + change.at : change.at; std::binary_search(words.begin(), words.end(), at))
+                        put(at, change.value);
+        }
+        if (next() % 16 == 0 && std::isnormal(entry.f1.f64)) // the first float it is given: a time step, a load
+        {
+            // (never 0: a rate over a time step of 0 makes the wheels' angle infinite, and the game's loop that brings it
+            // back between -pi and pi never ends, nor does anything here end it)
+            static constexpr double kBy[] = { 0.1, 0.5, 3.0, 10.0 };
+            ca.f1.f64 = cb.f1.f64 = float(entry.f1.f64 * kBy[next() % 4]);
+            changes += " f1";
+        }
         for (uint32_t k = 1 + next() % 4; k; k--)
         {
             const uint32_t at = words[next() % words.size()], was = word(at);
             const uint32_t exponent = was >> 23 & 0xFF;
-            if (exponent > 127 - 40 && exponent < 127 + 40 || was == 0 && next() % 2) // a float
+            if (at == threeWord)
+                put(at, next() % 3);
+            else if (exponent > 127 - 40 && exponent < 127 + 40 || was == 0 && next() % 2) // a float
             {
                 static constexpr float kBy[] = { 0.0f, -1.0f, 0.5f, 2.0f, 0.1f, 10.0f, 0.9f, 1.1f, -0.3f, 100.0f, 0.01f, 1.01f };
                 float v = std::bit_cast<float>(was);
@@ -418,7 +541,8 @@ static void FuzzRun(LiftStats& s, const PPCContext& entry, uint8_t* base, PPCFun
         std::vector<LiftSide> sides;
         uint64_t branches[LiftStats::kCoverWords] = {};
         s.fuzzed++;
-        if (!run(lifted, ca, a, &sides, branches) || !run(original, cb, b, nullptr, nullptr))
+        std::vector<uint32_t> poisonA, poisonB;
+        if (!run(lifted, ca, a, &sides, branches, poisonA) || !run(original, cb, b, nullptr, nullptr, poisonB))
         {
             s.fuzzUnjudged++;
             continue;
@@ -444,11 +568,32 @@ static void FuzzRun(LiftStats& s, const PPCContext& entry, uint8_t* base, PPCFun
         const bool ret = s.ret == LiftReturn::Int ? ca.r3.u32 == cb.r3.u32
                        : s.ret == LiftReturn::Float ? ca.f1.u64 == cb.f1.u64 || ca.f1.f64 != ca.f1.f64 && cb.f1.f64 != cb.f1.f64
                        : s.ret == LiftReturn::Vec ? !memcmp(ca.v1.u8, cb.v1.u8, 16) : true;
+        // a stack slot read unwritten that the original writes (see dropsStackStore)
+        static const bool stackNote = getenv("FM2_LIFT_STACK_NOTE") && atoi(getenv("FM2_LIFT_STACK_NOTE"));
+        if (!stackNote && !poisonA.empty())
+        {
+            const std::unordered_set<uint32_t> also(poisonB.begin(), poisonB.end());
+            for (uint32_t at : poisonA)
+                if (!also.count(at) && b.count(at))
+                {
+                    differ[at & ~3u] = { 0, 0 };
+                    break;
+                }
+        }
         if (differ.empty() && ret)
         {
+            bool fresh = SidesAgreed(sides);
             for (int w = 0; w < LiftStats::kCoverWords; w++)
-                s.covered[w] |= branches[w];
-            SidesAgreed(sides);
+                fresh |= (branches[w] & ~s.covered[w].fetch_or(branches[w])) != 0;
+            if (fresh && !made.empty())
+            {
+                std::lock_guard lock(seedsLock);
+                auto& kept = seeds[s.address];
+                if (kept.size() < 64)
+                    kept.push_back(made);
+                else
+                    kept[next() % 64] = made;
+            }
             continue;
         }
         if (++s.fuzzWrong <= 12)
@@ -947,12 +1092,9 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
             Log("lift: %08X note: reads %08X (sp-0x%X) unwritten, which the original writes", s.address, dropped, sp - dropped);
     }
     // dead on return: the stack below r1, and the parameter save area above it, which is the callee's to use
-    // FM2_LIFT_UNUSED=<hex offset>: nor one word at that offset from the function's r3 (the readable model: car+0xE8C, the
-    // fourth lane of the acceleration, is force.w / mass, and force.w starts as whatever the stack held. 22 Dec: on
-    // race=5 it was the only word of a whole frame that differed; the next substep overwrites it)
-    static const uint32_t unusedAt = getenv("FM2_LIFT_UNUSED") ? uint32_t(strtoul(getenv("FM2_LIFT_UNUSED"), nullptr, 16)) : ~0u;
-    const uint32_t unusedWord = unusedAt == ~0u ? ~0u : entry.r3.u32 + unusedAt;
-    auto dead = [sp, unusedWord](uint32_t a) { return (a < sp + 0x60 && a >= sp - 0x10000) || a - unusedWord < 4; };
+    // nor the words FM2_LIFT_UNUSED lists, from the function's r3 (UnusedWord)
+    const uint32_t r3 = entry.r3.u32;
+    auto dead = [sp, r3](uint32_t a) { return (a < sp + 0x60 && a >= sp - 0x10000) || UnusedWord(a - r3); };
     bool memSame = true;
     uint32_t at = 0, was = 0, now = 0; // the first difference, for the log
     if (twin)
@@ -1203,7 +1345,7 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         if (fuzz && twin && overlay.size() < 65536)
         {
             t_depth++;
-            FuzzRun(s, entry, base, original, lifted, sp, reads, fuzz, unusedWord);
+            FuzzRun(s, entry, base, original, lifted, sp, reads, fuzz);
             t_depth--;
         }
     }

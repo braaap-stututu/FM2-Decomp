@@ -37,10 +37,16 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
     for bit** on AI races, player races, damage and wear without assists, and a winged car (`_m8`, `_m9`; `_m10` is the
     last run). One word is left out of the comparison (`FM2_LIFT_UNUSED`): car+0xE8C, the acceleration's unused fourth
     lane, which is stack leftovers in the game too.
-  - **What that doesn't say:** agreeing on a route covers what happened on it. Of the 808 sides of conditions, clamps and
-    ramps, `_m12` (four routes) took 581; the rollover help, limiter, misfires, nitrous, supercharger and shift ratio ran
-    on every substep without once having anything to do. **Altered-state checks** (`FM2_LIFT_FUZZ=<n>`, 22 Dec, lift.cpp
-    `FuzzRun`) are for those: after a check that agreed, n more with a few of the values the function read changed.
+  - **Altered-state checks (22 Dec; `FM2_LIFT_FUZZ=<n>`, lift.cpp `FuzzRun`; `~/fm2-round-state/fuzz.sh <tag> <route>...`):**
+    agreeing on a route covers only what happened on it, and the rollover help, limiter, misfires, nitrous and
+    supercharger ran on every substep without once having anything to do. So after a check that agrees, n more follow
+    with a few of the values the function read changed, both versions run on that; changes that reach new code are kept
+    and built on; a run that doesn't end is stopped after 2 s. **24.3 million over four routes (`_f8`): 782 of 808 sides
+    of conditions, clamps and ramps taken and agreed.** What differs is states the game can't be in (`altered.py` lists
+    them): car+0xFD8 past 2 (the game reads a variable it never set), surfaces that don't exist, overflow; and events
+    made on the game's heap, which other threads change between the two runs.
+  - It found these in the model: a manual gearbox's pending change was dropped at the next frame (826602A0), an empty
+    tank was -0 (8265D5D8), and a few comparisons that treated NaN the other way.
   - The check of the frame runs with `FM2_LIFT_STACK_NOTE=1`: reading stack the game had written is a note there, not a
     difference; the results are compared all the same.
   - The check was tested with seven deliberate mistakes: four caught, down to one rounding; one changed nothing (`to` is `from`);
@@ -51,8 +57,8 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   82665208, 82664CB0, 82667050, 82668280, 8266B6D8 and 8266B7C0 (the whole substep), all listed as differing, traced
   clean. `LEDGER_FORGET` takes `ADDR=N` to forget one function's archives up to check-beforeN.
 - **Corrected C (`tools/decomp/cfix/`):** replaces Ghidra's C for a function before lifting; checked like the rest.
-- **Next round (111):** needs a new lift (`relift.sh 67 66`): since all66, float results of calls in functions that only
-  read f1 (821F8E98). Small, so wait for more to go with it.
+- **Round 111** (lift-all67, `~/fm2-round-state/chain111.sh`, started 22 Dec 07:32): altered-state checks for the lifted
+  functions too, for the branches no route reaches.
 - **The power cap:** a 4 W TDP cap (Steam's slider) made every speed gate fail 20-21 Dec; the user had it restored to
   15 W. Check `/sys/class/hwmon/hwmon7/power1_cap` (15000000) before trusting gates; round2.sh skips gates under 15 W.
 - The user edits the repo too: pull --rebase before push.
