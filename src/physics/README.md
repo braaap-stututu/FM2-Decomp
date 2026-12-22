@@ -75,6 +75,22 @@ without factors. Temperatures are in °F, pressures in psi.
 **Odd-looking sums** are often there on purpose. `(a + b) + c` and `a + (b + c)` can round differently, and these follow
 the game to the last bit. Don't simplify them without checking.
 
+## Setting a car up
+
+This happens once, when a car is made or its tuning changes. It turns what the database says of the car, its upgrades and its
+tuning into the fields above. Start at the end of `setup.cpp`; [docs/tuning-guide.md](../../docs/tuning-guide.md) says it in
+plain words.
+
+| What | File |
+|---|---|
+| What the database says, with its own column names and units | `car_data.h` |
+| Each tuning slider as a place in its range | `tuning.cpp` |
+| Weight, inertia, size and collision spheres | `setup_body.cpp` |
+| Torque curves, boosts, redline, launch | `setup_engine.cpp` |
+| Wheels, arms, springs, dampers, alignment | `setup_wheels.cpp` |
+| The tyres' grip tables and curves | `tyre_tables.cpp` |
+| Steering, gears, differentials, bars, assists, wings, brakes, shift points | `setup.cpp` |
+
 ## The files
 
 | | |
@@ -101,4 +117,4 @@ the game to the last bit. Don't simplify them without checking.
   has, such as a racing wheel (both explained in `src/decomp/lift.cpp`).
 - **Renamed something or changed a comment?** Compare the compiled code before and after: if it is the same, nothing changed.
 
-**Not here:** loading, set-up, the shapes bodies have, and the search for the track near a body.
+**Not here:** reading the database, the shapes bodies have, and the search for the track near a body.

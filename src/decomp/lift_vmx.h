@@ -85,16 +85,13 @@ inline simde__m128i Raw(const uint8_t* base, uint32_t a)
 // ---- float arithmetic (flush mode on) ----
 // The compiler takes the mode for no business of the arithmetic's, and moved a dot product to before the switch: a car
 // almost standing still had an endless drag (22 Dec, the readable model). So an operand goes through here after it.
-// (Only in the model's build yet: the lifted code has the same trouble, with denormals only; it needs a round.)
+// The scalar arithmetic around it is held by /clang:-ffp-exception-behavior=strict (CMakeLists.txt).
 inline V128 AfterFlushOn(PPCContext& ctx, V128 a)
 {
     ctx.fpscr.enableFlushMode();
-#ifdef FM2_PHYSICS_MODEL
     simde__m128 x = F(a);
     __asm__ volatile("" : "+x"(x));
-    a = V(x);
-#endif
-    return a;
+    return V(x);
 }
 inline V128 Add(PPCContext& ctx, V128 a, V128 b) { a = AfterFlushOn(ctx, a); return V(simde_mm_add_ps(F(a), F(b))); }
 inline V128 Sub(PPCContext& ctx, V128 a, V128 b) { a = AfterFlushOn(ctx, a); return V(simde_mm_sub_ps(F(a), F(b))); }

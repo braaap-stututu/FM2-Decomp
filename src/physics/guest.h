@@ -17,12 +17,12 @@ struct Object
 // (clang-cl's __declspec(property): `w.spin += x` becomes put_spin(get_spin() + x))
 #define FIELD(type, name, offset)                                                               \
     type get_##name() const { return lift::Load<type>(base, at + (offset)); }                    \
-    void put_##name(type v) const { lift::Store<type>(base, at + (offset), v); }                 \
+    type put_##name(type v) const { return lift::Store<type>(base, at + (offset), v), v; }        \
     __declspec(property(get = get_##name, put = put_##name)) type name
 
 #define ARRAY(type, name, offset)                                                               \
     type get_##name(uint32_t i) const { return lift::Load<type>(base, at + (offset) + i * uint32_t(sizeof(type))); } \
-    void put_##name(uint32_t i, type v) const { lift::Store<type>(base, at + (offset) + i * uint32_t(sizeof(type)), v); } \
+    type put_##name(uint32_t i, type v) const { return lift::Store<type>(base, at + (offset) + i * uint32_t(sizeof(type)), v), v; } \
     __declspec(property(get = get_##name, put = put_##name)) type name[]
 
 // an argument of the game's that points to a structure

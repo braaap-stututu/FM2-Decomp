@@ -296,6 +296,8 @@ What's left for the car **behind**, right in the wake:
 
 ## What to try in tuning
 
+What every upgrade and slider changes, with numbers: [tuning-guide.md](tuning-guide.md).
+
 | You want | Look at |
 |---|---|
 | Less understeer | softer front bar or springs, stiffer rear bar, a little more front negative camber |
@@ -303,7 +305,7 @@ What's left for the car **behind**, right in the wake:
 | A steadier car in fast corners | more rear downforce; at half the speed it does only a quarter as much |
 | Tyres that last | stay below about 260 °F, avoid long slides, slightly higher pressure |
 | Better hot pressures | aim for 30-35 psi hot, not cold |
-| Shorter braking | full pedal, brake upgrades; ABS off if you can stay below lock-up |
+| Shorter braking | full pedal, brake upgrades; with ABS off, brake pressure near 30%, where a full pedal just fits the grip |
 
 This table follows from how the model works. I haven't measured lap times for it.
 

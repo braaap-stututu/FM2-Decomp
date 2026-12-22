@@ -1,6 +1,7 @@
 // What a hit breaks (the game's 82667CB0, 82667C20, 82661588). The car has seven zones: the gearbox in its middle, the
 // front, the rear and the four wheels. The nearer a hit is to one, and the harder, the more likely its parts are to take
 // damage and the more of it.
+#include "physics/car_data.h"
 #include "physics/forces.h"
 #include "physics/impact.h"
 #include "physics/random.h"
@@ -14,21 +15,6 @@ struct Part : Object
 {
     FIELD(float, broken, 0x0);
     FIELD(float, works, 0x4);
-};
-// How a part breaks, from the database [List_DamageModDef]
-struct Fragility : Object
-{
-    FIELD(float, worksNew, 0x0);
-    FIELD(float, worksBroken, 0x4);
-    FIELD(float, hitFrom, 0x8); // m/s: a softer hit does nothing
-    FIELD(float, hitTo, 0xC);
-    FIELD(float, breaksFrom, 0x10); // how much it breaks at those two
-    FIELD(float, breaksTo, 0x14);
-    FIELD(float, uneven, 0x18); // the hit counts for this share more or less, at random
-    FIELD(float, chanceHit0, 0x1C); // the chance that it breaks at all, by the hit
-    FIELD(float, chanceHit1, 0x20);
-    FIELD(float, chance0, 0x24);
-    FIELD(float, chance1, 0x28);
 };
 struct Zone : Object
 {

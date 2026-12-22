@@ -177,7 +177,7 @@ if(FM2_TITLE_UPDATE)
     option(FM2_LIFTED "Build in the lifted game functions in out/lift" OFF)
     if(FM2_LIFTED)
         file(GLOB FM2_LIFTED_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/out/lift/*.cpp")
-        set_source_files_properties(${FM2_LIFTED_SOURCES} PROPERTIES COMPILE_OPTIONS "-fwrapv;-ffp-contract=off;-Wno-everything")
+        set_source_files_properties(${FM2_LIFTED_SOURCES} PROPERTIES COMPILE_OPTIONS "-fwrapv;/clang:-ffp-contract=off;/clang:-ffp-exception-behavior=strict;-Wno-everything")
         list(APPEND FM2_SOURCES ${FM2_LIFTED_SOURCES})
     endif()
     # The handling model written out as readable C++ (src/physics/README.md), in place of the game's functions. Not

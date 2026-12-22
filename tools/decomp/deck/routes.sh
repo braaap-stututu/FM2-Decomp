@@ -65,7 +65,7 @@ echo "$ROUTES" | while IFS='|' read -r name secs args tourname base; do
     case "$args" in --racenow*) export FM2_LIFT_MAX_CALLS=16384 ;; *) unset FM2_LIFT_MAX_CALLS ;; esac
     # altered-state checks (22 Dec, lift.cpp FuzzRun), and the rate of checks that goes with them, only there too
     F=${FM2_LIFT_FUZZ:-} RT=${FM2_LIFT_RATE:-}
-    case "$args" in --racenow*) ;; *) unset FM2_LIFT_FUZZ FM2_LIFT_RATE ;; esac
+    case "${ROUTES_FUZZ_ALL:-}$args" in 1*|--racenow*) ;; *) unset FM2_LIFT_FUZZ FM2_LIFT_RATE ;; esac  # ROUTES_FUZZ_ALL=1: on the menu routes too
     "$HERE/check.sh" "$secs" "$name$TAG" $args < /dev/null | tail -8
     [ -n "$F" ] && export FM2_LIFT_FUZZ=$F; [ -n "$RT" ] && export FM2_LIFT_RATE=$RT
   fi

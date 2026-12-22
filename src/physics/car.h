@@ -228,7 +228,9 @@ struct Wheel : Object
     // the same for show: as the steering wheel stands rather than the steering
     VECTOR(hubShown, 0xB0);
     static constexpr uint32_t kAxesShown = 0xF0;
+    FIELD(float, brakeBroken, 0x1A0);  // 0-1, by hits
     FIELD(float, brakeHealth, 0x1A4);
+    FIELD(float, damperBroken, 0x1A8);
     FIELD(float, damperHealth, 0x1AC); // scales the damping
     FIELD(uint8_t, forceValid, 0x1B0);
     FIELD(float, peakForward, 0x1B4);  // 100 N, the most the tyre could give at this load
@@ -295,7 +297,10 @@ struct Wheel : Object
     FIELD(float, coldTemperature, 0x348);
     FIELD(float, coldPressure, 0x34C);
     FIELD(float, baseGrip, 0x370);
+    FIELD(float, rideHeight, 0x374);        // m, as tuned
+    FIELD(float, hubHeight, 0x3A4);         // its centre above the car's centre of mass, at that ride height
     FIELD(int32_t, steers, 0x2F4);
+    FIELD(int32_t, rear, 0x2F8);
     FIELD(int32_t, armed, 0x2FC);           // 1: on an arm of its own; else its axle's two wheels share a solid axle
     // the arm: where it turns, how long it is and how far the hub is from its end (m); camber by its slope, up and down
     FIELD(float, armSide, 0x350);
@@ -343,7 +348,7 @@ struct Engine : Object
     FIELD(int32_t, missing, 0x68);
     FIELD(float, turboBoost, 0x28);
     FIELD(float, chargerBoost, 0x30);
-    FIELD(float, fuel, 0x34);        // 0-1 (a share of the tank, it seems)
+    FIELD(float, fuel, 0x34);        // what is left of it: like Car::tank
     FIELD(float, emptyTime, 0x38);   // s without fuel, and when it next starts or stops
     FIELD(float, emptyNext, 0x3C);
     FIELD(int32_t, sputtering, 0x40); // out of fuel: hardly any torque while it lasts
@@ -403,6 +408,22 @@ struct AeroPart : Object
     FIELD(float, lever, 0x20);         // how far past the axle it acts, in shares of the arm
 };
 
+// How a part breaks [List_DamageModDef]
+struct Fragility : Object
+{
+    FIELD(float, worksNew, 0x0);    // [ModZeroDamage]
+    FIELD(float, worksBroken, 0x4); // [ModFullDamage]
+    FIELD(float, hitFrom, 0x8);     // m/s (mph in the database): a softer hit does nothing [DamageMinImpact]
+    FIELD(float, hitTo, 0xC);       // [DamageMaxImpact]
+    FIELD(float, breaksFrom, 0x10); // how much it breaks at those two [DamageMin]
+    FIELD(float, breaksTo, 0x14);
+    FIELD(float, uneven, 0x18);     // the hit counts for this share more or less, at random [RandomImpact]
+    FIELD(float, chanceHit0, 0x1C); // the chance that it breaks at all, by the hit [ProbabilityMinImpact]
+    FIELD(float, chanceHit1, 0x20);
+    FIELD(float, chance0, 0x24);    // [ProbabilityMin]
+    FIELD(float, chance1, 0x28);
+};
+
 struct Car : Object
 {
     // ---- Where it is and how it moves (world axes) -----------------------------------------------------------------------
@@ -425,12 +446,46 @@ struct Car : Object
     static constexpr uint32_t kWorldInertia = 0x80, kWorldInverseInertia = 0xB0; // Matrix
     FIELD(float, frontWeight, 0xFA8); // the front wheels' share of it
     FIELD(float, width, 0x4A0); // m
+    ARRAY(float, middle, 0x490); // the middle of its body, from its centre of mass, and half its width, height and length
+    ARRAY(float, half, 0x4A0);
+    FIELD(float, reach, 0x168);  // m: nothing of it is further from its position
+    // the spheres it collides with
+    FIELD(uint32_t, spheres, 0x16C);
+    float sphereRadius(uint32_t i) const { return lift::Load<float>(base, at + 0x170 + i * 32); }
+    float sphereHeight(uint32_t i) const { return lift::Load<float>(base, at + 0x184 + i * 32); }
+    void setSphereHeight(uint32_t i, float y) const { lift::Store<float>(base, at + 0x184 + i * 32, y); }
+    Vector sphereCentre(uint32_t i) const { return { lift::LoadV(base, (at + 0x180 + i * 32) & ~0xFu) }; }
+    void setSphere(uint32_t i, float radius, Vector centre) const
+    {
+        lift::StoreV(base, (at + 0x180 + i * 32) & ~0xFu, centre.v);
+        lift::Store<float>(base, at + 0x170 + i * 32, radius);
+    }
+    VECTOR(spheresMiddle, 0x470); // the box around those, as the body's below
+    VECTOR(spheresHalf, 0x480);
+    VECTOR(middlePoint, 0x490);   // (the same as `middle` and `half`)
+    VECTOR(halfSize, 0x4A0);
+    VECTOR(modelOffset, 0x150);   // where the drawn car's origin is from the centre of mass
+    FIELD(int32_t, isCar, 0x164);
+    FIELD(uint32_t, material, 0x4B0); // the surface it is, for what hits it
+    ARRAY(float, pushed, 0x4C0);      // as in impact.h's Body from here
+    FIELD(int32_t, simulated, 0x4D0);
+    FIELD(int32_t, elsewhere, 0x4D4); // not stepped here (another console has it)
+    FIELD(uint8_t, fixed, 0x4D8);
+    FIELD(float, frontTrack, 0xF9C); // m, between the middles of its tyres
+    FIELD(float, rearTrack, 0xFA0);
+    FIELD(float, wheelbase, 0xFA4);
+    ARRAY(float, modelRest, 0xFE8); // four, for the drawn car
+    FIELD(int32_t, frontArmed, 0xDCC); // as Wheel::armed
+    FIELD(int32_t, rearArmed, 0xDD0);
 
     // ---- Its wheels: 0 and 1 in front, 2 and 3 behind --------------------------------------------------------------------
     Wheel wheel(uint32_t i) const { return Wheel{ { base, at + 0x11D0 + i * 0x3C0 } }; }
     uint32_t wheelIndex(Wheel w) const { return (w.at - at - 0x11D0) / 0x3C0; }
     PART(AntiRollBar, frontBar, 0xDD4);
     PART(AntiRollBar, rearBar, 0xDE4);
+    PART(Fragility, tyreDamage, 0xDF4);
+    PART(Fragility, brakeDamage, 0xE20);
+    PART(Fragility, suspensionDamage, 0xE4C);
 
     // ---- What the driver asks, as it came in, and as it is taken over at the start of a frame ----------------------------
     FIELD(uint32_t, askedPedals, 0xF30);
@@ -466,6 +521,8 @@ struct Car : Object
     FIELD(float, steerRate, 0x4EC); // rad/s
     FIELD(float, steerTarget, 0x504);
     FIELD(float, steerOffset, 0x4FC); // rad, added to both front wheels
+    FIELD(float, steeringBroken, 0x4F8); // 0-1, by hits: what makes steerOffset
+    PART(Fragility, steeringDamage, 0x56C);
     FIELD(float, steerHeld, 0x4F0); // s the stick has been held over with the wheels at their limit
     FIELD(float, steerExtra, 0x4F4); // rad past the limit it has added since
     PART(SmoothCurve, steerBest, 0x598); // rad, by m/s: the angle the front tyres grip best at
@@ -476,6 +533,7 @@ struct Car : Object
     FIELD(float, steerSpeedSliding, 0x544); // with the rear sliding [SteerAngVelCountersteer]
     FIELD(float, steerSpeedExtra, 0x548); // past the angle the front tyres grip best at [SteerAngVelDynFindPeak]
     FIELD(float, steerSpeedTime, 0x54C); // s to reach a speed [SteerAccelTimeToMaxRate]
+    FIELD(float, steerGees, 0x550); // steerBest is the angle that asks for this many times what the car can corner at [SteerSpeedSensitiveMaxGees]
     FIELD(float, steerAngleLeast, 0x554); // the limits below never go under this [SteerSpeedSensitiveMinMaxAngle]
     FIELD(float, steerSlowSpeed, 0x558); // m/s: between the two, steering slows down to steerFastShare [SteerSpeedSensitiveSlowSpeed]
     FIELD(float, steerFastSpeed, 0x55C); // [SteerSpeedSensitiveFastSpeed]
@@ -495,8 +553,18 @@ struct Car : Object
     FIELD(float, perMostDrag, 0xB84);
     FIELD(float, perMostPower, 0xB8C);
     FIELD(float, perMostDragPower, 0xB94);
+    FIELD(float, mostTorque, 0xB78); // 100 Nm, and the engine speed where it is
+    FIELD(float, mostTorqueSpeed, 0xB70);
+    FIELD(float, mostDrag, 0xB80);
+    FIELD(float, mostPower, 0xB88);  // 100 Nm times rad/s: 100 W
+    FIELD(float, mostDragPower, 0xB90);
+    FIELD(float, engineWearSpeed, 0xB98); // [RedlineWearSpeed]
+    PART(Fragility, engineDamage, 0xB9C);
+    FIELD(float, fuelStart, 0xC40);  // what was in the tank, and what fits in it [GasTankSize]
+    FIELD(float, tank, 0xC4C);
 
     // ---- Its boosts: each a factor on the torque, by the boost and by the engine speed -----------------------------------
+    FIELD(int32_t, nitrousFitted, 0xBCC);
     FIELD(float, nitrousFrom, 0xBD0); // the engine speeds it works between
     FIELD(float, nitrousTo, 0xBD4);
     FIELD(float, nitrousFactor, 0xBD8);
@@ -515,6 +583,7 @@ struct Car : Object
     FIELD(float, turboShareLow, 0xC0C);
     FIELD(float, turboShareHigh, 0xC10);
     FIELD(int32_t, charger, 0xC14);
+    FIELD(uint32_t, chargerKind, 0xC18);
     FIELD(float, chargerFactorLow, 0xC1C);
     FIELD(float, chargerFactorHigh, 0xC20);
     FIELD(float, chargerLow, 0xC24);
@@ -531,7 +600,7 @@ struct Car : Object
     FIELD(float, clutchPedal, 0xC50); // 1: pressed
     FIELD(int32_t, declutched, 0xC54); // the clutch slips: engine and wheels turn on their own
     FIELD(float, clutchSlip, 0xD38); // rad/s, the last substep's
-    FIELD(float, clutchLeast, 0xC60); // 100 Nm it always holds
+    FIELD(float, clutchLeast, 0xC60); // 100 Nm it always holds [ClutchMaxTorque]
     FIELD(float, clutchOpening, 0xD64); // 1/s, how fast the pedal goes down and up
     FIELD(float, clutchClosing, 0xD68);
     FIELD(float, launchSpeedLow, 0xB64); // the engine speeds a launch aims between (of the most torque and power, it seems)
@@ -546,12 +615,17 @@ struct Car : Object
     float gearRatio(int32_t g) const { return lift::Load<float>(base, at + 0xC64 + (g + 3) * 12); }
     float gearSpeedDown(uint32_t g) const { return lift::Load<float>(base, at + 0xC8C + g * 12); } // engine rad/s to change at
     float gearSpeedUp(uint32_t g) const { return lift::Load<float>(base, at + 0xC90 + g * 12); }
+    void setGearRatio(uint32_t g, float v) const { lift::Store<float>(base, at + 0xC64 + (g + 3) * 12, v); }
+    void setGearSpeedDown(uint32_t g, float v) const { lift::Store<float>(base, at + 0xC8C + g * 12, v); }
+    void setGearSpeedUp(uint32_t g, float v) const { lift::Store<float>(base, at + 0xC90 + g * 12, v); }
     FIELD(float, gearboxOut, 0xC6C); // rad/s after the gears
     float currentRatio() const { return shifting == 0 ? gearRatio(gear) : shiftRatio; }
     FIELD(uint8_t, shifting, 0xC80);
     FIELD(float, shiftRatio, 0xC74); // the ratio while shifting
     FIELD(float, shiftTime, 0xD34); // s in this part of a gear change
     FIELD(float, shiftScale, 0xD40);
+    FIELD(float, gearboxBroken, 0xD3C); // 0-1, by hits
+    PART(Fragility, gearboxDamage, 0xD70);
     FIELD(float, shiftLength, 0xD6C); // s
     FIELD(uint8_t, revving, 0xF1E); // a gear change waits for the engine to reach the new gear's speed
     FIELD(float, blip, 0xF00); // 0-1, the throttle a gear change uses
@@ -565,12 +639,15 @@ struct Car : Object
     uint32_t drivenWheels() const { return driven == Drive::AllWheels ? 4 : 2; }
     Wheel driveWheel(uint32_t i) const { return Wheel{ { base, lift::Load<uint32_t>(base, at + 0xD50 + i * 4) } }; }
     FIELD(float, axleRatio, 0xD2C); // two-wheel drive
+    FIELD(float, rearSplit, 0xD30); // four-wheel drive: the rear's share of the torque
     POINTER(Differential, differential, 0xD60);
     PART(Differential, frontDifferential, 0xCF0); // four-wheel drive
     PART(Differential, rearDifferential, 0xD04);
     PART(Differential, centreDifferential, 0xD18); // (its ratio isn't used)
     FIELD(float, shaftInertia, 0xCEC);
     FIELD(float, inertiaScale, 0xD48);
+    FIELD(float, shaftBroken, 0xD44); // 0-1, by hits
+    PART(Fragility, shaftDamage, 0xD9C);
 
     // ---- Brakes, ABS, traction and stability control ---------------------------------------------------------------------
     PART(SmoothCurve, brakeBySpeed, 0xFF8); // the share of the brakes' strength, by m/s
@@ -591,6 +668,7 @@ struct Car : Object
     FIELD(int32_t, stabilityActing, 0xF08);
     FIELD(float, stabilityAngle, 0xF8C); // rear slip angle it starts at, and is full at [AssistsSTMSlipDefMin]
     FIELD(float, stabilityAngleFull, 0xF90); // [AssistsSTMSlipDefMax]
+    FIELD(float, stabilityScale, 0xF94);
 
     // ---- Grip, and the hidden help ---------------------------------------------------------------------------------------
     POINTER(SurfaceTable, surfaces, 0x160);
@@ -619,6 +697,12 @@ struct Car : Object
     FIELD(float, bodyAeroScale, 0x1050);
     FIELD(float, frontDownforceScale, 0x1058);
     FIELD(float, rearDownforceScale, 0x1060);
+    FIELD(float, bodyBroken, 0x104C); // 0-1, by hits: what makes these three
+    FIELD(float, frontWingBroken, 0x1054);
+    FIELD(float, rearWingBroken, 0x105C);
+    PART(Fragility, bodyDamage, 0x1130);
+    PART(Fragility, frontWingDamage, 0x115C);
+    PART(Fragility, rearWingDamage, 0x1188);
     PART(AeroPart, frontAero, 0x10D0);
     PART(AeroPart, rearAero, 0x1100);
     FIELD(int32_t, frontWingGone, 0x1068);
