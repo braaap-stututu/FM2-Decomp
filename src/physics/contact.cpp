@@ -2,15 +2,9 @@
 // the one it stands on; through the substeps the wheel follows that triangle's plane (82665208). Both go along a line from
 // the end of the wheel's travel to where the wheel is, with the surface's own bumps added on top of the plane.
 #include "physics/forces.h"
+#include "physics/ground.h"
 #include "physics/rotation.h"
 
-#include "ppc_recomp_shared.h"
-
-PPC_FUNC(sub_82672898); // how high a surface's bumps are at a point (m)
-PPC_FUNC(sub_826757A8); // whether a surface has any
-PPC_FUNC(sub_82575A60); // the normal at a point, between the triangle's corners' normals
-PPC_FUNC(sub_82574CE0); // copies a Contact
-PPC_FUNC(sub_82575FC0); // whether a point is within a radius of a triangle, seen along its normal
 
 namespace physics
 {
@@ -27,7 +21,7 @@ static Vector OnLine(Car car, Wheel wheel, float spring)
 // How far a point is over a triangle's plane with the wheel standing on it
 static float Over(Vector point, Contact ground, Wheel wheel, float bump)
 {
-    return (Dot(point - ground.corner.position, ground.normal) - wheel.castRadius) - bump;
+    return (Dot(point - ground.corner(0).position, ground.normal) - wheel.castRadius) - bump;
 }
 
 // The surface's bumps at a point, m: from none at 1 m/s to all of them at 2.3
@@ -43,9 +37,7 @@ struct Bumps
     }
     float at(Vector point) const
     {
-        lift::VSet(t_context->v1.u8, point.v);
-        t_context->r4.u64 = surface.at;
-        return CallGame(sub_82672898, car.base, car.surfaces.at);
+        return surface_bumps::Height(car.surfaces, surface, point);
     }
 };
 
@@ -53,21 +45,15 @@ struct Bumps
 // tilted by the bumps' slope
 static void Stand(Car car, Wheel wheel, Contact ground, Vector hit, float part, float above, float bump, const Bumps& bumps)
 {
-    PPCContext& ctx = *t_context;
     wheel.bump = bump;
     wheel.spring = MulAdd(wheel.spring - wheel.travelBottom, part, wheel.travelBottom);
     wheel.bumpStopDepth = Select(above, 0.0f, -above); // the ground is past the end of the travel
     if (Settings(car.base).UseVertexNormals != 0)
-    {
-        lift::VSet(ctx.v1.u8, hit.v);
-        ctx.r4.u64 = ground.at;
-        CallGame(sub_82575A60, car.base, wheel.at + Wheel::kGroundNormal);
-    }
+        wheel.groundNormal = triangle::SmoothNormal(ground, hit);
     else
         wheel.groundNormal = ground.normal;
 
-    CallGame(sub_826757A8, car.base, bumps.surface.at);
-    if (ctx.r3.u8 == 0)
+    if (!surface_bumps::Any(bumps.surface))
         return;
     // the slope from the height a millimetre further on each way; it tilts the normal by up to 0.6 rad
     const auto slope = [&](float x, float z)
@@ -79,12 +65,6 @@ static void Stand(Car car, Wheel wheel, Contact ground, Vector hit, float part, 
     const Vector turn = LimitLength(Point(alongZ, 0.0f, alongX), 0.600000024f);
     wheel.groundNormal = Turn(wheel.groundNormal, About(turn));
 }
-static void Copy(Wheel wheel, Contact ground)
-{
-    t_context->r4.u64 = ground.at;
-    CallGame(sub_82574CE0, wheel.base, wheel.contactData.at);
-}
-
 PHYSICS_BRANCHES
 // Stays on the triangle it has, or leaves the ground until the next search
 void Follow(Car car, uint32_t index)
@@ -137,7 +117,7 @@ void Follow(Car car, uint32_t index)
     wheel.bumpChange = bump - was;
     Stand(car, wheel, ground, hit, part, above, bump, bumps);
     wheel.touching = 1;
-    Copy(wheel, ground); // (onto itself)
+    triangle::Copy(wheel.contactData, ground); // (onto itself)
 }
 PHYSICS_MODEL(82665208, None, 0x0)
 {
@@ -178,9 +158,7 @@ static void Find(Car car, uint32_t list, uint32_t count, uint32_t index, bool he
         IF (!(along < part))
             continue;
         const Vector point = MulAdd(bottom - top, along, top);
-        lift::VSet(t_context->v1.u8, point.v);
-        CallGame(sub_82575FC0, car.base, ground.at, float(wheel.castRadius));
-        IF (t_context->r3.u32 != 0)
+        IF (triangle::Within(ground, point, wheel.castRadius))
             best = ground, hit = point, part = along, above = over, below = under;
     }
     IF (best.at == 0)
@@ -205,7 +183,7 @@ static void Find(Car car, uint32_t list, uint32_t count, uint32_t index, bool he
         part = above > 0.0f && std::fabs(length) > 9.99999975e-05f ? above / length : 0.0f;
     }
     wheel.touching = 1;
-    Copy(wheel, best);
+    triangle::Copy(wheel.contactData, best);
     IF (held)
         part = part < 0.0f ? 0.0f : part > 1.0f ? 1.0f : part;
     Stand(car, wheel, best, hit, part, above, bump, bumps);

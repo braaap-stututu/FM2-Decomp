@@ -61,7 +61,13 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
     throttle that neither pulls nor brakes (826600B0): 0 wrong. `_g4`: 858 of 890 sides taken; 86 of 14.9 M altered states
     differ, all in functions that call others or on states no car is in as far as looked at.
   - **The game's own names** for the settings (settings.h) and the car's data (in brackets in car.h; `tools/decomp/dbnames.py`).
-  - Still the game's own code: small helpers (rotations, the 4x4 solve, a surface's bumps), and force feedback (82663DF0, called TireAeroHack in older notes).
+  - **The helpers (22 Dec 13:02, `_g5`-`_g7`, hd5 71 of 71 and race 68 of 68 clean):** rotation.cpp (rotations, the inertia in world
+    axes), state.cpp (Ackermann steering 8265F6E8), ground.cpp (bumps, smooth normals, distance to a triangle). `_g7` also
+    starts from nitrous, a supercharger, the limiter, a downshift and an empty tank: 895 of 918 sides, 1,024 of 16.4 M altered
+    states differ. Those looked at: a surface number that doesn't exist (w+0x120), overflow or rounding in `dragNow`, the event heap.
+    Without a check of their own: 825741C0, 825734C0.
+  - Still the game's own code: the 4x4 solver 82572AF8, tan/atan/atan2, messages to the world (82666FE0, 82675580, 82674DE0),
+    and force feedback (82663DF0, called TireAeroHack in older notes), which doesn't touch the car's motion.
 - **Stale failures:** the ledger drops evidence when a function's own body changes, not when a callee's does. On 21 Dec
   82665208, 82664CB0, 82667050, 82668280, 8266B6D8 and 8266B7C0 (the whole substep), all listed as differing, traced
   clean. `LEDGER_FORGET` takes `ADDR=N` to forget one function's archives up to check-beforeN.

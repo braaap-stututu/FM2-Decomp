@@ -48,6 +48,8 @@ It touches nothing of the car's motion but the random numbers it takes from the 
 4. The wheels' new contact (`82665208`): each stays on the plane of the triangle found once a frame (`82664CB0`), plus
    the surface's bumps, which come in from 1 to 2.3 m/s and tilt the normal; then where the wheels are
    (`8265DC68`, `geometry.cpp`): on an arm each, or on a solid axle, with camber, toe and the steering's pin.
+   The two front wheels don't steer alike (`8265F6E8`, `state.cpp`): the turning circle's centre is wheelbase / tan(steer) to the
+   side, on the rear axle's line, and each wheel stands square to it (Ackermann), the inner one further.
 5. The means of forces and slips over the last four substeps (`82662A60`). **The assists and the tyre's heat go by those
    means** (wheel+0x1F0, +0x208, +0x220), in shares of the slip the tyre peaks at, not by the slip of the moment.
 6. The clutch taking hold or slipping, heat in the brakes, the boosts (a turbo stores the engine's power with an inertia:

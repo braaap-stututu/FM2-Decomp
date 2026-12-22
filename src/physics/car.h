@@ -22,23 +22,31 @@ struct Surface : Object
     FIELD(float, dragSideFast, 0x2C);
     FIELD(float, dragForwardFast, 0x30);
     FIELD(float, dragTurns, 0x34); // how much of the drag also turns the car
+    FIELD(float, bumpHeight, 0x38); // m
+    FIELD(float, bumpsPerMetre, 0x3C); // of the 64 heights across the pattern
 };
 struct SurfaceTable : Object
 {
     FIELD(uint32_t, first, 0x10);
+    ARRAY(float, bumps, 0x3C); // 64 by 64 heights, 0-1 (?)
     Surface operator[](uint32_t kind) const { return Surface{ { base, first + kind * 152 } }; }
 };
 
-struct Point : Object
+// One of a triangle's
+struct Corner : Object
 {
     VECTOR(position, 0x0);
+    FIELD(float, x, 0x0);
+    FIELD(float, z, 0x8);
+    FIELD(uint32_t, normalBits, 0x10); // the ground's there, not the triangle's
 };
 
 // The triangle a wheel touches (wheel+0x120), zero when it touches nothing
 struct Contact : Object
 {
+    FIELD(uint8_t, kind, 0x0);
     FIELD(uint8_t, surface, 0x1);
-    POINTER(Point, corner, 0x4); // one of the triangle's
+    Corner corner(uint32_t i) const { return Corner{ { base, lift::Load<uint32_t>(base, at + 4 + i * 4) } }; }
     VECTOR(normal, 0x10);
 };
 
