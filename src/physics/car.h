@@ -459,17 +459,21 @@ struct Car : Object
 
     // the air. (*Health and *WingGone are guesses from how they're used: factors on it, and wings that give nothing)
     FIELD(float, frontWeight, 0xFA8);     // the front wheels' share of the weight
-    FIELD(float, frontWingHealth, 0x1030);
-    FIELD(float, bodyAeroHealth, 0x1034);
-    FIELD(float, rearWingHealth, 0x1038);
-    FIELD(float, frontDownforceHealth, 0x103C);
-    FIELD(float, rearDownforceHealth, 0x1040);
+    // what driving close to another car leaves of each (drafting.cpp), and how much in its wake it is, and ahead of one (0-1)
+    FIELD(float, draftFollowing, 0x1044);
+    FIELD(float, draftLeading, 0x1048);
+    FIELD(float, width, 0x4A0);            // m
+    FIELD(float, draftFrontDrag, 0x1030);
+    FIELD(float, draftBodyDrag, 0x1034);
+    FIELD(float, draftRearDrag, 0x1038);
+    FIELD(float, draftFrontDownforce, 0x103C);
+    FIELD(float, draftRearDownforce, 0x1040);
     FIELD(float, bodyAeroScale, 0x1050);
     FIELD(float, frontDownforceScale, 0x1058);
     FIELD(float, rearDownforceScale, 0x1060);
     FIELD(int32_t, rearWingGone, 0x1064);
     FIELD(int32_t, frontWingGone, 0x1068);
-    FIELD(float, downforceNow, 0x106C);   // 100 N, for telemetry
+    FIELD(float, downforceNow, 0x106C);   // 100 N, for telemetry and the car behind
     FIELD(float, dragNow, 0x1070);
     VECTOR(windForce, 0x1090);            // in the car's axes
     VECTOR(windArm, 0x10A0);

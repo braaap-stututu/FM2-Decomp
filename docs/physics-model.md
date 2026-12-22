@@ -1,5 +1,7 @@
 # FM2 physics/handling model: what is known
 
+For what it means for driving and tuning, in plain words: [handling-guide.md](handling-guide.md).
+
 The goal (the user, 8 Dec 2026): extract FM2's physics/handling model, the hardest part to recreate. This file
 collects what the decomp has established about it: the objects, their fields, where the data comes from, and the order
 of the step. Addresses are TU4. "Seen" means read from a running race (`tools/decomp/deck/handtrace.py`);
@@ -23,8 +25,8 @@ Each car is a rigid body (`TRefCountedObject<CCarDynamics>`, vtable 82122370) on
 +0x11D0, 0x3C0 apart), stepped on the main game thread inside the frame. Units: metres, seconds, mass in 100 kg, force in
 100 N, temperatures in F, pressure in psi.
 
-**A frame** (`8266B7C0`, from the car step `82673CB0`): what happens once a frame (`82669FB0`), then the substeps, six in
-1/60 s (a setting, 82A1CA04), more in a longer frame, none of them for more than 0.1 s; then the acceleration shown on
+**A frame** (`8266B7C0`, from the car step `82673CB0`): what happens once a frame (`82669FB0`), then the substeps, 239
+a second rounded up (`CarPhysicsUpdateHz`): four in 1/60 s, more in a longer frame, none of them for more than 0.1 s; then the acceleration shown on
 gauges and cameras (`8265D7B8`) and the function long called "TireAeroHack" here (`82663DF0`), which is the
 **force feedback** of a steering wheel (car+0x510, -1 to 1: the tyres' self-aligning twist, jolts from kerbs, a spring).
 It touches nothing of the car's motion but the random numbers it takes from the car's own.
@@ -240,7 +242,7 @@ struct (not mapped yet). Readers: `tools/decomp/physreaders.py`.
 `FM2_CALLTRACE_AT=75000 FM2_CALLTRACE_MS=40` on the coverage build in race=0 (980k calls in 40 ms) ->
 `tools/decomp/calltrace.py out/calltrace_race.tsv <kept list>`. The cars are stepped **on the main game thread** (the
 one running Lua; the render thread 440 calls none of it), inside the frame, in a burst of ~9,000 calls: one **substep
-per car** starts at `CCarDynamics::vf261`, 49 of them in one frame (8 cars x 6 substeps: 360 Hz at 60 fps).
+per car** starts at `CCarDynamics::vf261`, 49 of them in one frame (8 cars x 6 substeps: that build's frames were longer than 1/60 s; at 60 fps it is four).
 A substep (the most complete shape, 274 calls; others skip parts):
 
 1. `vf261` start: `8265F878`, `826698B0` x4, matrix helpers (`825731C0`, `82743268`, `82572A60` x4), `8266A090`,

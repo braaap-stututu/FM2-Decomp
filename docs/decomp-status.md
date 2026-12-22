@@ -16,6 +16,10 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   handling 59.51 m/s over 4 races (59.41-59.60), about 12,200 frames in 120 s, as round 112's kept build. In the check build
   (stores logged, slow) 8 interleaved races each gave 59.092 (model) and 59.022 (`FM2_DECOMP_OFF=1`), p 0.36: that build's own
   level is about 0.4 lower for both, so judge handling there only against its own off arm (`~/fm2-round-state/handrep-22dec/`).
+- **What is readable, measured (22 Dec):** of one car's frame (8266B7C0 and all it calls in 8265xxxx-8267xxxx) 93% of the
+  instructions, 98% without force feedback. Of all physics code in that range 32%, 37% of what the routes run. **Not written yet:
+  collisions** (826724A0 -> 826705E8, 82671C48, 82671420; 826738E0: about 2,500 instructions, 939 kept) and set-up and loading.
+- **[handling-guide.md](handling-guide.md)** says it in plain words, with values read from running races (`~/fm2-round-state/guide/`).
 - **Handling, replicated (21 Dec; `~/fm2-round-state/handrep-21dec/`, `run.sh`, `stats.py`):** 8 interleaved races per
   arm, field mean speed over race clock 34-76 s, exact permutation tests:
 
@@ -38,7 +42,7 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   `modelcheck.sh <tag> <route>...` runs it, `tools/decomp/ranges.py` says what the runs didn't reach). Written: all the
   forces (gravity, aero, anti-roll, suspension, tyres, yaw limit, holding a parked car), tyre heat and tables, engine,
   clutch, brakes, two-wheel-drive differential, assists, integration, and the substep and frame around them.
-  - **Checked (22 Dec): the whole frame of a car (8266B7C0, six substeps of this code) and every function in it agree bit
+  - **Checked (22 Dec): the whole frame of a car (8266B7C0, all its substeps) and every function in it agree bit
     for bit** on AI races, player races, damage and wear without assists, and a winged car (`_m8`, `_m9`; `_m10` is the
     last run). One word is left out of the comparison (`FM2_LIFT_UNUSED`): car+0xE8C, the acceleration's unused fourth
     lane, which is stack leftovers in the game too.
@@ -306,7 +310,7 @@ decompiled again), `out/check_*` and `out/check-before<round>/` (each round's ru
 
 The user's goal from 8 Dec: extract FM2's physics/handling model. What came of it:
 - **The model**, in [physics-model.md](physics-model.md): the car rigid body; four wheel structs at car+0x11D0 (0x3C0
-  apart); the call trace's substep (8 cars x 6 substeps per frame, 360 Hz) and its call tree; the suspension force
+  apart); the call trace's substep (8 cars x 6 substeps in that slow build's frame; 239 Hz, so four at 60 fps) and its call tree; the suspension force
   (82665D18), tyre force (826660C8), aerodynamics (8265EDB8), engine (8265F948), integration (8266AA18); the gamedb rows
   behind them (suspension rows x `CurbWeight`; aero values = kgf at 150 mph x g / (100 x 67.056^2), exact on two cars).
 - **Verified code**: substep 154 -> 180 of 235 functions (round 99), physics tree 631 -> 671 of 1,380 (`CCarDynamics`

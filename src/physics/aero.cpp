@@ -30,9 +30,9 @@ void Force(Car car, Out forceOut, Out torqueOut)
     const Vector frontArm = Transform(car.frontAero.arm, axes), rearArm = Transform(car.rearAero.arm, axes);
 
     // the body's drag, each way on its own; the sideways part acts at both axles
-    const float bodyScale = car.bodyAeroHealth * car.bodyAeroScale;
-    const float frontScale = car.frontDownforceHealth * car.frontDownforceScale;
-    const float rearScale = car.rearDownforceHealth * car.rearDownforceScale;
+    const float bodyScale = car.draftBodyDrag * car.bodyAeroScale;
+    const float frontScale = car.draftFrontDownforce * car.frontDownforceScale;
+    const float rearScale = car.draftRearDownforce * car.rearDownforceScale;
     const float ahead = Dot(velocity, forward), side = Dot(velocity, right), rise = Dot(velocity, up);
     const float aheadSign = Sign(ahead), sideSign = Sign(side), riseSign = Sign(rise);
     const float speedFactor = Ramp(std::fabs(ahead), settings.HighSpeedDragSpeed0MetersSec, settings.HighSpeedDragScale0, settings.HighSpeedDragSpeed1MetersSec, settings.HighSpeedDragScale1);
@@ -59,9 +59,9 @@ void Force(Car car, Out forceOut, Out torqueOut)
         return -part.downforce * ahead * ahead * pointing(part.zeroDownforce) * scale;
     };
     IF (car.frontWingGone == 0)
-        wingFront = wing(car.frontAero, car.frontWingHealth, frontScale, atFront);
+        wingFront = wing(car.frontAero, car.draftFrontDrag, frontScale, atFront);
     IF (car.rearWingGone == 0)
-        wingRear = wing(car.rearAero, car.rearWingHealth, rearScale, atRear);
+        wingRear = wing(car.rearAero, car.draftRearDrag, rearScale, atRear);
 
     // a wing's downforce acts further out than its axle, by its own lever
     atFront = MulAdd(up, bodyFront * throughBody, atFront);

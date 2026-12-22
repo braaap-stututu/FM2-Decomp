@@ -243,14 +243,14 @@ PHYSICS_MODEL(82668280, None, 0x0)
 namespace frame
 {
 PHYSICS_BRANCHES
-// time: the frame's length; nominal: 1/60 s
-static void Step(Car car, float time, double nominal)
+// time: the frame's length; scale: 1 (of time?)
+static void Step(Car car, float time, double scale)
 {
     const StackFrame stack(car.base, 144);
     time = Select(time - 0.100000001f, 0.100000001f, time); // a long frame slows the game down
     before_frame::Update(car, time);
-    // six substeps in 1/60 s, more in a longer frame
-    const double wanted = std::ceil(double(uint32_t(Settings(car.base).CarPhysicsUpdateHz)) * double(time) / nominal);
+    // 239 a second, rounded up: four in 1/60 s
+    const double wanted = std::ceil(double(uint32_t(Settings(car.base).CarPhysicsUpdateHz)) * double(time) / scale);
     const uint32_t substeps = std::max(uint32_t(int64_t(wanted)), 1u);
     const float dt = time / float(substeps);
     for (uint32_t i = 0; i < substeps; i++)
