@@ -19,6 +19,8 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 - **What is readable, measured in instructions (22 Dec 19:40): handling, collisions, walls and damage.** Of 82658000-82678000: 15,599 of 32,664,
   47.8%; of what the routes run in it: 15,152 of 27,077, 56.0%. A frame of the world is 82673CB0 (world.cpp). What is left there is loading, upgrades,
   shapes (each body's virtual +0x28), the search for triangles near a body (the start of 8266F718) and small getters.
+- **All of it at full speed (22 Dec 20:10, build/deck-tu-readable):** 4 races 59.29 m/s (58.99-59.65; ok), `ab.sh 3` 115.3 fps (117.1, 111.9,
+  117.0) against plain 115.2 (115.4, 114.1, 116.0).
 - **Collisions (22 Dec, `_h1`-`_h7` on hd5, hd2c3, race7, crace):** impact.cpp (two bodies), touch.cpp (where they touch), walls.cpp (the
   track), damage.cpp, world.cpp (loose things; the frame). No normal call differs but in vectors' unused fourth lanes, which
   `tools/decomp/lanes.py` tells from fields. Springy walls (8266F8F8) ran on one route once (`_h6`, 2,657 calls).
