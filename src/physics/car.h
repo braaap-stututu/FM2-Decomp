@@ -27,10 +27,17 @@ struct SurfaceTable : Object
     Surface operator[](uint32_t kind) const { return Surface{ { base, first + kind * 152 } }; }
 };
 
-// What a wheel touches (wheel+0x120), zero when it touches nothing
+struct Point : Object
+{
+    VECTOR(position, 0x0);
+};
+
+// The triangle a wheel touches (wheel+0x120), zero when it touches nothing
 struct Contact : Object
 {
     FIELD(uint8_t, surface, 0x1);
+    POINTER(Point, corner, 0x4); // one of the triangle's
+    VECTOR(normal, 0x10);
 };
 
 // A tyre's data, from the game's database: one a compound and size
@@ -104,6 +111,8 @@ struct Wheel : Object
     FIELD(float, brake, 0x18);        // 0-1
     FIELD(float, slipLately, 0x1C);   // 0-1, follows a tenth of slipMean (for effects?)
     FIELD(float, brakeHeat, 0x20);    // 0-1
+    FIELD(float, bump, 0x24);         // m, the surface's own unevenness under the wheel, and how it changed
+    FIELD(float, bumpChange, 0x28);
     FIELD(float, treadLeft, 0x2C); // one edge, the middle, the other edge (F)
     FIELD(float, treadMiddle, 0x30);
     FIELD(float, treadRight, 0x34);
@@ -126,6 +135,7 @@ struct Wheel : Object
     FIELD(float, forwardFriction, 0x78);
     FIELD(float, yawTorque, 0x7C); // 100 Nm
     FIELD(float, loadShare, 0x80);
+    static constexpr uint32_t kGroundNormal = 0x90;
     VECTOR(groundNormal, 0x90);
     VECTOR(contactPoint, 0xA0);
     VECTOR(axle, 0xC0);
@@ -179,6 +189,8 @@ struct Wheel : Object
     FIELD(int32_t, index, 0x2F0); // 0-1 front, 2-3 rear
     FIELD(float, radius, 0x300);
     FIELD(float, perRadius, 0x304);
+    FIELD(float, castRadius, 0x308);        // what stands for the radius in the search for the ground
+    FIELD(float, placeForward, 0x3A8);      // its place along the car
     FIELD(float, inertia, 0x33C);           // the rim's and brake's; the tyre has its own
     FIELD(float, brakeStrength, 0x340);     // the most it can brake its share of the car, in g
     FIELD(float, handbrakeStrength, 0x344);
@@ -318,6 +330,14 @@ struct Car : Object
     FIELD(float, chargerShareHigh, 0xC3C);
     FIELD(float, clutchPedal, 0xC50);     // 1: pressed
     FIELD(float, clutchSlip, 0xD38);      // rad/s, the last substep's
+    // two engine speeds launches aim between (of the most torque and power, it seems), and the launch's own if noWheelspin
+    FIELD(float, launchSpeedLow, 0xB64);
+    FIELD(float, launchSpeedHigh, 0xB68);
+    FIELD(float, launchSpeedHeld, 0xB74);
+    FIELD(int32_t, gearWanted, 0xC68);
+    FIELD(int32_t, automatic, 0xC7C);     // 1: the game changes gear
+    FIELD(float, clutchOpening, 0xD64);   // 1/s, how fast the pedal goes down and up
+    FIELD(float, clutchClosing, 0xD68);
     FIELD(int32_t, declutched, 0xC54);    // the clutch slips: engine and wheels turn on their own
     FIELD(float, clutchLeast, 0xC60);     // 100 Nm it always holds
     FIELD(int32_t, gear, 0xC64);          // 0 = reverse
@@ -406,7 +426,21 @@ struct Car : Object
     FIELD(float, steerWheel, 0x4E8);       // the same, held to steerSpeedMost: what the driver sees
     FIELD(float, steerMost, 0x534);
     FIELD(float, steerWheelMost, 0x538);
-    FIELD(float, steerSpeedMost, 0x53C);   // rad/s
+    FIELD(float, steerSpeedMost, 0x53C);   // rad/s, turning in
+    FIELD(float, steerSpeedBack, 0x540);   // straightening
+    FIELD(float, steerSpeedSliding, 0x544); // with the rear sliding
+    FIELD(float, steerSpeedExtra, 0x548);  // past the angle the front tyres grip best at
+    FIELD(float, steerSpeedTime, 0x54C);   // s to reach a speed
+    FIELD(float, steerAngleLeast, 0x554);  // the limits below never go under this
+    FIELD(float, steerSlowSpeed, 0x558);   // m/s: between the two, steering slows down to steerFastShare
+    FIELD(float, steerFastSpeed, 0x55C);
+    FIELD(float, steerFastShare, 0x560);
+    static constexpr uint32_t kSteering = 0x4E4; // (the steering's own structure, for the game's functions)
+    FIELD(float, steerRate, 0x4EC);        // rad/s
+    FIELD(float, steerHeld, 0x4F0);        // s the stick has been held over with the wheels at their limit
+    FIELD(float, steerExtra, 0x4F4);       // rad past the limit it has added since
+    FIELD(float, steerTarget, 0x504);
+    FIELD(float, steerDirect, 0x11C4);     // -1 to 1, when the wheels follow the control at once
     FIELD(uint32_t, stepping, 0xFE0);     // the State a substep works on, while it does
     FIELD(int32_t, noWheelspin, 0xFDC);    // the driven wheels never spin past the tyre's peak (no traction control then)
     FIELD(uint8_t, throttle, 0x11C0);
@@ -446,12 +480,17 @@ struct Settings : Object
     FIELD(float, gravityFlying, 0x50);
     FIELD(float, gravityPerWheelOff, 0x54);
     FIELD(float, brakeGripWithoutAbs, 0xF8);
+    FIELD(uint8_t, smoothNormals, 0x120); // the ground's normal between a triangle's corners, not the triangle's own
     // the body's drag, scaled by speed (m/s)
     FIELD(float, dragSpeedLow, 0x10C);
     FIELD(float, dragSpeedHigh, 0x110);
     FIELD(float, dragFactorLow, 0x114);
     FIELD(float, dragFactorHigh, 0x118);
     FIELD(float, tractionFastSpeed, 0x2C);     // mph
+    // the steering's aid gives up with the rear slipping more than the first, and won't turn in further with the front
+    // slipping more than the second (shares of the peak slip)
+    FIELD(float, steerRearSlip, 0xBC);
+    FIELD(float, steerFrontSlip, 0xC8);
     FIELD(float, tractionWidth, 0x30);         // slip over which the throttle goes from none cut to all
     // how far traction control's limit comes down as the driven wheels slide sideways, a drivetrain
     float tractionSideways(uint32_t driven, bool preset) const

@@ -4,7 +4,7 @@
 #include "physics/forces.h"
 
 PPC_FUNC(sub_82667AF0);
-PPC_FUNC(sub_82666B38); // the automatic clutch
+PPC_FUNC(sub_82660200); // the gear for the car's speed
 PPC_FUNC(sub_82572AF8); // solves a 4x4
 
 namespace physics
@@ -157,6 +157,79 @@ PHYSICS_MODEL(826617E0, Float, 0x200)
 }
 } // namespace wheel_inertia
 
+namespace clutch_pedal
+{
+PHYSICS_BRANCHES
+// How fast the pedal moves (1/s, down is positive). Off the line it is what holds the engine at the speed to launch at:
+// a mix by the throttle of a lower and a higher speed, both of which come down over the first 1.5 s
+static float Rate(Car car)
+{
+    const StackFrame frame(car.base, 192);
+    const int32_t mode = car.clutchMode;
+    IF (mode == 1)
+    {
+        IF (!(car.clutchPedal > 0.0f))
+            return 0.0f;
+        const uint32_t wheels = car.driven == 2 ? 4 : 2;
+        float spin = 0.0f, slip = 0.0f;
+        for (uint32_t i = 0; i < wheels; i++)
+        {
+            spin = car.driveWheel(i).spin + spin;
+            slip = std::fabs(car.driveWheel(i).slipForwardMean) + slip;
+        }
+        const float share = 1.0f / float(wheels);
+        slip = slip * share;
+        uint32_t gear = car.gear;
+        IF (car.automatic == 1 && gear > 1)
+            gear = 1;
+        const float gears = car.gearRatio(gear) * car.axleRatio * (spin * share); // the engine speed with the clutch closed
+
+        const float lowSpeed = car.launchSpeedLow, highSpeed = car.launchSpeedHigh, between = highSpeed - lowSpeed;
+        const float redline = car.engine.redline;
+        const float idleFrom = MulAdd(between, 0.200000003f, lowSpeed), idleTo = MulAdd(between, 0.00999999978f, lowSpeed);
+        float fullFrom, fullTo;
+        IF (car.noWheelspin == 0)
+        {
+            fullTo = MulAdd(between, 0.300000012f, lowSpeed);
+            fullFrom = MulAdd(redline - highSpeed, 0.200000003f, highSpeed);
+        }
+        else
+        {
+            const float most = redline * 0.949999988f;
+            fullFrom = fullTo = Clamp(car.launchSpeedHeld, Lower(highSpeed, most), Higher(highSpeed, most));
+        }
+        const float time = car.clutchTime;
+        const float idle = Ramp(time, 0.0f, idleFrom, 1.5f, idleTo), full = Ramp(time, 0.0f, fullFrom, 1.5f, fullTo);
+        const float target = MulAdd(full - idle, float(car.throttle) * 0.00392156886f, idle);
+        IF (gears <= target || slip >= 0.699999988f)
+        {
+            const float perRedline = 1.0f / redline;
+            const float soon = MulAdd(car.engine.acceleration, 0.0399999991f, car.engine.speed) * perRedline; // in 0.04 s
+            return MulSub(perRedline, target, soon) * 53.0f;
+        }
+        // the wheels have caught up: let it in
+        IF (car.automatic == 1)
+        {
+            CallGame(sub_82660200, car.base, car.at);
+            car.gearWanted = t_context->r3.s32;
+            car.gear = t_context->r3.s32;
+        }
+        car.clutchTime = 0.0f;
+        car.clutchMode = 6;
+        return -car.clutchClosing;
+    }
+    IF (mode == 3)
+        return car.clutchOpening;
+    IF (mode == 6)
+        return -car.clutchClosing;
+    return 0.0f;
+}
+PHYSICS_MODEL(82666B38, Float, 0x0)
+{
+    ctx.f1.f64 = Rate(Car{ { base, ctx.r3.u32 } });
+}
+} // namespace clutch_pedal
+
 namespace gauges
 {
 PHYSICS_BRANCHES
@@ -267,7 +340,7 @@ void Accelerate(Car car, Rates rates)
     rates.setWheelSpin(car.wheelIndex(c), dc);
     rates.setWheelSpin(car.wheelIndex(d), dd);
     rates.engine = de;
-    rates.clutch = CallGame(sub_82666B38, car.base, car.at);
+    rates.clutch = clutch_pedal::Rate(car);
 
     gauges::Show(car, torque, de);
 }
@@ -346,7 +419,7 @@ void Accelerate(Car car, Rates rates)
     rates.setWheelSpin(car.wheelIndex(c), turn(2));
     rates.setWheelSpin(car.wheelIndex(d), turn(3));
     rates.engine = de;
-    rates.clutch = CallGame(sub_82666B38, car.base, car.at);
+    rates.clutch = clutch_pedal::Rate(car);
     gauges::Show(car, torque, de);
 }
 PHYSICS_MODEL(8266AEB8, None, 0x0)
@@ -361,5 +434,6 @@ PHYSICS_REPLACE(8265F948, physics::engine_torque)
 PHYSICS_REPLACE(82666A68, physics::clutch)
 PHYSICS_REPLACE(826698B0, physics::brakes)
 PHYSICS_REPLACE(826617E0, physics::wheel_inertia)
+PHYSICS_REPLACE(82666B38, physics::clutch_pedal)
 PHYSICS_REPLACE(8266AA18, physics::drivetrain)
 PHYSICS_REPLACE(8266AEB8, physics::drivetrain_4wd)

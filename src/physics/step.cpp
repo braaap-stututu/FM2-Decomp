@@ -7,8 +7,6 @@
 
 PPC_FUNC(sub_82669FB0); // before the substeps: the controls, damage, tyre heat
 PPC_FUNC(sub_8266B770); // before each: gears, boosts, assists
-PPC_FUNC(sub_82669840); // how the steering turns
-PPC_FUNC(sub_82665208); // a wheel's contact with the ground
 PPC_FUNC(sub_8265DC68); // where its hub and axle are
 PPC_FUNC(sub_82663170);
 PPC_FUNC(sub_8265D270);
@@ -28,8 +26,7 @@ static void Find(Car car, Rates rates, float dt)
 {
     const StackFrame frame(car.base, 112);
     forces::Sum(car, Out{ { car.base, rates.at } }, Out{ { car.base, rates.at + 0x10 } }, dt);
-    t_context->r4.u64 = rates.at;
-    CallGame(sub_82669840, car.base, car.at, dt);
+    steering::Turn(car, rates, dt);
     IF (car.driven == 2)
         drivetrain_4wd::Accelerate(car, rates);
     else
@@ -118,10 +115,7 @@ static void Contacts(Car car)
 {
     const StackFrame frame(car.base, 112);
     for (uint32_t i = 0; i < 4; i++)
-    {
-        t_context->r4.u64 = i;
-        CallGame(sub_82665208, car.base, car.at);
-    }
+        contact::Follow(car, i);
     const StackFrame inner(car.base, 112); // (a virtual: 82664C60)
     for (uint32_t i = 0; i < 4; i++)
     {

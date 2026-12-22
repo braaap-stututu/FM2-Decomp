@@ -25,6 +25,14 @@ namespace forces
 {
 void Sum(Car car, Out force, Out torque, float dt);
 }
+namespace contact
+{
+void Follow(Car car, uint32_t wheel);
+}
+namespace steering
+{
+void Turn(Car car, Rates rates, float dt);
+}
 namespace drivetrain
 {
 void Accelerate(Car car, Rates rates); // two-wheel drive
