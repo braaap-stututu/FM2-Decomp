@@ -27,9 +27,9 @@ Each car is a rigid body (`TRefCountedObject<CCarDynamics>`, vtable 82122370) on
 
 **A frame** (`8266B7C0`, from the car step `82673CB0`): what happens once a frame (`82669FB0`), then the substeps, 239
 a second rounded up (`CarPhysicsUpdateHz`): four in 1/60 s, more in a longer frame, none of them for more than 0.1 s; then the acceleration shown on
-gauges and cameras (`8265D7B8`) and the function long called "TireAeroHack" here (`82663DF0`), which is the
-**force feedback** of a steering wheel (car+0x510, -1 to 1: the tyres' self-aligning twist, jolts from kerbs, a spring).
-It touches nothing of the car's motion but the random numbers it takes from the car's own.
+gauges and cameras (`8265D7B8`) and the
+**force feedback** of a racing wheel (`82663DF0`, `force_feedback.cpp`; car+0x510, -1 to 1): the tyres' self-aligning twist,
+torque steer, kicks from rough ground, a damper. It touches nothing of the car's motion but the random numbers it takes from the car's own.
 
 **A substep** (`8266B770`, `8266B6D8`, `82668280`, `82662870`):
 1. The controls (`controls.cpp`): the throttle through a gear change (it brings the engine to the speed the wheels will

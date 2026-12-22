@@ -73,6 +73,7 @@ namespace engine_from_wheels
 {
 void Update(Car car); // assists.cpp
 }
+void ForceFeedback(Car car, float dt); // force_feedback.cpp
 namespace assists
 {
 void Update(Car car, float dt);

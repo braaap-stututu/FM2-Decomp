@@ -55,6 +55,24 @@ struct Surface : Object
     FIELD(float, dragSpeedFast, 0x28);
     FIELD(float, dragSideFast, 0x2C);
     FIELD(float, dragForwardFast, 0x30);
+    // for a racing wheel's force feedback (force_feedback.cpp)
+    FIELD(float, feel, 0x50);        // how much of the tyres' own twist comes through [FrictionTorqueScale]
+    FIELD(float, kick, 0x54);        // how hard the ground kicks, and how fast that comes and goes [SurfaceNoiseTorqueScale]
+    FIELD(float, kickSpeed, 0x58);   // [SurfaceNoiseTorqueVel]
+    FIELD(float, kickLoad0, 0x5C);   // a factor on it by the wheel's load, in quarters of the car's weight, [SurfaceNoiseNormLoadScale0]
+    FIELD(float, kickLoad1, 0x60);
+    FIELD(float, kickOfLoad0, 0x64); // [SurfaceNoiseNormLoadScaleTorque0]
+    FIELD(float, kickOfLoad1, 0x68);
+    FIELD(float, kickSpeed0, 0x6C);  // and by speed, m/s [SurfaceNoiseSpeedScale0]
+    FIELD(float, kickSpeed1, 0x70);
+    FIELD(float, kickOfSpeed0, 0x74); // [SurfaceNoiseSpeedScaleTorque0]
+    FIELD(float, kickOfSpeed1, 0x78);
+    FIELD(float, kickOftenSpeed0, 0x7C); // s from one to the next, at random between two times, by speed [SurfaceNoiseRandFreqSpeedScale0]
+    FIELD(float, kickOftenSpeed1, 0x80);
+    FIELD(float, kickTimeLeast0, 0x84); // [SurfaceNoiseRandFreqMin0]
+    FIELD(float, kickTimeMost0, 0x88);
+    FIELD(float, kickTimeLeast1, 0x8C);
+    FIELD(float, kickTimeMost1, 0x90);
     FIELD(float, dragTurns, 0x34); // how much of the drag also turns the car
     FIELD(float, bumpHeight, 0x38); // m
     FIELD(float, bumpsPerMetre, 0x3C); // of the 64 heights across the pattern
@@ -108,6 +126,10 @@ struct TyreData : Object
     PART(Curve, gripOfCamberForward, 0x8F4);
     PART(Curve, gripOfWear, 0x95C);
     PART(Curve, gripOfSpeed, 0x9C4);
+    // how a racing wheel feels the tyre turn itself straight (0-1) [AffectCurveNormSlipAngleAffectAlignTorque and the like]
+    PART(Curve, alignOfSideSlip, 0xA2C); // slips in shares of the peak's
+    PART(Curve, alignOfForwardSlip, 0xA94);
+    PART(Curve, alignOfLoad, 0xAFC);     // 100 N
 
     FIELD(float, inertia, 0xB64); // [MomentInertia]
     FIELD(float, treadCooling, 0xB78);         // 1/s towards 70 F [AirTempDiffHeatTransfer]
@@ -195,6 +217,7 @@ struct Wheel : Object
     static constexpr uint32_t kAxes = 0xC0; // Matrix
     VECTOR(axle, 0xC0);
     VECTOR(up, 0xD0);
+    VECTOR(forward, 0xE0);
     // the same for show: as the steering wheel stands rather than the steering
     VECTOR(hubShown, 0xB0);
     static constexpr uint32_t kAxesShown = 0xF0;
@@ -235,6 +258,16 @@ struct Wheel : Object
     FIELD(float, slipForwardMeanLast, 0x27C); // the substep before's, and how fast it changes (1/s)
     FIELD(float, slipForwardMeanRate, 0x280);
     FIELD(float, suspensionLoad, 0x264); // 100 N
+    FIELD(float, suspensionLoadMean, 0x268);
+    FIELD(float, forceForwardMean, 0x1C0);
+    // for a racing wheel's force feedback: the ground's kick (s until the next, where it is, where it goes and how fast)
+    FIELD(int32_t, kickSurface, 0x2D0);
+    FIELD(float, kickLeft, 0x2D4);
+    FIELD(float, kickNow, 0x2D8);
+    FIELD(float, kickSpeed, 0x2DC);
+    FIELD(float, kickTarget, 0x2E0);
+    FIELD(float, torqueSteer, 0x2E4);       // the drive force it feels, in quarters of the car's weight
+    FIELD(float, slipSideFrameLast, 0x2E8); // slipSideMean a frame ago
     FIELD(float, aeroLoad, 0x284);
     FIELD(float, slideSide, 0x288); // the contact patch's sliding velocity, m/s
     FIELD(float, groundSpeed, 0x28C);
@@ -605,6 +638,19 @@ struct Car : Object
     VECTOR(windArm, 0x10A0);
     PART(Out, windArmOut, 0x10A0);
     static constexpr uint32_t kRandom = 0x3A10; // the state of the car's own random numbers
+
+    // ---- A racing wheel's force feedback (force_feedback.cpp) ------------------------------------------------------------
+    FIELD(int32_t, feelsWheel, 0xFE4); // the player's car
+    FIELD(int8_t, askedSteering, 0xF32);
+    FIELD(float, feedback, 0x510); // -1 to 1
+    ARRAY(float, feedbackParts, 0x514); // three, always 0
+    FIELD(float, feedbackSmooth, 0x508); // the smoothed push, and how fast it changes
+    FIELD(float, feedbackSpeed, 0x50C);
+    FIELD(float, wheelPlace, 0x520); // where the player holds the wheel, -1 to 1, and how fast it turned the last three frames
+    ARRAY(float, wheelSpeeds, 0x524);
+    FIELD(int32_t, wheelSpeedNext, 0x530);
+    FIELD(float, torqueSteerRight, 0x564); // [TorqueSteerRightSpeedScale]
+    FIELD(float, torqueSteerLeft, 0x568); // [TorqueSteerLeftSpeedScale]
 
     // ---- Bookkeeping -----------------------------------------------------------------------------------------------------
     FIELD(uint8_t, substep, 0xF1C); // 0-3, the place in the histories

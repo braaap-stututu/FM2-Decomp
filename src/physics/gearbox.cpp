@@ -231,14 +231,6 @@ PHYSICS_MODEL(82667050, None, 0x0)
 namespace driver
 {
 PHYSICS_BRANCHES
-static float Approach(float from, float to, float step) // (82574330)
-{
-    if (to - from > step)
-        return from + step;
-    if (to - from < -step)
-        return from - step;
-    return to;
-}
 static uint8_t Byte(float v) { return uint8_t(int64_t(Clamp(v, 0.0f, 255.0f) + 0.5f)); }
 
 // The automatic gearbox's choices: gears up and down, and forwards or back by holding the brake at a standstill

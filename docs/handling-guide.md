@@ -177,6 +177,13 @@ grip falls off a cliff. Camber costs a little straight-line grip as well.
 - The first 14% of travel gives only half its share, for precision around the centre.
 - At 67 mph (30 m/s) and above, you get 35% of the full angle, unless you're catching a slide.
 
+**What you feel in a racing wheel** (it changes nothing about how the car drives):
+- The front tyres straightening themselves. It's strongest at about 0.6 to 0.75x their best slip and nearly gone at 1.4x, so **a wheel
+  that goes light means the front is letting go**.
+- The engine pulling the wheel aside from about 0.3 g of drive per front wheel, and more on one side than the other.
+- Random kicks from rumble strips, grass and gravel. Asphalt gives none.
+- More push as the rear slides, from 1.7x its best slip on.
+
 **All cars** turn the inner front wheel more than the outer one, as real cars do.
 
 ## Hidden help every car gets
@@ -292,7 +299,7 @@ This table follows from how the model works. I haven't measured lap times for it
 | Compound curves | `tyre_tables.cpp`, database tables `List_TireCompound`, `List_TireFrictionCurve` |
 | Hidden grip factor, spin limit, parked cars | `forces.cpp` (`wheel_force`, `yaw_limit`, `parked`) |
 | Suspension; aerodynamics; slipstream | `suspension.cpp`; `aero.cpp`; `drafting.cpp` |
-| Steering | `steering.cpp`; inner and outer wheel in `state.cpp` |
+| Steering; a wheel's force feedback | `steering.cpp`, inner and outer wheel in `state.cpp`; `force_feedback.cpp` |
 | Aids; brakes, engine, differentials | `assists.cpp`; `drivetrain.cpp` |
 | Rollover help, limiter, turbo; judder and wind | `controls.cpp`; `chance.cpp` |
 | Every setting by its official name | `settings.h`, values in `Media/physics/PhysicsSettings.ini` |

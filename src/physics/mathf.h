@@ -39,6 +39,16 @@ inline float Ramp(float x, float x0, float y0, float x1, float y1, Place at = Pl
     return Select(lo - x, y0, Select(x - hi, y1, inside, at, 1), at, 2);
 }
 
+// From one value towards another, by no more than a step (the game's 82574330)
+inline float Approach(float from, float to, float step)
+{
+    if (to - from > step)
+        return from + step;
+    if (to - from < -step)
+        return from - step;
+    return to;
+}
+
 // 1, but not to the compiler: the game multiplies by it, and that isn't nothing on the vector unit
 inline float One()
 {

@@ -6,8 +6,6 @@
 
 #include "ppc_recomp_shared.h"
 
-PPC_FUNC(sub_82663DF0); // force feedback
-
 namespace physics
 {
 // ---- the rates of change of the state ---------------------------------------------------------------------------
@@ -260,7 +258,7 @@ static void Step(Car car, float time, double scale)
         slow::Update(car, dt);
         clutch_state::Update(car);
     }
-    CallGame(sub_82663DF0, car.base, car.at, time);
+    ForceFeedback(car, time);
     shown::Update(car, time);
 }
 PHYSICS_MODEL(8266B7C0, None, 0x0)

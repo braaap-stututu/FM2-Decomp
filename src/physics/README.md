@@ -27,7 +27,8 @@ Read `step.cpp` from the bottom up. `frame::Step` is one frame of one car, and i
    | `contact` | each wheel finds the ground again | `contact.cpp`, `ground.cpp` |
    | `slow` | turbo, gusts, juddering tyres, brake heat | `step.cpp`, `chance.cpp` |
 
-3. **Once for all cars**, before they are stepped: the slipstream (`drafting.cpp`).
+3. **At the end of the frame** a racing wheel's force feedback (`force_feedback.cpp`).
+4. **Once for all cars**, before they are stepped: the slipstream (`drafting.cpp`).
 
 ## How to read a function
 
