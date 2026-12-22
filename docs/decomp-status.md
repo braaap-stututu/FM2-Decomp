@@ -51,14 +51,19 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
     difference; the results are compared all the same.
   - The check was tested with seven deliberate mistakes: four caught, down to one rounding; one changed nothing (`to` is `from`);
     two sat in ranges no sampled call reached (slow wheels). The sampling over the whole race and `ranges.py` came of it.
-  - Still the game's own code: the search for the ground once a frame (82664CB0), 82669268 (another way of steering), small
-    helpers (rotations, the 4x4 solve, a surface's bumps), and TireAeroHack (82663DF0), which is force feedback.
+  - **The search for the ground once a frame (82664CB0, contact.cpp) is in it too** (`_f9`, 22 Dec, hd5 and race): 15,063
+    normal checks and 241,008 altered states, none different.
+  - Still the game's own code: 82669268 (another way of steering), small helpers (rotations, the 4x4 solve, a surface's bumps), and TireAeroHack (82663DF0), which is force feedback.
 - **Stale failures:** the ledger drops evidence when a function's own body changes, not when a callee's does. On 21 Dec
   82665208, 82664CB0, 82667050, 82668280, 8266B6D8 and 8266B7C0 (the whole substep), all listed as differing, traced
   clean. `LEDGER_FORGET` takes `ADDR=N` to forget one function's archives up to check-beforeN.
 - **Corrected C (`tools/decomp/cfix/`):** replaces Ghidra's C for a function before lifting; checked like the rest.
-- **Round 111** (lift-all67, `~/fm2-round-state/chain111.sh`, started 22 Dec 07:32): altered-state checks for the lifted
-  functions too, for the branches no route reaches.
+- **Round 111** (lift-all67, 22 Dec 09:25): physics 715, substep 205/235, racestart/freeze/shot/fps/ab gates ok, but **not
+  accepted** (no handling races): altered-state checks, now run on the lifted functions too, showed 82239C08 wrong. It
+  counts to 2 and Ghidra typed it bool; no route reaches 2, so it had been kept. 8265FC00 took the other side of an
+  fsel for NaN. Still differing, each rarely, causes not traced: 8265EDB8 (47 of 2,920; most logged ones a denormal
+  against -0), 824780D8, 826660C8, 8238B660, 826688D0, 8266AA18, 82663DF0, 8242DAC8, 82669FB0, 8265F878.
+- **Round 112** (lift-all68 with both fixed, `~/fm2-round-state/chain112.sh`, 22 Dec): gates, then 4 handling races.
 - **The power cap:** a 4 W TDP cap (Steam's slider) made every speed gate fail 20-21 Dec; the user had it restored to
   15 W. Check `/sys/class/hwmon/hwmon7/power1_cap` (15000000) before trusting gates; round2.sh skips gates under 15 W.
 - The user edits the repo too: pull --rebase before push.
