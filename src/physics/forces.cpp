@@ -46,7 +46,7 @@ static void Bars(Car car)
 }
 PHYSICS_MODEL(82665F90, None, 0x0)
 {
-    Bars(Car{ { base, ctx.r3.u32 } });
+    Bars(Arg<Car>(base, ctx.r3));
 }
 } // namespace anti_roll
 
@@ -122,7 +122,7 @@ static void Force(Car car, Out force, Out torque, Wheel wheel)
 }
 PHYSICS_MODEL(826688D0, None, 0x0)
 {
-    Force(Car{ { base, ctx.r3.u32 } }, Out{ { base, ctx.r4.u32 } }, Out{ { base, ctx.r5.u32 } }, Wheel{ { base, ctx.r6.u32 } });
+    Force(Arg<Car>(base, ctx.r3), Arg<Out>(base, ctx.r4), Arg<Out>(base, ctx.r5), Arg<Wheel>(base, ctx.r6));
 }
 } // namespace wheel_force
 
@@ -136,8 +136,8 @@ static void Limit(Car car, Out torque)
     const Vector up = car.up;
     const float speedSquared = Dot(car.velocity, car.velocity);
     const float yaw = Dot(torque.all, up);
-    const float fast = Select(speedSquared - 400.0f, 1.0f, (speedSquared - 100.0f) / (400.0f - 100.0f));
-    const float atSpeed = Select(100.0f - speedSquared, 0.0f, fast);
+    const float fast = Select(speedSquared - 4e2f, 1.0f, (speedSquared - 1e2f) / (4e2f - 1e2f));
+    const float atSpeed = Select(1e2f - speedSquared, 0.0f, fast);
     const float turning = Dot(car.angularVelocity, up);
     car.yawTorque = yaw;
     float factor, limit;
@@ -151,14 +151,14 @@ static void Limit(Car car, Out torque)
         limit = car.yawMostAgainst;
         factor = car.yawFactorAgainst;
     }
-    const float slowLimit = limit * 10.0f;
+    const float slowLimit = limit * 1e1f;
     const float wanted = MulAdd(factor - 1.0f, atSpeed, 1.0f) * yaw;
     const float most = MulAdd(limit - slowLimit, atSpeed, slowLimit);
     torque.all = MulAdd(up, Clamp(wanted, Lower(-most, most), Higher(-most, most)) - yaw, torque.all);
 }
 PHYSICS_MODEL(8265E918, None, 0x0)
 {
-    Limit(Car{ { base, ctx.r3.u32 } }, Out{ { base, ctx.r4.u32 } });
+    Limit(Arg<Car>(base, ctx.r3), Arg<Out>(base, ctx.r4));
 }
 } // namespace yaw_limit
 
@@ -173,21 +173,21 @@ static float Sign(float v) { return v < 0.0f ? -1.0f : 1.0f; }
 // forward.
 static void Hold(Car car, Out force, Out torque, Vector others, float dt)
 {
-    constexpr float kPerGravity = 0.101971619f;
+    constexpr float kPerGravity = 0.10197162f;
     force.none();
     torque.none();
     IF (Dot(car.velocity, car.velocity) > 4.0f)
         return;
-    IF (Dot(car.angularVelocity, car.angularVelocity) > 0.0900000036f)
+    IF (Dot(car.angularVelocity, car.angularVelocity) > 0.09f)
         return;
     IF (car.wheelsTouching() != 4)
         return;
-    IF (lift::Load<float>(car.base, car.at + 0x34) < 0.699999988f) // up's y: steeper than 45 degrees
+    IF (car.up[1] < 0.7f) // steeper than 45 degrees
         return;
-    IF (car.throttle != 0 && car.clutchMode != 8)
+    IF (car.throttle != 0 && car.clutchMode != ClutchMode::OnGrid)
         return;
-    IF (car.clutchMode != 8 && std::abs(int(car.steering)) > 20 && int(car.brakePedal) < int(car.throttle) + 50
-        && (car.buttons & 0x80) == 0 && Dot(car.velocity, car.velocity) > 1.0f)
+    IF (car.clutchMode != ClutchMode::OnGrid && std::abs(int(car.steering)) > 20 && int(car.brakePedal) < int(car.throttle) + 50
+        && (car.buttons & Buttons::HandBrake) == 0 && Dot(car.velocity, car.velocity) > 1.0f)
         return;
 
     const auto loadOf = [](Wheel wheel)
@@ -219,7 +219,7 @@ static void Hold(Car car, Out force, Out torque, Vector others, float dt)
         const float speed = Dot(car.velocity, axis);
         IF (std::fabs(pushed * kPerGravity) >= grip)
             return false; // more than the tyres hold
-        IF (std::fabs(speed) >= 0.0500000007f && Sign(speed) != Sign(MulAdd(pushed, dt, speed)))
+        IF (std::fabs(speed) >= 0.05f && Sign(speed) != Sign(MulAdd(pushed, dt, speed)))
             return false; // the other forces stop it by themselves
         const float perStep = 1.0f / dt;
         float needed;
@@ -234,12 +234,12 @@ static void Hold(Car car, Out force, Out torque, Vector others, float dt)
         return true;
     };
     hold(car.right, SideGrip);
-    IF (car.brakePedal > 100 || (car.buttons & 0x80) != 0)
+    IF (car.brakePedal > 100 || (car.buttons & Buttons::HandBrake) != 0)
         hold(car.forward, BrakeGrip);
 }
 PHYSICS_MODEL(82665690, None, 0x0)
 {
-    Hold(Car{ { base, ctx.r3.u32 } }, Out{ { base, ctx.r4.u32 } }, Out{ { base, ctx.r5.u32 } }, Out{ { base, ctx.r6.u32 } }.all,
+    Hold(Arg<Car>(base, ctx.r3), Arg<Out>(base, ctx.r4), Arg<Out>(base, ctx.r5), Arg<Out>(base, ctx.r6).all,
          float(ctx.f1.f64));
 }
 } // namespace parked
@@ -304,7 +304,7 @@ void Sum(Car car, Out force, Out torque, float dt)
 }
 PHYSICS_MODEL(8266A7D0, None, 0x0)
 {
-    Sum(Car{ { base, ctx.r3.u32 } }, Out{ { base, ctx.r4.u32 } }, Out{ { base, ctx.r5.u32 } }, float(ctx.f1.f64));
+    Sum(Arg<Car>(base, ctx.r3), Arg<Out>(base, ctx.r4), Arg<Out>(base, ctx.r5), float(ctx.f1.f64));
 }
 } // namespace forces
 } // namespace physics

@@ -46,7 +46,7 @@ void Compute(Car car, Wheel wheel, ForceOut forwardOut, ForceOut sideOut, float 
     wheel.slipRatioNow = ratio;
     float forwardSlip = ratio / (loose * forwardPeak);
     IF (car.noWheelspin != 0 && forwardSlip > 1.0f && wheel.spin * slidingSign >= 0.0f
-        && (car.driven == 2 || wheel.at == car.driveWheel(0).at || wheel.at == car.driveWheel(1).at))
+        && (car.driven == Drive::AllWheels || wheel.at == car.driveWheel(0).at || wheel.at == car.driveWheel(1).at))
     {
         // hold a driven wheel at the peak: take the spin past it off
         const float keep = 1.0f / forwardSlip;
@@ -70,20 +70,20 @@ void Compute(Car car, Wheel wheel, ForceOut forwardOut, ForceOut sideOut, float 
         sideSlip = Atan2(car.base, sideSpeed, aheadSpeed) / loosePeak;
     else
     {
-        const float slow = sideSpeed * 1.42857146f;
+        const float slow = sideSpeed * 1.4285715f;
         IF (speedSquared < 0.48999998f)
             sideSlip = slow;
         else
         {
             const float angle = Atan2(car.base, sideSpeed, aheadSpeed) / loosePeak;
-            sideSlip = MulAdd((angle - slow) * (Sqrt(speedSquared) - 0.699999988f), 3.33333325f, slow);
+            sideSlip = MulAdd((angle - slow) * (Sqrt(speedSquared) - 0.7f), 3.3333332f, slow);
         }
     }
 
     // both together
     wheel.slipAngleNow = sideSlip * loosePeak * sideSign;
     const float slip = Sqrt(MulAdd(sideSlip, sideSlip, forwardSlip * forwardSlip));
-    const float together = Select(9.99999975e-05f - slip, 9.99999975e-05f, slip);
+    const float together = Select(0.0001f - slip, 0.0001f, slip);
     const float weight = car.mass * kGravity;
     wheel.loadShare = wanted * 4.0f / weight;
 
@@ -122,7 +122,7 @@ void Compute(Car car, Wheel wheel, ForceOut forwardOut, ForceOut sideOut, float 
 
 PHYSICS_MODEL(826660C8, None, 0x0)
 {
-    Compute(Car{ { base, ctx.r3.u32 } }, Wheel{ { base, ctx.r4.u32 } }, ForceOut{ { base, ctx.r9.u32 } }, ForceOut{ { base, ctx.r10.u32 } },
+    Compute(Arg<Car>(base, ctx.r3), Arg<Wheel>(base, ctx.r4), Arg<ForceOut>(base, ctx.r9), Arg<ForceOut>(base, ctx.r10),
             float(ctx.f1.f64), float(ctx.f2.f64), float(ctx.f3.f64), float(ctx.f4.f64));
 }
 } // namespace physics::tyre_force

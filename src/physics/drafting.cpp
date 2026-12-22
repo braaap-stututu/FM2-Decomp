@@ -38,7 +38,7 @@ static void Set(Car car, float leading, float following, float strong)
 }
 PHYSICS_MODEL(826616E8, None, 0x0)
 {
-    Set(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64), float(ctx.f2.f64), float(ctx.f3.f64));
+    Set(Arg<Car>(base, ctx.r3), float(ctx.f1.f64), float(ctx.f2.f64), float(ctx.f3.f64));
 }
 } // namespace draft_apply
 
@@ -119,7 +119,7 @@ static void Update(uint8_t* base, uint32_t world)
             Pair(drafts[j], drafts[i]);
         }
     const Settings settings(base);
-    constexpr float kKgf = 10.1971626f;
+    constexpr float kKgf = 10.197163f;
     for (const Draft& d : drafts)
         draft_apply::Set(d.car, d.leading, d.following,
                          Ramp(d.strength * kKgf, settings.DraftFollowingFormulaResult0, 0.0f, settings.DraftFollowingFormulaResult1, 1.0f));

@@ -19,9 +19,9 @@ void Place(Car car, uint32_t index)
         // the hub swings about the arm's inner end, and leans by the arm's slope
         const float rise = wheel.spring - wheel.armHeight;
         const float squared = MulSub(wheel.armLength, wheel.armLength, rise * rise);
-        const float reach = Sqrt(Select(squared - 9.99999975e-05f, squared, 9.99999975e-05f)) * outward;
+        const float reach = Sqrt(Select(squared - 0.0001f, squared, 0.0001f)) * outward;
         hub = car.toWorld(Point((wheel.armSide + reach) - wheel.armOffset, wheel.spring, wheel.placeForward));
-        const float slope = Clamp(rise / reach, -1.53938043f, 1.53938043f);
+        const float slope = Clamp(rise / reach, -1.5393804f, 1.5393804f);
         float gain = wheel.camberDown;
         IF (rise > 0.0f)
             gain = wheel.camberUp;
@@ -65,7 +65,7 @@ void Place(Car car, uint32_t index)
 }
 PHYSICS_MODEL(8265DC68, None, 0x0)
 {
-    Place(Car{ { base, ctx.r3.u32 } }, ctx.r4.u32);
+    Place(Arg<Car>(base, ctx.r3), ctx.r4.u32);
 }
 } // namespace physics::geometry
 

@@ -45,7 +45,7 @@ void Save(Car car, State state)
 }
 PHYSICS_MODEL(8265D198, None, 0x0)
 {
-    Save(Car{ { base, ctx.r3.u32 } }, State{ { base, ctx.r4.u32 } });
+    Save(Arg<Car>(base, ctx.r3), Arg<State>(base, ctx.r4));
 }
 } // namespace save_state
 
@@ -75,7 +75,7 @@ static void Turn(Car car)
 {
     const StackFrame frame(car.base, 160);
     const float wheelbase = car.wheel(1).placeForward - car.wheel(2).placeForward;
-    const auto straight = [](float steer) { return std::fabs(steer) <= 9.99999975e-05f; };
+    const auto straight = [](float steer) { return std::fabs(steer) <= 0.0001f; };
     const auto centre = [&](float steer) { return wheelbase / CallGame(sub_8242DD68, car.base, car.at, steer); };
     const auto own = [&](float centre, Wheel wheel) { return CallGame(sub_8242D7A0, car.base, car.at, wheelbase / (centre - wheel.side)); };
     float to = 0.0f, toShown = 0.0f;
@@ -111,7 +111,7 @@ void Update(Car car)
 }
 PHYSICS_MODEL(82668230, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } });
+    Update(Arg<Car>(base, ctx.r3));
 }
 } // namespace derived
 
@@ -140,13 +140,13 @@ void Load(Car car, State state)
 }
 PHYSICS_MODEL(8266A090, None, 0x0)
 {
-    Load(Car{ { base, ctx.r3.u32 } }, State{ { base, ctx.r4.u32 } });
+    Load(Arg<Car>(base, ctx.r3), Arg<State>(base, ctx.r4));
 }
 } // namespace load_state
 
 namespace integrate
 {
-constexpr float kPi = 3.14159274f, kTurn = 6.28318548f;
+constexpr float kPi = 3.1415927f, kTurn = 6.2831855f;
 constexpr float kFastestTurn = 6.0f; // rad/s: the car never rotates faster
 
 PHYSICS_BRANCHES
@@ -183,7 +183,7 @@ void Step(Car car, State to, State from, Rates rates, float dt)
         const WheelState was = from.wheel(i), now = to.wheel(i);
         const WheelRates rate = rates.wheel(i);
         // a braked wheel that has almost stopped stops (as one whose spin isn't a number does)
-        IF (!(std::fabs(was.spin) > kPi) && !(wheel.braking < 0.800000012f))
+        IF (!(std::fabs(was.spin) > kPi) && !(wheel.braking < 0.8f))
         {
             was.spin = 0.0f;
             rate.spin = 0.0f;
@@ -202,7 +202,7 @@ void Step(Car car, State to, State from, Rates rates, float dt)
 }
 PHYSICS_MODEL(82662E48, None, 0x0)
 {
-    Step(Car{ { base, ctx.r3.u32 } }, State{ { base, ctx.r4.u32 } }, State{ { base, ctx.r5.u32 } }, Rates{ { base, ctx.r6.u32 } }, float(ctx.f1.f64));
+    Step(Arg<Car>(base, ctx.r3), Arg<State>(base, ctx.r4), Arg<State>(base, ctx.r5), Arg<Rates>(base, ctx.r6), float(ctx.f1.f64));
 }
 } // namespace integrate
 } // namespace physics

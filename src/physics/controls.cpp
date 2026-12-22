@@ -2,6 +2,7 @@
 // the assists, and the help against rolling over. Also the boosts, which the game updates after the substep.
 #include "physics/forces.h"
 #include "physics/random.h"
+#include "physics/rotation.h"
 
 #include "ppc_recomp_shared.h"
 
@@ -17,7 +18,7 @@ PHYSICS_BRANCHES
 static void Update(Car car, float dt)
 {
     const StackFrame frame(car.base, 144);
-    IF (car.clutchMode != 5 && car.clutchMode != 6)
+    IF (car.clutchMode != ClutchMode::MatchingSpeed && car.clutchMode != ClutchMode::Closing)
         return;
     const Engine engine = car.engine;
     IF (car.revving != 0)
@@ -31,7 +32,7 @@ static void Update(Car car, float dt)
         {
             car.revving = 0;
             car.blip = coasting_throttle::Find(engine);
-            car.clutchMode = 6;
+            car.clutchMode = ClutchMode::Closing;
         }
         return;
     }
@@ -41,7 +42,7 @@ static void Update(Car car, float dt)
     const float gears = Ramp(car.gearboxOut * car.currentRatio(), idle, 0.0f, redline, 1.0f);
     const float now = Ramp(engine.speed, idle, 0.0f, redline, 1.0f);
     const float pedal = car.throttlePedal;
-    const float wanted = Clamp(MulAdd(pedal, 0.200000003f, AtMost(gears, 0.949999988f)), 0.0f, 1.0f);
+    const float wanted = Clamp(MulAdd(pedal, 0.2f, AtMost(gears, 0.95f)), 0.0f, 1.0f);
     car.blip = MulAdd((wanted - now) * 3.0f, dt, car.blip);
     const float blip = Clamp(car.blip, 0.0f, 1.0f);
     car.blip = blip;
@@ -49,7 +50,7 @@ static void Update(Car car, float dt)
 }
 PHYSICS_MODEL(82664670, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Update(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace change_throttle
 
@@ -65,7 +66,7 @@ static void Update(Car car, float dt)
     {
         engine.cutTime = 0.0f;
         engine.limiting = 1;
-        IF (car.light == 0 && engine.speed > car.limiterSpeed + 15.7079544f && car.isAI == 0 && car.damageKind == 2)
+        IF (car.light == 0 && engine.speed > car.limiterSpeed + 15.707954f && car.isAI == 0 && car.damageKind == Realism::Full)
         {
             engine.wear = AtMost(MulAdd(Settings(car.base).RevLimitEngineDamageAmount, dt, engine.wear), 1.0f);
             engine.health = MulAdd(Clamp(engine.wear, 0.0f, 1.0f), car.healthWorn - car.healthNew, car.healthNew);
@@ -73,7 +74,7 @@ static void Update(Car car, float dt)
     }
     IF (engine.limiting == 0)
         return;
-    IF (engine.cutTime > 0.0399999991f)
+    IF (engine.cutTime > 0.04f)
         engine.limiting = 0;
     else
     {
@@ -83,7 +84,7 @@ static void Update(Car car, float dt)
 }
 PHYSICS_MODEL(826648C8, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Update(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace limiter
 
@@ -96,7 +97,7 @@ static void Update(Car car, float dt)
     const Settings settings(car.base);
     const Engine engine = car.engine;
     float most = settings.EngineDamageMaxSputtersPerSec;
-    IF (car.damageKind != 2)
+    IF (car.damageKind != Realism::Full)
         most = most * 0.5f;
     const float wear = Clamp(engine.wear, 0.0f, 1.0f);
     const float random = Random01(car);
@@ -107,7 +108,7 @@ static void Update(Car car, float dt)
     }
     IF (engine.missing != 0)
     {
-        IF (engine.missTime > 0.0799999982f)
+        IF (engine.missTime > 0.08f)
             engine.missing = 0;
         else
         {
@@ -118,7 +119,7 @@ static void Update(Car car, float dt)
 }
 PHYSICS_MODEL(826649E0, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Update(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace misfires
 
@@ -129,7 +130,7 @@ PHYSICS_BRANCHES
 static void Update(Car car, float dt)
 {
     const Engine engine = car.engine;
-    IF (engine.nitrous != 0 && !(float(car.throttle) * 0.00392156886f < 0.99000001f) && !(engine.speed < car.nitrousFrom)
+    IF (engine.nitrous != 0 && !(Share(car.throttle) < 0.99f) && !(engine.speed < car.nitrousFrom)
         && !(engine.speed > car.nitrousTo) && !(engine.nitrousUsed > car.nitrousSupply))
     {
         engine.nitrousUsed = engine.nitrousUsed + dt;
@@ -144,7 +145,7 @@ static void Update(Car car, float dt)
 }
 PHYSICS_MODEL(8265DBA8, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Update(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace nitrous
 
@@ -158,13 +159,13 @@ void Update(Car car, float dt)
         return;
     const Engine engine = car.engine;
     const float most = Ramp(engine.speed, 0.0f, car.chargerSlow, engine.redline, car.chargerHigh);
-    const float wanted = MulAdd(most - car.chargerLow, float(car.throttle) * 0.00392156886f, car.chargerLow);
+    const float wanted = MulAdd(most - car.chargerLow, Share(car.throttle), car.chargerLow);
     const float boost = engine.chargerBoost;
     engine.chargerBoost = MulAdd((wanted - boost) * 15.0f, dt, boost);
 }
 PHYSICS_MODEL(8265D270, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Update(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace supercharger
 
@@ -178,13 +179,13 @@ void Update(Car car, float dt)
     IF (car.turbo == 0)
         return;
     const Engine engine = car.engine;
-    const float throttle = float(car.throttle) * 0.00392156886f;
+    const float throttle = Share(car.throttle);
     IF (engine.turboShut != 0)
     {
-        IF (throttle > 0.0500000007f)
+        IF (throttle > 0.05f)
             engine.turboShut = 0;
     }
-    else IF (throttle < 0.00999999978f && engine.limiting == 0 && engine.missing == 0)
+    else IF (throttle < 0.01f && engine.limiting == 0 && engine.missing == 0)
     {
         engine.turboShut = 1;
         IF (car.surfaces.at != 0)
@@ -216,7 +217,7 @@ void Update(Car car, float dt)
     engine.turboSpin = MulAdd(engine.turboSpinRate, dt, engine.turboSpin);
     const float spin = Clamp(engine.turboSpin, Lower(0.0f, most), Higher(0.0f, most));
     engine.turboSpin = spin;
-    float wanted = 3.67499995f;
+    float wanted = 3.675f;
     IF (!shut)
         wanted = Ramp(spin, car.turboSpinLow, car.turboLow, most, car.turboHigh);
     const float boost = engine.turboBoost;
@@ -224,7 +225,7 @@ void Update(Car car, float dt)
 }
 PHYSICS_MODEL(82663170, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Update(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace turbo
 
@@ -242,9 +243,8 @@ static void Update(Car car, float dt)
     const float upright = up.axis[1], from = settings.GimbalCosAngle0;
     IF (settings.GimbalLockOn == 0 || !(upright < from))
         return;
-    using lift::vmx::FromW;
-    const Vector leaning{ FromW(0, std::bit_cast<uint32_t>(float(up.axis[2])), 0, std::bit_cast<uint32_t>(float(up.axis[0]))) };
-    const Vector sky{ FromW(0, 0, std::bit_cast<uint32_t>(1.0f), 0) };
+    const Vector leaning = Point(up.axis[0], 0.0f, up.axis[2]);
+    const Vector sky = Point(0.0f, 1.0f, 0.0f);
     const Vector axis = Cross(sky, Normalize(leaning)); // rolling over turns this way
 
     IF (upright < settings.GimbalCosAngle1)
@@ -263,7 +263,7 @@ static void Update(Car car, float dt)
 }
 PHYSICS_MODEL(8265D900, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Update(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace righting
 
@@ -280,7 +280,7 @@ static void Update(Car car)
     {
         const float reverse = car.gearRatio(0);
         car.shiftRatio = reverse;
-        IF (car.clutchMode == 2 && car.gearboxOut < -9.99999975e-06f)
+        IF (car.clutchMode == ClutchMode::Driving && car.gearboxOut < -0.00001f)
             car.shiftRatio = car.launchSpeedHeld / car.gearboxOut;
         car.shiftRatio = AtLeast(car.shiftRatio, reverse);
     }
@@ -289,14 +289,14 @@ static void Update(Car car)
         const float first = car.gearRatio(1);
         car.shiftRatio = first;
         car.gear = 1;
-        IF (car.clutchMode == 2 && car.gearboxOut > 9.99999975e-06f)
+        IF (car.clutchMode == ClutchMode::Driving && car.gearboxOut > 0.00001f)
             car.shiftRatio = car.launchSpeedHeld / car.gearboxOut;
         car.shiftRatio = AtMost(car.shiftRatio, first);
     }
 }
 PHYSICS_MODEL(8265DAF8, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } });
+    Update(Arg<Car>(base, ctx.r3));
 }
 } // namespace shift_ratio
 
@@ -322,7 +322,7 @@ void Update(Car car, float dt)
 }
 PHYSICS_MODEL(8266B770, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Update(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace before_substep
 } // namespace physics

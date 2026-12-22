@@ -57,7 +57,7 @@ void Update(Car car, float dt)
 }
 PHYSICS_MODEL(8265D340, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Update(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace gusts
 
@@ -80,16 +80,16 @@ void Update(Car car, float dt)
         const Wheel wheel = car.wheel(i);
         const float sliding = Ramp(wheel.slipMean, settings.SlidingFriction0, 0.0f, settings.SlidingFriction1, 1.0f);
         float share = 0.0f;
-        IF (wheel.touching && !(car.surfaces[wheel.contactData.surface].grip < 0.949999988f))
+        IF (wheel.touching && !(car.surfaces[wheel.contactData.surface].grip < 0.95f))
             share = settings.SlidingScale1 * sliding;
         IF (!(wheel.judderTime < wheel.judderPeriod * 0.5f))
         {
             wheel.judderTime = 0.0f;
             IF (wheel.judderWay > 0.0f)
-                wheel.judderWay = -0.899999976f;
+                wheel.judderWay = -0.9f;
             else
             {
-                wheel.judderWay = 1.10000002f;
+                wheel.judderWay = 1.1f;
                 const float uneven = settings.SlidingDurationRandScale;
                 const float period = MulAdd(settings.SlidingDuration1 - settings.SlidingDuration0, sliding, settings.SlidingDuration0);
                 wheel.judderPeriod = RandomBetween(car, (1.0f - uneven) * period, (uneven + 1.0f) * period);
@@ -101,7 +101,7 @@ void Update(Car car, float dt)
 }
 PHYSICS_MODEL(826633D0, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Update(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace judder
 } // namespace physics

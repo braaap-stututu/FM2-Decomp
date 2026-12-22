@@ -19,7 +19,7 @@ static void Find(Car car, Rates rates, float dt)
     const StackFrame frame(car.base, 112);
     forces::Sum(car, Out{ { car.base, rates.at } }, Out{ { car.base, rates.at + 0x10 } }, dt);
     steering::Turn(car, rates, dt);
-    IF (car.driven == 2)
+    IF (car.driven == Drive::AllWheels)
         drivetrain_4wd::Accelerate(car, rates);
     else
         drivetrain::Accelerate(car, rates);
@@ -41,7 +41,7 @@ static void Find(Car car, Rates rates, float dt)
 }
 PHYSICS_MODEL(8266B560, None, 0x0)
 {
-    Find(Car{ { base, ctx.r3.u32 } }, Rates{ { base, ctx.r4.u32 } }, float(ctx.f1.f64));
+    Find(Arg<Car>(base, ctx.r3), Arg<Rates>(base, ctx.r4), float(ctx.f1.f64));
 }
 } // namespace rates
 
@@ -94,7 +94,7 @@ static void Record(Car car, Rates rates)
 }
 PHYSICS_MODEL(82662A60, None, 0x0)
 {
-    Record(Car{ { base, ctx.r3.u32 } }, Rates{ { base, ctx.r4.u32 } });
+    Record(Arg<Car>(base, ctx.r3), Arg<Rates>(base, ctx.r4));
 }
 } // namespace record
 
@@ -128,7 +128,7 @@ static void Step(Car car, float dt)
 }
 PHYSICS_MODEL(8266B6D8, None, 0x0)
 {
-    Step(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Step(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace substep
 
@@ -145,7 +145,7 @@ static void Update(Car car)
     const float holds = AtLeast(torque + 4.0f, car.clutchLeast) * (1.0f - car.clutchPedal);
     IF (car.declutched == 0)
     {
-        IF (torque > holds * 1.01999998f) // more than it can hold
+        IF (torque > holds * 1.02f) // more than it can hold
             car.declutched = 1;
     }
     else IF (!(torque > holds))
@@ -153,10 +153,10 @@ static void Update(Car car)
         // it takes hold where the two speeds meet (or pass each other)
         const bool met = (car.clutchSlip > 0.0f) != (slip > 0.0f);
         bool takes;
-        IF (car.clutchMode == 2)
-            takes = std::fabs(slip) < lift::Load<float>(car.base, 0x829B6704) || met; // 31.4 rad/s, 300 rpm
+        IF (car.clutchMode == ClutchMode::Driving)
+            takes = std::fabs(slip) < Variables(car.base).clutchTakesHold || met;
         else
-            takes = !(car.clutchPedal >= 0.99000001f) && met;
+            takes = !(car.clutchPedal >= 0.99f) && met;
         IF (takes)
         {
             engine.speed = gears;
@@ -167,7 +167,7 @@ static void Update(Car car)
                 const float slower = fastest / gears;
                 engine.speed = fastest;
                 car.gearboxOut = car.gearboxOut * slower;
-                const uint32_t wheels = car.driven == 2 ? 4 : 2;
+                const uint32_t wheels = car.drivenWheels();
                 for (uint32_t i = 0; i < wheels; i++)
                     car.driveWheel(i).spin = car.driveWheel(i).spin * slower;
             }
@@ -178,7 +178,7 @@ static void Update(Car car)
 }
 PHYSICS_MODEL(82662870, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } });
+    Update(Arg<Car>(base, ctx.r3));
 }
 } // namespace clutch_state
 
@@ -208,15 +208,15 @@ static void Update(Car car, float dt)
             const float heating = std::fabs(wheel.spin) * wheel.brake * settings.RotorTempHeat;
             wheel.brakeHeat = Clamp(MulAdd(MulSub(heating, wheel.brakeStrength, cooling), dt, heat), 0.0f, 1.0f);
         }
-        const float slip = wheel.slipMean * 0.100000001f, lately = wheel.slipLately;
-        float rate = lift::Load<float>(car.base, 0x829B672C); // 4 down, 3 up
+        const float slip = wheel.slipMean * 0.1f, lately = wheel.slipLately;
+        float rate = Variables(car.base).slipLatelyDown;
         IF (slip > lately)
-            rate = lift::Load<float>(car.base, 0x829B6728);
+            rate = Variables(car.base).slipLatelyUp;
         wheel.slipLately = Clamp(MulAdd((slip - lately) * rate, dt, lately), 0.0f, 1.0f);
     }
 
     car.sinceSquared = dt + car.sinceSquared;
-    IF (car.sinceSquared > 60.0f)
+    IF (car.sinceSquared > 6e1f)
     {
         const Axes axes = Orthogonal(Axes::At(car.base, car.at + Car::kOrientation));
         for (uint32_t i = 0; i < 3; i++)
@@ -235,7 +235,7 @@ static void Update(Car car, float dt)
 }
 PHYSICS_MODEL(82668280, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Update(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace slow
 
@@ -247,7 +247,7 @@ PHYSICS_BRANCHES
 static void Step(Car car, float time, double scale)
 {
     const StackFrame stack(car.base, 144);
-    time = Select(time - 0.100000001f, 0.100000001f, time); // a long frame slows the game down
+    time = Select(time - 0.1f, 0.1f, time); // a long frame slows the game down
     before_frame::Update(car, time);
     // 239 a second, rounded up: four in 1/60 s
     const double wanted = std::ceil(double(uint32_t(Settings(car.base).CarPhysicsUpdateHz)) * double(time) / scale);
@@ -265,7 +265,7 @@ static void Step(Car car, float time, double scale)
 }
 PHYSICS_MODEL(8266B7C0, None, 0x0)
 {
-    Step(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64), ctx.f2.f64);
+    Step(Arg<Car>(base, ctx.r3), float(ctx.f1.f64), ctx.f2.f64);
 }
 } // namespace frame
 } // namespace physics

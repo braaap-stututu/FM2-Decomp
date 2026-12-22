@@ -10,8 +10,8 @@ namespace physics
 {
 namespace contact
 {
-constexpr float kLowest = -0.300000012f, kHighest = 0.0799999982f; // m: how far the ground may be past the travel's ends
-constexpr float kSteepest = 0.170000002f;                          // of up: less is a wall (80 degrees)
+constexpr float kLowest = -0.3f, kHighest = 0.08f; // m: how far the ground may be past the travel's ends
+constexpr float kSteepest = 0.17f;                          // of up: less is a wall (80 degrees)
 
 // A point on the wheel's line in the world: the wheel this far up its travel, with the search's radius for its own
 static Vector OnLine(Car car, Wheel wheel, float spring)
@@ -32,7 +32,7 @@ struct Bumps
     float bySpeed;
     Bumps(Car car, Contact ground)
         : car(car), surface(car.surfaces[ground.surface]),
-          bySpeed(Ramp(Dot(car.velocity, car.velocity), 1.0f, 0.0f, 5.28999978f, 1.0f))
+          bySpeed(Ramp(Dot(car.velocity, car.velocity), 1.0f, 0.0f, 5.29f, 1.0f))
     {
     }
     float at(Vector point) const
@@ -59,10 +59,10 @@ static void Stand(Car car, Wheel wheel, Contact ground, Vector hit, float part, 
     const auto slope = [&](float x, float z)
     {
         const Vector on = Point(x, 0.0f, z);
-        return MulSub(bumps.at(hit + on), bumps.bySpeed, bump) * 1000.0f;
+        return MulSub(bumps.at(hit + on), bumps.bySpeed, bump) * 1e3f;
     };
-    const float alongX = slope(0.00100000005f, 0.0f), alongZ = -slope(0.0f, 0.00100000005f);
-    const Vector turn = LimitLength(Point(alongZ, 0.0f, alongX), 0.600000024f);
+    const float alongX = slope(0.001f, 0.0f), alongZ = -slope(0.0f, 0.001f);
+    const Vector turn = LimitLength(Point(alongZ, 0.0f, alongX), 0.6f);
     wheel.groundNormal = Turn(wheel.groundNormal, About(turn));
 }
 PHYSICS_BRANCHES
@@ -121,7 +121,7 @@ void Follow(Car car, uint32_t index)
 }
 PHYSICS_MODEL(82665208, None, 0x0)
 {
-    Follow(Car{ { base, ctx.r3.u32 } }, ctx.r4.u32);
+    Follow(Arg<Car>(base, ctx.r3), ctx.r4.u32);
 }
 } // namespace contact
 
@@ -180,7 +180,7 @@ static void Find(Car car, uint32_t list, uint32_t count, uint32_t index, bool he
             return;
         above = over;
         const float length = above - below;
-        part = above > 0.0f && std::fabs(length) > 9.99999975e-05f ? above / length : 0.0f;
+        part = above > 0.0f && std::fabs(length) > 0.0001f ? above / length : 0.0f;
     }
     wheel.touching = 1;
     triangle::Copy(wheel.contactData, best);
@@ -190,7 +190,7 @@ static void Find(Car car, uint32_t list, uint32_t count, uint32_t index, bool he
 }
 PHYSICS_MODEL(82664CB0, None, 0x0)
 {
-    Find(Car{ { base, ctx.r3.u32 } }, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32 != 0);
+    Find(Arg<Car>(base, ctx.r3), ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32 != 0);
 }
 } // namespace ground_search
 } // namespace physics

@@ -26,7 +26,7 @@ static void Apply(Car car, bool swapSides, bool other, float amount)
 }
 PHYSICS_MODEL(82664B28, None, 0x0)
 {
-    Apply(Car{ { base, ctx.r3.u32 } }, ctx.r4.s32 != 0, ctx.r5.s32 != 0, float(ctx.f1.f64));
+    Apply(Arg<Car>(base, ctx.r3), ctx.r4.s32 != 0, ctx.r5.s32 != 0, float(ctx.f1.f64));
 }
 } // namespace stability_brakes
 
@@ -63,7 +63,7 @@ static void Control(Car car)
 }
 PHYSICS_MODEL(82668628, None, 0x0)
 {
-    Control(Car{ { base, ctx.r3.u32 } });
+    Control(Arg<Car>(base, ctx.r3));
 }
 } // namespace stability
 
@@ -76,7 +76,7 @@ void Update(Car car)
 {
     const float axle = car.driveWheel(1).spin + car.driveWheel(0).spin;
     float turning;
-    IF (car.driven == 2)
+    IF (car.driven == Drive::AllWheels)
         turning = MulAdd((car.driveWheel(3).spin + car.driveWheel(2).spin) * car.rearDifferential.ratio, 0.5f, axle * car.frontDifferential.ratio * 0.5f);
     else
         turning = axle * car.axleRatio;
@@ -87,7 +87,7 @@ void Update(Car car)
 }
 PHYSICS_MODEL(826669B0, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } });
+    Update(Arg<Car>(base, ctx.r3));
 }
 } // namespace engine_from_wheels
 
@@ -107,7 +107,7 @@ static void Abs(Car car)
     else
     {
         // the limits open as the driver steers
-        const float turned = std::fabs(float(car.steering)) * 0.00787401572f; // / 127
+        const float turned = std::fabs(StickShare(car.steering));
         IF (car.absFitted != 0)
         {
             front = MulAdd(car.absSlipFrontTurned - car.absSlipFront, turned, car.absSlipFront);
@@ -141,7 +141,7 @@ static void Abs(Car car)
                 continue;
             // off the ground: no more brake than slows the wheel at 1 g
             const float strength = wheel.brakeStrength * wheel.radius * wheel.radius * (car.mass * (kGravity * 0.25f));
-            const float most = (wheel.tyre.inertia + wheel.inertia) * kGravity / Select(9.99999975e-05f - strength, 9.99999975e-05f, strength);
+            const float most = (wheel.tyre.inertia + wheel.inertia) * kGravity / Select(0.0001f - strength, 0.0001f, strength);
             wheel.brake = Clamp(AtMost(most, wheel.brake), 0.0f, 1.0f);
         }
         wheel.sinceRelease = 0.0f;
@@ -152,7 +152,7 @@ static void Abs(Car car)
 static void TractionControl(Car car)
 {
     const Settings settings(car.base);
-    const uint32_t wheels = car.driven == 2 ? 4 : 2;
+    const uint32_t wheels = car.drivenWheels();
     const float share = 1.0f / float(wheels);
     const float direction = car.gear != 0 ? 1.0f : -1.0f;
 
@@ -186,7 +186,7 @@ static void TractionControl(Car car)
     const float none = Lower(a, b), all = Higher(a, b);
     car.throttleCut = Select(none - slip, 0.0f, Select(slip - all, 1.0f, (slip - none) / (all - none)));
 
-    IF (car.clutchMode == 1 && slip > car.tractionSlip)
+    IF (car.clutchMode == ClutchMode::Launching && slip > car.tractionSlip)
     {
         // and hold the wheels themselves back to the limit
         const float cut = (1.0f - Clamp(car.tractionSlip / slip, 0.0f, 1.0f)) * (slide * share);
@@ -201,7 +201,7 @@ static void TractionControl(Car car)
 
 void Update(Car car, float dt)
 {
-    const float pedal = float(car.brakePedal) * 0.00392156886f; // / 255
+    const float pedal = Share(car.brakePedal);
     for (uint32_t i = 0; i < 4; i++)
     {
         const Wheel wheel = car.wheel(i);
@@ -212,7 +212,7 @@ void Update(Car car, float dt)
 
     const Settings settings(car.base);
     car.absActing = 0;
-    IF (car.absFitted != 0 || float(car.brakePedal) * 0.00392156886f < settings.NoABSBrakeTravel)
+    IF (car.absFitted != 0 || Share(car.brakePedal) < settings.NoABSBrakeTravel)
         Abs(car);
     car.throttleCut = 0.0f;
     IF (car.noWheelspin == 0 && car.tractionFitted != 0)
@@ -220,7 +220,7 @@ void Update(Car car, float dt)
 }
 PHYSICS_MODEL(8266A198, None, 0x0)
 {
-    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    Update(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace assists
 } // namespace physics

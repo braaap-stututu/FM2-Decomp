@@ -8,6 +8,40 @@
 namespace physics
 {
 // What the ground is made of, 152 bytes each
+// What the car's modes and bits mean
+struct ClutchMode
+{
+    enum : int32_t
+    {
+        Idling,        // standing, clutch down
+        Launching,     // the pedal coming up at the launch speed
+        Driving,       // closed
+        Opening,       // a gear change: the pedal going down,
+        BetweenGears,  // neither gear in,
+        MatchingSpeed, // the engine brought to the new gear's speed,
+        Closing,       // the pedal coming up
+        HandBrake,     // held down while the hand brake is on
+        OnGrid,        // waiting for the start
+        Held,          // held down
+    };
+};
+struct Drive
+{
+    enum : uint32_t { FrontWheels, RearWheels, AllWheels };
+};
+struct Realism // the options for damage, and for tyre wear and fuel
+{
+    enum : uint32_t { Off, Limited, Full };
+};
+struct SteeredBy // two of the buttons' bits
+{
+    enum : uint32_t { Pad, RacingWheel, Position };
+};
+struct Buttons
+{
+    enum : uint32_t { HandBrake = 0x80, GearUp = 0x20, GearDown = 0x10, Gears = GearUp | GearDown, Reverse = 8, SteeredBy = 6 };
+};
+
 struct Surface : Object
 {
     FIELD(float, grip, 0x0);
@@ -331,6 +365,7 @@ struct AeroPart : Object
 
 struct Car : Object
 {
+    // ---- Where it is and how it moves (world axes) -----------------------------------------------------------------------
     VECTOR(position, 0x10);
     VECTOR(right, 0x20); // the orientation's rows
     VECTOR(up, 0x30);
@@ -338,38 +373,94 @@ struct Car : Object
     VECTOR(velocity, 0x50);
     VECTOR(angularVelocity, 0x60);
     VECTOR(angularMomentum, 0x70);
-    VECTOR(acceleration, 0xE80); // m/s^2, and the means over four substeps of its three parts
-    static constexpr uint32_t kAccelerationMeans = 0xEC0;
-    VECTOR(accelerationShown, 0xE90); // smoothed, for cameras and gauges
-    VECTOR(positionLast, 0xEA0);      // the frame before's
-    VECTOR(velocityShown, 0xEB0);
-    FIELD(uint8_t, measuring, 0xF1D); // keeps the two below (double): m a rear wheel has rolled, and s
-    FIELD(uint8_t, substep, 0xF1C); // 0-3, the place in the histories
-    FIELD(float, sinceSquared, 0xF14); // s since the orientation was last made orthogonal again
-    FIELD(float, clutchTime, 0xF38);   // s in this clutchMode
-    FIELD(uint8_t, light, 0x3A1C);     // a simpler step: no heat in the brakes and more left out
-    static constexpr uint32_t kOrientation = 0x20;                              // Matrix
-    static constexpr uint32_t kWorldInertia = 0x80, kWorldInverseInertia = 0xB0; // Matrix
-    static constexpr uint32_t kInertia = 0xF0, kInverseInertia = 0x120; // Matrix: in its own axes, which don't change
+    static constexpr uint32_t kOrientation = 0x20; // Matrix
     Matrix orientation() const { return Matrix{ { base, at + kOrientation } }; }
     Vector toWorld(Vector point) const { return Transform(point, orientation()) + position; } // of a point in its own axes
+    FIELD(float, sinceSquared, 0xF14); // s since the orientation was last made orthogonal again
+
+    // ---- Its mass --------------------------------------------------------------------------------------------------------
     FIELD(float, mass, 0xE0);
     FIELD(float, perMass, 0xE4);
-    POINTER(SurfaceTable, surfaces, 0x160);
+    static constexpr uint32_t kInertia = 0xF0, kInverseInertia = 0x120; // Matrix: in its own axes, which don't change
+    static constexpr uint32_t kWorldInertia = 0x80, kWorldInverseInertia = 0xB0; // Matrix
+    FIELD(float, frontWeight, 0xFA8); // the front wheels' share of it
+    FIELD(float, width, 0x4A0); // m
 
-    // the drivetrain
+    // ---- Its wheels: 0 and 1 in front, 2 and 3 behind --------------------------------------------------------------------
+    Wheel wheel(uint32_t i) const { return Wheel{ { base, at + 0x11D0 + i * 0x3C0 } }; }
+    uint32_t wheelIndex(Wheel w) const { return (w.at - at - 0x11D0) / 0x3C0; }
+    PART(AntiRollBar, frontBar, 0xDD4);
+    PART(AntiRollBar, rearBar, 0xDE4);
+
+    // ---- What the driver asks, as it came in, and as it is taken over at the start of a frame ----------------------------
+    FIELD(uint32_t, askedPedals, 0xF30);
+    FIELD(uint32_t, askedSteer, 0xF34);
+    FIELD(uint8_t, askedThrottle, 0xF30);
+    FIELD(uint8_t, askedButtons, 0xF33);
+    FIELD(uint32_t, pedals, 0x11C0);
+    FIELD(uint32_t, steerWord, 0x11C4);
+    FIELD(uint8_t, throttle, 0x11C0);
+    FIELD(uint8_t, brakePedal, 0x11C1);
+    FIELD(int8_t, steering, 0x11C2);
+    FIELD(uint8_t, buttons, 0x11C3); // a set of Buttons
+    FIELD(float, steerDirect, 0x11C4); // -1 to 1, when the wheels follow the control at once
+
+    // ---- The player's pedals follow the pad's no faster than a set speed (0-255; the hand brake 0-1) ---------------------
+    FIELD(float, throttleSmooth, 0xF40); // 0-255, the player's pedals follow the pad's no faster than a set speed
+    FIELD(float, brakeSmooth, 0xF44);
+    FIELD(float, handbrakeScale, 0xF48); // 0-1, the hand brake's
+    FIELD(float, throttlePedal, 0xF04); // 0-1
+    FIELD(float, stillTime, 0xF3C); // s stopped with no pedal pressed
+
+    // ---- Who drives, and the options -------------------------------------------------------------------------------------
+    FIELD(int32_t, isAI, 0xF10); // driven by the game: the settings' limits instead of the car's
+    FIELD(int32_t, damageKind, 0xFD4); // a Realism. Full: revving too far wears the engine; else it only misfires, half as often
+    FIELD(uint32_t, tyreSimulation, 0xFD8); // a Realism. Off: heat, pressure and wear have no effect
+    FIELD(uint8_t, light, 0x3A1C); // a simpler step: no heat in the brakes and more left out
+    FIELD(int32_t, plainGrip, 0xF98); // the wheels' base grip and nothing else
+    FIELD(int32_t, noWheelspin, 0xFDC); // the driven wheels never spin past the tyre's peak (no traction control then)
+
+    // ---- Steering --------------------------------------------------------------------------------------------------------
+    FIELD(float, steer, 0x4E4); // rad
+    FIELD(float, steerWheel, 0x4E8); // the same, held to steerSpeedMost: what the driver sees
+    FIELD(float, steerRate, 0x4EC); // rad/s
+    FIELD(float, steerTarget, 0x504);
+    FIELD(float, steerOffset, 0x4FC); // rad, added to both front wheels
+    FIELD(float, steerHeld, 0x4F0); // s the stick has been held over with the wheels at their limit
+    FIELD(float, steerExtra, 0x4F4); // rad past the limit it has added since
+    PART(SmoothCurve, steerBest, 0x598); // rad, by m/s: the angle the front tyres grip best at
+    FIELD(float, steerMost, 0x534); // [SteerMaxAngle]
+    FIELD(float, steerWheelMost, 0x538); // [SteerMaxAngleFiltered]
+    FIELD(float, steerSpeedMost, 0x53C); // rad/s, turning in [SteerMaxAngVelTurning]
+    FIELD(float, steerSpeedBack, 0x540); // straightening [SteerMaxAngVelStraighten]
+    FIELD(float, steerSpeedSliding, 0x544); // with the rear sliding [SteerAngVelCountersteer]
+    FIELD(float, steerSpeedExtra, 0x548); // past the angle the front tyres grip best at [SteerAngVelDynFindPeak]
+    FIELD(float, steerSpeedTime, 0x54C); // s to reach a speed [SteerAccelTimeToMaxRate]
+    FIELD(float, steerAngleLeast, 0x554); // the limits below never go under this [SteerSpeedSensitiveMinMaxAngle]
+    FIELD(float, steerSlowSpeed, 0x558); // m/s: between the two, steering slows down to steerFastShare [SteerSpeedSensitiveSlowSpeed]
+    FIELD(float, steerFastSpeed, 0x55C); // [SteerSpeedSensitiveFastSpeed]
+    FIELD(float, steerFastShare, 0x560); // [SteerSpeedSensitiveFastRateScale]
+    static constexpr uint32_t kSteering = 0x4E4; // (the steering's own structure, for the game's functions)
+
+    // ---- The engine ------------------------------------------------------------------------------------------------------
     PART(Engine, engine, 0x624);
-    // for the gauges: 1 / the engine's most torque and power, driving and braking
-    FIELD(float, perMostTorque, 0xB7C);
+    FIELD(float, idleSpeed, 0xB60);
+    FIELD(float, limiterSpeed, 0xB6C);
+    FIELD(float, healthNew, 0xB9C); // the engine's health when new and when worn out
+    FIELD(float, healthWorn, 0xBA0);
+    FIELD(float, fuelIdle, 0xC44); // how fast fuel goes, off the throttle and on it
+    FIELD(float, fuelFull, 0xC48);
+    FIELD(float, perMostTorque, 0xB7C); // for the gauges: 1 / the most torque and power, driving and braking
     FIELD(float, perMostDrag, 0xB84);
     FIELD(float, perMostPower, 0xB8C);
     FIELD(float, perMostDragPower, 0xB94);
-    // the boosts (Engine's *Boost), each a torque factor that depends on the boost and on the engine's speed
-    FIELD(float, nitrousFrom, 0xBD0);     // the engine speeds it works between
+
+    // ---- Its boosts: each a factor on the torque, by the boost and by the engine speed -----------------------------------
+    FIELD(float, nitrousFrom, 0xBD0); // the engine speeds it works between
     FIELD(float, nitrousTo, 0xBD4);
     FIELD(float, nitrousFactor, 0xBD8);
-    FIELD(float, nitrousRamp, 0xBDC);     // s to reach all of it
-    FIELD(float, nitrousSupply, 0xBE0);   // s
+    FIELD(float, nitrousRamp, 0xBDC); // s to reach all of it
+    FIELD(float, nitrousSupply, 0xBE0); // s
     FIELD(int32_t, turbo, 0xBE4);
     FIELD(float, turboInertia, 0xBE8);
     FIELD(float, turboFactorLow, 0xBEC);
@@ -386,97 +477,97 @@ struct Car : Object
     FIELD(float, chargerFactorLow, 0xC1C);
     FIELD(float, chargerFactorHigh, 0xC20);
     FIELD(float, chargerLow, 0xC24);
-    FIELD(float, chargerSlow, 0xC28);     // the most boost at a standstill (chargerHigh: at the redline)
+    FIELD(float, chargerSlow, 0xC28); // the most boost at a standstill (chargerHigh: at the redline)
     FIELD(float, chargerHigh, 0xC2C);
     FIELD(float, chargerSpeedLow, 0xC30);
     FIELD(float, chargerSpeedHigh, 0xC34);
     FIELD(float, chargerShareLow, 0xC38);
     FIELD(float, chargerShareHigh, 0xC3C);
-    FIELD(float, clutchPedal, 0xC50);     // 1: pressed
-    FIELD(float, clutchSlip, 0xD38);      // rad/s, the last substep's
-    FIELD(float, idleSpeed, 0xB60);
-    FIELD(float, limiterSpeed, 0xB6C);
-    FIELD(float, healthNew, 0xB9C);       // the engine's health when new and when worn out
-    FIELD(float, healthWorn, 0xBA0);
-    FIELD(float, fuelIdle, 0xC44);        // how fast fuel goes, off the throttle and on it
-    FIELD(float, fuelFull, 0xC48);
-    // two engine speeds launches aim between (of the most torque and power, it seems), and the launch's own if noWheelspin
-    FIELD(float, launchSpeedLow, 0xB64);
-    FIELD(float, launchSpeedHigh, 0xB68);
-    FIELD(float, launchSpeedHeld, 0xB74);
-    FIELD(int32_t, gearWanted, 0xC68);
-    FIELD(int32_t, automatic, 0xC7C);     // 1: the game changes gear
-    FIELD(float, clutchOpening, 0xD64);   // 1/s, how fast the pedal goes down and up
+
+    // ---- The clutch ------------------------------------------------------------------------------------------------------
+    FIELD(int32_t, clutchMode, 0x11C8); // a ClutchMode (gearbox.cpp)
+    FIELD(float, clutchTime, 0xF38); // s in this clutchMode
+    FIELD(float, clutchPedal, 0xC50); // 1: pressed
+    FIELD(int32_t, declutched, 0xC54); // the clutch slips: engine and wheels turn on their own
+    FIELD(float, clutchSlip, 0xD38); // rad/s, the last substep's
+    FIELD(float, clutchLeast, 0xC60); // 100 Nm it always holds
+    FIELD(float, clutchOpening, 0xD64); // 1/s, how fast the pedal goes down and up
     FIELD(float, clutchClosing, 0xD68);
-    FIELD(int32_t, declutched, 0xC54);    // the clutch slips: engine and wheels turn on their own
-    FIELD(float, clutchLeast, 0xC60);     // 100 Nm it always holds
-    FIELD(int32_t, gear, 0xC64);          // 0 = reverse
-    FIELD(float, gearboxOut, 0xC6C);      // rad/s after the gears
-    FIELD(float, shiftRatio, 0xC74);      // the ratio while shifting
-    FIELD(uint8_t, shifting, 0xC80);
-    FIELD(float, reverseTime, 0xC70);     // s the brake has been held to change direction
-    FIELD(uint8_t, reversing, 0xC78);     // moving backwards already: the brake pedal brakes again
-    FIELD(uint32_t, gears, 0xC84);        // how many, reverse among them
+    FIELD(float, launchSpeedLow, 0xB64); // the engine speeds a launch aims between (of the most torque and power, it seems)
+    FIELD(float, launchSpeedHigh, 0xB68);
+    FIELD(float, launchSpeedHeld, 0xB74); // the launch's own if noWheelspin
+
+    // ---- The gearbox -----------------------------------------------------------------------------------------------------
+    FIELD(int32_t, automatic, 0xC7C); // 1: the game changes gear
+    FIELD(int32_t, gear, 0xC64); // 0 = reverse
+    FIELD(int32_t, gearWanted, 0xC68);
+    FIELD(uint32_t, gears, 0xC84); // how many, reverse among them
+    float gearRatio(int32_t g) const { return lift::Load<float>(base, at + 0xC64 + (g + 3) * 12); }
     float gearSpeedDown(uint32_t g) const { return lift::Load<float>(base, at + 0xC8C + g * 12); } // engine rad/s to change at
     float gearSpeedUp(uint32_t g) const { return lift::Load<float>(base, at + 0xC90 + g * 12); }
-    FIELD(float, shiftTime, 0xD34);       // s in this part of a gear change
+    FIELD(float, gearboxOut, 0xC6C); // rad/s after the gears
+    float currentRatio() const { return shifting == 0 ? gearRatio(gear) : shiftRatio; }
+    FIELD(uint8_t, shifting, 0xC80);
+    FIELD(float, shiftRatio, 0xC74); // the ratio while shifting
+    FIELD(float, shiftTime, 0xD34); // s in this part of a gear change
     FIELD(float, shiftScale, 0xD40);
-    FIELD(float, shiftLength, 0xD6C);     // s
-    float gearRatio(int32_t g) const { return lift::Load<float>(base, at + 0xC64 + (g + 3) * 12); }
+    FIELD(float, shiftLength, 0xD6C); // s
+    FIELD(uint8_t, revving, 0xF1E); // a gear change waits for the engine to reach the new gear's speed
+    FIELD(float, blip, 0xF00); // 0-1, the throttle a gear change uses
+    FIELD(float, reverseTime, 0xC70); // s the brake has been held to change direction
+    FIELD(uint8_t, reversing, 0xC78); // moving backwards already: the brake pedal brakes again
+    FIELD(float, gearInertia, 0xCE8);
+    FIELD(float, gearEfficiency, 0xDC8);
+
+    // ---- From the gearbox to the wheels ----------------------------------------------------------------------------------
+    FIELD(uint32_t, driven, 0xD4C); // a Drive
+    uint32_t drivenWheels() const { return driven == Drive::AllWheels ? 4 : 2; }
+    Wheel driveWheel(uint32_t i) const { return Wheel{ { base, lift::Load<uint32_t>(base, at + 0xD50 + i * 4) } }; }
+    FIELD(float, axleRatio, 0xD2C); // two-wheel drive
+    POINTER(Differential, differential, 0xD60);
     PART(Differential, frontDifferential, 0xCF0); // four-wheel drive
     PART(Differential, rearDifferential, 0xD04);
     PART(Differential, centreDifferential, 0xD18); // (its ratio isn't used)
-    FIELD(float, gearInertia, 0xCE8);
     FIELD(float, shaftInertia, 0xCEC);
     FIELD(float, inertiaScale, 0xD48);
-    POINTER(Differential, differential, 0xD60);
-    FIELD(float, gearEfficiency, 0xDC8);
-    FIELD(float, throttleSmooth, 0xF40);  // 0-255, the player's pedals follow the pad's no faster than a set speed
-    FIELD(float, brakeSmooth, 0xF44);
-    FIELD(float, handbrakeScale, 0xF48);  // 0-1, the hand brake's
-    FIELD(float, stillTime, 0xF3C);       // s stopped with no pedal pressed
-    // what the driver asks, copied to throttle, brakePedal, steering, buttons and steerDirect at the start of a frame
-    FIELD(uint32_t, askedPedals, 0xF30);
-    FIELD(uint32_t, askedSteer, 0xF34);
-    FIELD(uint8_t, askedThrottle, 0xF30);
-    FIELD(uint8_t, askedButtons, 0xF33);
-    FIELD(uint32_t, pedals, 0x11C0);
-    FIELD(uint32_t, steerWord, 0x11C4);
-    FIELD(uint8_t, buttons, 0x11C3);      // 0x80 the hand brake, 0x20 a gear up, 0x10 down, 8 reverse, bits 1-2 how it steers
-    float currentRatio() const { return shifting == 0 ? gearRatio(gear) : shiftRatio; }
-    FIELD(float, axleRatio, 0xD2C);       // two-wheel drive
-    FIELD(uint32_t, driven, 0xD4C);       // 0, 1: an axle; 2: both
-    Wheel driveWheel(uint32_t i) const { return Wheel{ { base, lift::Load<uint32_t>(base, at + 0xD50 + i * 4) } }; }
 
-    // gusts: s left of one, and its force and arm in the car's axes
-    FIELD(float, gustLeft, 0x1074);
-    FIELD(float, gustLength, 0x1078);
-    PART(Out, gust, 0x1080);
-    PART(Out, windForceOut, 0x1090);
-    PART(Out, windArmOut, 0x10A0);
-    FIELD(float, gustScale, 0x10CC); // [BodyAeroWIForceScale]
-    static constexpr uint32_t kRandom = 0x3A10; // the state of the car's own random numbers
+    // ---- Brakes, ABS, traction and stability control ---------------------------------------------------------------------
+    PART(SmoothCurve, brakeBySpeed, 0xFF8); // the share of the brakes' strength, by m/s
+    FIELD(float, brakeGripScale, 0xFAC); // [GameFrictionScaleBraking]
+    FIELD(int32_t, absFitted, 0xF60);
+    FIELD(int32_t, absActing, 0xF0C);
+    FIELD(float, absSlipAI, 0xF64); // [ReleasePointABS]
+    FIELD(float, absSlipFront, 0xF68); // slip ratio limits: straight ahead, and at full steering [ReleasePointABSFrontNoSteer]
+    FIELD(float, absSlipFrontTurned, 0xF6C); // [ReleasePointABSFrontFullSteer]
+    FIELD(float, absSlipRear, 0xF70); // [ReleasePointABSRearNoSteer]
+    FIELD(float, absSlipRearTurned, 0xF74); // [ReleasePointABSRearFullSteer]
+    FIELD(float, absReapply, 0xF78); // s [DurationABS]
+    FIELD(int32_t, tractionFitted, 0xF7C);
+    FIELD(float, throttleCut, 0xEFC); // 0-1, by traction control
+    FIELD(float, tractionSlip, 0xF80); // [AssistsTCSSlipDefTakeoff]
+    FIELD(float, tractionSlipFast, 0xF84); // [AssistsTCSSlipDefMoving]
+    FIELD(int32_t, stabilityFitted, 0xF88);
+    FIELD(int32_t, stabilityActing, 0xF08);
+    FIELD(float, stabilityAngle, 0xF8C); // rear slip angle it starts at, and is full at [AssistsSTMSlipDefMin]
+    FIELD(float, stabilityAngleFull, 0xF90); // [AssistsSTMSlipDefMax]
 
-    // the air. (*Health and *WingGone are guesses from how they're used: factors on it, and wings that give nothing)
-    FIELD(float, frontWeight, 0xFA8);     // the front wheels' share of the weight
-    // what driving close to another car leaves of each (drafting.cpp), and how much in its wake it is, and ahead of one (0-1)
-    FIELD(float, draftFollowing, 0x1044);
-    FIELD(float, draftLeading, 0x1048);
-    FIELD(float, width, 0x4A0);            // m
-    FIELD(float, draftFrontDrag, 0x1030);
-    FIELD(float, draftBodyDrag, 0x1034);
-    FIELD(float, draftRearDrag, 0x1038);
-    FIELD(float, draftFrontDownforce, 0x103C);
-    FIELD(float, draftRearDownforce, 0x1040);
-    FIELD(float, bodyAeroScale, 0x1050);
-    FIELD(float, frontDownforceScale, 0x1058);
-    FIELD(float, rearDownforceScale, 0x1060);
-    FIELD(int32_t, rearWingGone, 0x1064);
-    FIELD(int32_t, frontWingGone, 0x1068);
-    FIELD(float, downforceNow, 0x106C);   // 100 N, for telemetry and the car behind
+    // ---- Grip, and the hidden help ---------------------------------------------------------------------------------------
+    POINTER(SurfaceTable, surfaces, 0x160);
+    FIELD(float, driveGrip, 0xF50);
+    FIELD(float, yawTorque, 0xF18); // 100 Nm, the tyres', before the limit
+    FIELD(float, yawFactor, 0xFB0); // on the tyres' yaw torque at speed: a factor and a limit, when it adds to the rotation and when it goes against it [FrictionTorqueModTurnScale]
+    FIELD(float, yawFactorAgainst, 0xFB4); // [FrictionTorqueModStraightenScale]
+    FIELD(float, yawMost, 0xFB8); // [FrictionTorqueModTurnClamp]
+    FIELD(float, yawMostAgainst, 0xFBC); // [FrictionTorqueModStraightenClamp]
+    FIELD(float, rearHold, 0xFC0); // on the rear tyres' side force, while they slip little and the steering is near straight [FixListingRearFricScale]
+    FIELD(float, rearHoldSlip, 0xFC4); // shares of the peak slip: all of it up to here, none from there [FixListingNormSlip0]
+    FIELD(float, rearHoldSlipNone, 0xFC8); // [FixListingNormSlip1]
+    FIELD(float, rearHoldSteer, 0xFCC); // [FixListingSteerAngle0]
+    FIELD(float, rearHoldSteerNone, 0xFD0); // [FixListingSteerAngle1]
+
+    // ---- The air ---------------------------------------------------------------------------------------------------------
+    FIELD(float, downforceNow, 0x106C); // 100 N, for telemetry and the car behind
     FIELD(float, dragNow, 0x1070);
-    VECTOR(windForce, 0x1090);            // in the car's axes
-    VECTOR(windArm, 0x10A0);
     FIELD(float, bodyDrag, 0x10B0); // [BodyAeroLongitudinalDrag]
     FIELD(float, bodyDragVertical, 0x10B4); // [BodyAeroVerticalDrag]
     FIELD(float, bodyDragSideFront, 0x10B8); // [BodyAeroLateralDragFront]
@@ -484,86 +575,49 @@ struct Car : Object
     FIELD(float, bodyDownforceFront, 0x10C0); // [BodyAeroForwardDownforceFront]
     FIELD(float, bodyDownforceRear, 0x10C4); // [BodyAeroForwardDownforceRear]
     FIELD(float, bodyZeroDownforce, 0x10C8); // [BodyAeroAngleZeroDownforce]
+    FIELD(float, bodyAeroScale, 0x1050);
+    FIELD(float, frontDownforceScale, 0x1058);
+    FIELD(float, rearDownforceScale, 0x1060);
     PART(AeroPart, frontAero, 0x10D0);
     PART(AeroPart, rearAero, 0x1100);
-    // where the springs carry this much of the car's weight, downforce starts to pass them by, and wholly does
-    FIELD(uint8_t, limitsSpringLoad, 0x11B4); // [TireAeroHackShouldApply]
+    FIELD(int32_t, frontWingGone, 0x1068);
+    FIELD(int32_t, rearWingGone, 0x1064);
+    FIELD(uint8_t, limitsSpringLoad, 0x11B4); // with the springs carrying this much of the weight, downforce starts to pass them by, and wholly does [TireAeroHackShouldApply]
     FIELD(float, springLoadFrom, 0x11B8); // [TireAeroHackMinSpringLoad]
     FIELD(float, springLoadTo, 0x11BC); // [TireAeroHackMaxSpringLoad]
 
-    // the driver's controls and assists
-    FIELD(float, throttleCut, 0xEFC);     // 0-1, by traction control
-    FIELD(float, blip, 0xF00);            // 0-1, the throttle a gear change uses, and the driver's own
-    FIELD(float, throttlePedal, 0xF04);
-    FIELD(uint8_t, revving, 0xF1E);       // a gear change waits for the engine to reach the new gear's speed
-    FIELD(int32_t, damageKind, 0xFD4);    // 2: revving too far wears the engine; else it only misfires, half as often
-    FIELD(int32_t, stabilityActing, 0xF08);
-    FIELD(int32_t, absActing, 0xF0C);
-    FIELD(int32_t, isAI, 0xF10);          // driven by the game: the settings' limits instead of the car's
-    FIELD(float, yawTorque, 0xF18);       // 100 Nm, the tyres', before the limit
-    FIELD(float, driveGrip, 0xF50);
-    FIELD(float, brakeGripScale, 0xFAC); // [GameFrictionScaleBraking]
-    // the tyres' yaw torque at speed: a factor and a limit, when it adds to the rotation and when it goes against it
-    FIELD(float, yawFactor, 0xFB0); // [FrictionTorqueModTurnScale]
-    FIELD(float, yawFactorAgainst, 0xFB4); // [FrictionTorqueModStraightenScale]
-    FIELD(float, yawMost, 0xFB8); // [FrictionTorqueModTurnClamp]
-    FIELD(float, yawMostAgainst, 0xFBC); // [FrictionTorqueModStraightenClamp]
-    FIELD(int32_t, absFitted, 0xF60);
-    FIELD(float, absSlipAI, 0xF64); // [ReleasePointABS]
-    FIELD(float, absSlipFront, 0xF68);    // slip ratio limits: straight ahead, and at full steering [ReleasePointABSFrontNoSteer]
-    FIELD(float, absSlipFrontTurned, 0xF6C); // [ReleasePointABSFrontFullSteer]
-    FIELD(float, absSlipRear, 0xF70); // [ReleasePointABSRearNoSteer]
-    FIELD(float, absSlipRearTurned, 0xF74); // [ReleasePointABSRearFullSteer]
-    FIELD(float, absReapply, 0xF78);      // s [DurationABS]
-    FIELD(int32_t, tractionFitted, 0xF7C);
-    FIELD(float, tractionSlip, 0xF80); // [AssistsTCSSlipDefTakeoff]
-    FIELD(float, tractionSlipFast, 0xF84); // [AssistsTCSSlipDefMoving]
-    FIELD(int32_t, stabilityFitted, 0xF88);
-    FIELD(float, stabilityAngle, 0xF8C);  // rear slip angle it starts at, and is full at [AssistsSTMSlipDefMin]
-    FIELD(float, stabilityAngleFull, 0xF90); // [AssistsSTMSlipDefMax]
-    // the rear tyres' side force is scaled by rearHold while they slip little and the steering is near straight
-    FIELD(float, rearHold, 0xFC0); // [FixListingRearFricScale]
-    FIELD(float, rearHoldSlip, 0xFC4);     // shares of the peak slip: all of it up to here, none from there [FixListingNormSlip0]
-    FIELD(float, rearHoldSlipNone, 0xFC8); // [FixListingNormSlip1]
-    FIELD(float, rearHoldSteer, 0xFCC); // [FixListingSteerAngle0]
-    FIELD(float, rearHoldSteerNone, 0xFD0); // [FixListingSteerAngle1]
-    FIELD(float, steer, 0x4E4);            // rad
-    FIELD(float, steerWheel, 0x4E8);       // the same, held to steerSpeedMost: what the driver sees
-    FIELD(float, steerMost, 0x534); // [SteerMaxAngle]
-    FIELD(float, steerWheelMost, 0x538); // [SteerMaxAngleFiltered]
-    FIELD(float, steerSpeedMost, 0x53C);   // rad/s, turning in [SteerMaxAngVelTurning]
-    FIELD(float, steerSpeedBack, 0x540);   // straightening [SteerMaxAngVelStraighten]
-    FIELD(float, steerSpeedSliding, 0x544); // with the rear sliding [SteerAngVelCountersteer]
-    FIELD(float, steerSpeedExtra, 0x548);  // past the angle the front tyres grip best at [SteerAngVelDynFindPeak]
-    FIELD(float, steerSpeedTime, 0x54C);   // s to reach a speed [SteerAccelTimeToMaxRate]
-    FIELD(float, steerAngleLeast, 0x554);  // the limits below never go under this [SteerSpeedSensitiveMinMaxAngle]
-    FIELD(float, steerSlowSpeed, 0x558);   // m/s: between the two, steering slows down to steerFastShare [SteerSpeedSensitiveSlowSpeed]
-    FIELD(float, steerFastSpeed, 0x55C); // [SteerSpeedSensitiveFastSpeed]
-    FIELD(float, steerFastShare, 0x560); // [SteerSpeedSensitiveFastRateScale]
-    PART(SmoothCurve, steerBest, 0x598);   // rad, by m/s: the angle the front tyres grip best at
-    PART(SmoothCurve, brakeBySpeed, 0xFF8); // the share of the brakes' strength, by m/s
-    static constexpr uint32_t kSteering = 0x4E4; // (the steering's own structure, for the game's functions)
-    FIELD(float, steerRate, 0x4EC);        // rad/s
-    FIELD(float, steerHeld, 0x4F0);        // s the stick has been held over with the wheels at their limit
-    FIELD(float, steerExtra, 0x4F4);       // rad past the limit it has added since
-    FIELD(float, steerTarget, 0x504);
-    FIELD(float, steerOffset, 0x4FC);      // rad, added to both front wheels
-    FIELD(float, steerDirect, 0x11C4);     // -1 to 1, when the wheels follow the control at once
-    FIELD(uint32_t, stepping, 0xFE0);     // the State a substep works on, while it does
-    FIELD(int32_t, noWheelspin, 0xFDC);    // the driven wheels never spin past the tyre's peak (no traction control then)
-    FIELD(uint8_t, throttle, 0x11C0);
-    FIELD(uint8_t, brakePedal, 0x11C1);
-    FIELD(int8_t, steering, 0x11C2);
-    // what the clutch and the gears are doing (gearbox.cpp): 0 idling, 1 launching, 2 driving, 3 the clutch opening for a
-    // change, 4 between gears, 5 the engine matching the new one's speed, 6 the clutch closing, 7 the hand brake on, 8 held
-    // before a race
-    FIELD(int32_t, clutchMode, 0x11C8);
-    FIELD(int32_t, plainGrip, 0xF98); // the wheels' base grip and nothing else
-    FIELD(uint32_t, tyreSimulation, 0xFD8); // 0: heat, pressure and wear have no effect
-    uint32_t wheelIndex(Wheel w) const { return (w.at - at - 0x11D0) / 0x3C0; }
-    Wheel wheel(uint32_t i) const { return Wheel{ { base, at + 0x11D0 + i * 0x3C0 } }; }
-    PART(AntiRollBar, frontBar, 0xDD4);
-    PART(AntiRollBar, rearBar, 0xDE4);
+    // ---- The slipstream (drafting.cpp): how much it is in a wake and makes one for another (0-1), and what that leaves of each ---
+    FIELD(float, draftFollowing, 0x1044);
+    FIELD(float, draftLeading, 0x1048);
+    FIELD(float, draftFrontDrag, 0x1030);
+    FIELD(float, draftBodyDrag, 0x1034);
+    FIELD(float, draftRearDrag, 0x1038);
+    FIELD(float, draftFrontDownforce, 0x103C);
+    FIELD(float, draftRearDownforce, 0x1040);
+
+    // ---- Gusts: s left of one, and its force and arm in the car's axes ---------------------------------------------------
+    FIELD(float, gustLeft, 0x1074);
+    FIELD(float, gustLength, 0x1078);
+    PART(Out, gust, 0x1080);
+    FIELD(float, gustScale, 0x10CC); // [BodyAeroWIForceScale]
+    VECTOR(windForce, 0x1090); // in the car's axes
+    PART(Out, windForceOut, 0x1090);
+    VECTOR(windArm, 0x10A0);
+    PART(Out, windArmOut, 0x10A0);
+    static constexpr uint32_t kRandom = 0x3A10; // the state of the car's own random numbers
+
+    // ---- Bookkeeping -----------------------------------------------------------------------------------------------------
+    FIELD(uint8_t, substep, 0xF1C); // 0-3, the place in the histories
+    FIELD(uint32_t, stepping, 0xFE0); // the State a substep works on, while it does
+    FIELD(uint8_t, measuring, 0xF1D); // keeps the two below (double): m a rear wheel has rolled, and s
+
+    // ---- For cameras and gauges ------------------------------------------------------------------------------------------
+    VECTOR(acceleration, 0xE80); // m/s^2, and the means over four substeps of its three parts
+    static constexpr uint32_t kAccelerationMeans = 0xEC0;
+    VECTOR(accelerationShown, 0xE90); // smoothed, for cameras and gauges
+    VECTOR(positionLast, 0xEA0); // the frame before's
+    VECTOR(velocityShown, 0xEB0);
+
     uint32_t wheelsTouching() const // (the game's 82662230)
     {
         uint32_t n = 0;
@@ -576,7 +630,7 @@ struct Car : Object
 // The velocity of a point of the car, `arm` from its centre of mass (the game's 82675398)
 inline Vector PointVelocity(Car car, Vector arm) { return Cross(car.angularVelocity, arm) + car.velocity; }
 
-constexpr float kDegrees = 0.0174532924f;
-constexpr float kGravity = 9.80665016f;
-constexpr float kMphSquared = 0.199844748f; // (m/s)^2 in an mph^2
+constexpr float kDegrees = 0.017453292f;
+constexpr float kGravity = 9.80665f;
+constexpr float kMphSquared = 0.19984475f; // (m/s)^2 in an mph^2
 } // namespace physics

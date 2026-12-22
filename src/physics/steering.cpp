@@ -55,7 +55,7 @@ static void Towards(Car car, Rates rates, float target, float most, float accele
 // The slip of an axle's two tyres, by how much each carries
 static float AxleSlip(Wheel a, Wheel b)
 {
-    constexpr float kSmall = 1.00000001e-07f;
+    constexpr float kSmall = 1e-7f;
     const float loadA = a.aeroLoad + a.suspensionLoad, loadB = b.aeroLoad + b.suspensionLoad, both = loadA + loadB;
     return MulAdd(a.slipSideMean, loadA, b.slipSideMean * loadB) / Select(kSmall - both, kSmall, both);
 }
@@ -68,7 +68,7 @@ static void Turn(Car car, Rates rates, float dt)
     const float ahead = Dot(car.velocity, car.forward), speed = Length(car.velocity);
     const float frontSlip = AxleSlip(car.wheel(0), car.wheel(1)), rearSlip = AxleSlip(car.wheel(2), car.wheel(3));
     const int stick = car.steering;
-    const float pushed = float(stick) * 0.00787401572f; // / 127
+    const float pushed = StickShare(stick);
     const float steer = car.steer;
 
     // a front tyre slipping the other way than the wheels point: the car is being caught
@@ -110,7 +110,7 @@ static void Turn(Car car, Rates rates, float dt)
     const bool over = std::abs(stick) >= 124; // the stick right over
     IF (over)
     {
-        IF (!(std::fabs(steer) < SubMul(angle, most, dt)) && std::fabs(frontSlip) < 1.04999995f)
+        IF (!(std::fabs(steer) < SubMul(angle, most, dt)) && std::fabs(frontSlip) < 1.05f)
         {
             car.steerHeld = car.steerHeld + dt;
             IF (!(car.steerHeld < 0.0f))
@@ -140,7 +140,7 @@ static void Turn(Car car, Rates rates, float dt)
 }
 PHYSICS_MODEL(82668D78, None, 0x0)
 {
-    Turn(Car{ { base, ctx.r3.u32 } }, Rates{ { base, ctx.r4.u32 } }, float(ctx.f1.f64));
+    Turn(Arg<Car>(base, ctx.r3), Arg<Rates>(base, ctx.r4), float(ctx.f1.f64));
 }
 } // namespace steer_aided
 
@@ -149,7 +149,6 @@ namespace steer_wheel
 {
 PHYSICS_BRANCHES
 constexpr float kSpeed = 12.566371f; // rad/s, two turns a second: as good as at once
-constexpr uint32_t kMapping = 0x829B6730; // which of the two ways: 1 in the game's image
 
 // Straightening up, catching a slide or slow: nothing to hold back
 static bool ComingBack(Car car, float ahead)
@@ -204,7 +203,7 @@ static float Filtered(Car car, Settings settings, float ahead, float speed, floa
     const bool over = std::abs(wheel) >= 124;
     IF (over)
     {
-        IF (!(std::fabs(car.steer) < SubMul(angle, dt, kSpeed)) && std::fabs(frontSlip) < 1.04999995f)
+        IF (!(std::fabs(car.steer) < SubMul(angle, dt, kSpeed)) && std::fabs(frontSlip) < 1.05f)
         {
             car.steerHeld = car.steerHeld + dt;
             IF (!(car.steerHeld < 0.0f))
@@ -229,9 +228,9 @@ static void Turn(Car car, Rates rates, float dt)
     const StackFrame frame(car.base, 208);
     const Settings settings(car.base);
     const float ahead = Dot(car.velocity, car.forward), speed = Length(car.velocity);
-    const float turned = float(int(car.steering)) * 0.00787401572f; // / 127
+    const float turned = StickShare(car.steering);
     float target;
-    IF (lift::Load<uint8_t>(car.base, kMapping) != 0)
+    IF (Variables(car.base).wheelMapping != 0)
         target = Mapped(car, settings, ahead, speed, turned);
     else
         target = Filtered(car, settings, ahead, speed, turned, dt);
@@ -239,7 +238,7 @@ static void Turn(Car car, Rates rates, float dt)
 }
 PHYSICS_MODEL(82669268, None, 0x0)
 {
-    Turn(Car{ { base, ctx.r3.u32 } }, Rates{ { base, ctx.r4.u32 } }, float(ctx.f1.f64));
+    Turn(Arg<Car>(base, ctx.r3), Arg<Rates>(base, ctx.r4), float(ctx.f1.f64));
 }
 } // namespace steer_wheel
 
@@ -248,12 +247,12 @@ namespace steering
 PHYSICS_BRANCHES
 void Turn(Car car, Rates rates, float dt)
 {
-    const uint32_t kind = car.buttons >> 1 & 3;
-    IF (kind == 0) // a pad
+    const uint32_t kind = car.buttons >> 1 & 3; // (Buttons::SteeredBy)
+    IF (kind == SteeredBy::Pad)
         steer_aided::Turn(car, rates, dt);
-    else IF (kind == 1)
+    else IF (kind == SteeredBy::RacingWheel)
         steer_wheel::Turn(car, rates, dt);
-    else IF (kind == 2) // straight to where the control points
+    else IF (kind == SteeredBy::Position) // straight to where the control points
     {
         const float most = car.steerMost;
         float target = car.steerDirect * most;
@@ -269,7 +268,7 @@ void Turn(Car car, Rates rates, float dt)
 }
 PHYSICS_MODEL(82669840, None, 0x0)
 {
-    Turn(Car{ { base, ctx.r3.u32 } }, Rates{ { base, ctx.r4.u32 } }, float(ctx.f1.f64));
+    Turn(Arg<Car>(base, ctx.r3), Arg<Rates>(base, ctx.r4), float(ctx.f1.f64));
 }
 } // namespace steering
 } // namespace physics

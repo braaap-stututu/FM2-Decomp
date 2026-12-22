@@ -4,7 +4,7 @@
 
 namespace physics::suspension
 {
-constexpr float kMostPull = -0.490332514f; // -g / 20, per car mass
+constexpr float kMostPull = -0.4903325f; // -g / 20, per car mass
 
 PHYSICS_BRANCHES
 void Force(Car car, Out force, Out torque, Wheel wheel)
@@ -37,7 +37,7 @@ void Force(Car car, Out force, Out torque, Wheel wheel)
     wheel.springForce = spring;
     float held = MulAdd(wheel.antiRollForce, upright, spring);
     float damped = MulAdd(wheel.antiRollDamping, upright, -damper);
-    IF (wheel.bumpStopDepth > 9.99999975e-05f)
+    IF (wheel.bumpStopDepth > 0.0001f)
     {
         const float stop = wheel.bumpStopRate * wheel.bumpStopDepth;
         wheel.springForce = wheel.springForce + stop;
@@ -60,7 +60,7 @@ void Force(Car car, Out force, Out torque, Wheel wheel)
 
 PHYSICS_MODEL(82665D18, None, 0x0)
 {
-    Force(Car{ { base, ctx.r3.u32 } }, Out{ { base, ctx.r4.u32 } }, Out{ { base, ctx.r5.u32 } }, Wheel{ { base, ctx.r6.u32 } });
+    Force(Arg<Car>(base, ctx.r3), Arg<Out>(base, ctx.r4), Arg<Out>(base, ctx.r5), Arg<Wheel>(base, ctx.r6));
 }
 } // namespace physics::suspension
 

@@ -23,7 +23,7 @@ static float Torque(Engine engine, float throttle, float speed)
 }
 PHYSICS_MODEL(8265F878, Float, 0x0)
 {
-    ctx.f1.f64 = Torque(Engine{ { base, ctx.r3.u32 } }, float(ctx.f1.f64), float(ctx.f2.f64));
+    ctx.f1.f64 = Torque(Arg<Engine>(base, ctx.r3), float(ctx.f1.f64), float(ctx.f2.f64));
 }
 } // namespace engine_map
 
@@ -57,7 +57,7 @@ static float Torque(Car car)
 {
     const Engine engine = car.engine;
     const float speed = engine.speed;
-    const float throttle = float(car.throttle) * 0.00392156886f; // / 255
+    const float throttle = Share(car.throttle);
     float torque = engine_map::Torque(engine, throttle, speed);
     IF (torque > 0.0f)
     {
@@ -78,17 +78,17 @@ static float Torque(Car car)
         }
         torque = ((((charger - 1.0f) + (turbo - 1.0f)) + (nitrous - 1.0f)) + 1.0f) * torque;
         IF (engine.sputtering != 0)
-            torque = torque * 0.0500000007f;
+            torque = torque * 0.05f;
         torque = engine.torqueScale * torque;
     }
     float health = engine.health;
     IF (car.isAI != 0)
-        health = Select(0.330000013f - health, 0.330000013f, health);
+        health = Select(0.33f - health, 0.33f, health);
     return health * torque;
 }
 PHYSICS_MODEL(8265F948, Float, 0x0)
 {
-    ctx.f1.f64 = Torque(Car{ { base, ctx.r3.u32 } });
+    ctx.f1.f64 = Torque(Arg<Car>(base, ctx.r3));
 }
 } // namespace engine_torque
 
@@ -99,7 +99,7 @@ PHYSICS_BRANCHES
 static float Torque(Car car, float engineTorque)
 {
     const float slipping = SubMul(car.engine.speed, car.gearboxOut, car.currentRatio());
-    const float full = lift::Load<float>(car.base, 0x829B6700); // 31.4 rad/s, 300 rpm
+    const float full = Variables(car.base).clutchFullSlip;
     const float holds = AtLeast(std::fabs(engineTorque) + 4.0f, car.clutchLeast);
     const float lo = Lower(-full, full), hi = Higher(-full, full);
     const float inside = MulSub((slipping - lo) / (hi - lo), 2.0f, 1.0f);
@@ -108,7 +108,7 @@ static float Torque(Car car, float engineTorque)
 }
 PHYSICS_MODEL(82666A68, Float, 0x0)
 {
-    ctx.f1.f64 = Torque(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+    ctx.f1.f64 = Torque(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace clutch
 
@@ -147,14 +147,14 @@ static float Torque(Car car, Wheel wheel)
     }
     else
         wheel.braking = wheel.brakeStrength * wheel.brakeHealth * wheel.brake;
-    IF ((car.buttons & 0x80) != 0)
+    IF ((car.buttons & Buttons::HandBrake) != 0)
     {
         float scale = 1.0f;
         IF (car.isAI == 0)
             scale = car.handbrakeScale;
         wheel.braking = MulAdd(wheel.handbrakeStrength, scale, wheel.braking);
     }
-    constexpr float kPi = 3.1415927410125732f;
+    constexpr float kPi = 3.1415927f;
     const float spin = wheel.spin;
     const float inside = MulAdd((spin + kPi) / (kPi + kPi), -2.0f, 1.0f);
     const float against = Select(-kPi - spin, 1.0f, Select(spin - kPi, -1.0f, inside));
@@ -162,7 +162,7 @@ static float Torque(Car car, Wheel wheel)
 }
 PHYSICS_MODEL(826698B0, Float, 0x0)
 {
-    ctx.f1.f64 = Torque(Car{ { base, ctx.r3.u32 } }, Wheel{ { base, ctx.r4.u32 } });
+    ctx.f1.f64 = Torque(Arg<Car>(base, ctx.r3), Arg<Wheel>(base, ctx.r4));
 }
 } // namespace brakes
 
@@ -172,12 +172,12 @@ PHYSICS_BRANCHES
 // The game makes slow wheels twice as heavy to turn, to keep them steady: by how much, from the slide and the speed
 static float Steadying(Wheel wheel)
 {
-    const float bySlide = Ramp(std::fabs(wheel.slideForward), 10.0f, 2.0f, 15.0f, 1.0f);
-    return Ramp(std::fabs(wheel.groundSpeed), 20.0f, bySlide, 25.0f, 1.0f);
+    const float bySlide = Ramp(std::fabs(wheel.slideForward), 1e1f, 2.0f, 15.0f, 1.0f);
+    return Ramp(std::fabs(wheel.groundSpeed), 2e1f, bySlide, 25.0f, 1.0f);
 }
 PHYSICS_MODEL(826617E0, Float, 0x200)
 {
-    ctx.f1.f64 = Steadying(Wheel{ { base, ctx.r3.u32 } });
+    ctx.f1.f64 = Steadying(Arg<Wheel>(base, ctx.r3));
 }
 } // namespace wheel_inertia
 
@@ -194,7 +194,7 @@ static float Rate(Car car)
     {
         IF (!(car.clutchPedal > 0.0f))
             return 0.0f;
-        const uint32_t wheels = car.driven == 2 ? 4 : 2;
+        const uint32_t wheels = car.drivenWheels();
         float spin = 0.0f, slip = 0.0f;
         for (uint32_t i = 0; i < wheels; i++)
         {
@@ -210,25 +210,25 @@ static float Rate(Car car)
 
         const float lowSpeed = car.launchSpeedLow, highSpeed = car.launchSpeedHigh, between = highSpeed - lowSpeed;
         const float redline = car.engine.redline;
-        const float idleFrom = MulAdd(between, 0.200000003f, lowSpeed), idleTo = MulAdd(between, 0.00999999978f, lowSpeed);
+        const float idleFrom = MulAdd(between, 0.2f, lowSpeed), idleTo = MulAdd(between, 0.01f, lowSpeed);
         float fullFrom, fullTo;
         IF (car.noWheelspin == 0)
         {
-            fullTo = MulAdd(between, 0.300000012f, lowSpeed);
-            fullFrom = MulAdd(redline - highSpeed, 0.200000003f, highSpeed);
+            fullTo = MulAdd(between, 0.3f, lowSpeed);
+            fullFrom = MulAdd(redline - highSpeed, 0.2f, highSpeed);
         }
         else
         {
-            const float most = redline * 0.949999988f;
+            const float most = redline * 0.95f;
             fullFrom = fullTo = Clamp(car.launchSpeedHeld, Lower(highSpeed, most), Higher(highSpeed, most));
         }
         const float time = car.clutchTime;
         const float idle = Ramp(time, 0.0f, idleFrom, 1.5f, idleTo), full = Ramp(time, 0.0f, fullFrom, 1.5f, fullTo);
-        const float target = MulAdd(full - idle, float(car.throttle) * 0.00392156886f, idle);
-        IF (!(gears > target) || !(slip < 0.699999988f))
+        const float target = MulAdd(full - idle, Share(car.throttle), idle);
+        IF (!(gears > target) || !(slip < 0.7f))
         {
             const float perRedline = 1.0f / redline;
-            const float soon = MulAdd(car.engine.acceleration, 0.0399999991f, car.engine.speed) * perRedline; // in 0.04 s
+            const float soon = MulAdd(car.engine.acceleration, 0.04f, car.engine.speed) * perRedline; // in 0.04 s
             return MulSub(perRedline, target, soon) * 53.0f;
         }
         // the wheels have caught up: let it in
@@ -239,7 +239,7 @@ static float Rate(Car car)
             car.gear = best;
         }
         car.clutchTime = 0.0f;
-        car.clutchMode = 6;
+        car.clutchMode = ClutchMode::Closing;
         return -car.clutchClosing;
     }
     IF (mode == 3)
@@ -250,7 +250,7 @@ static float Rate(Car car)
 }
 PHYSICS_MODEL(82666B38, Float, 0x0)
 {
-    ctx.f1.f64 = Rate(Car{ { base, ctx.r3.u32 } });
+    ctx.f1.f64 = Rate(Arg<Car>(base, ctx.r3));
 }
 } // namespace clutch_pedal
 
@@ -288,7 +288,7 @@ static float Lock(Differential differential, float load, float apart)
     return Ramp(apart, -differential.fullLockSpeed, -most, differential.fullLockSpeed, most);
 }
 // Slow wheels are made up to four times as heavy to turn: twice by Steadying, twice by the car's speed
-static float SpeedScale(Car car) { return Ramp(Dot(car.velocity, car.velocity), 0.0f, 2.0f, 400.0f, 1.0f) * car.inertiaScale; }
+static float SpeedScale(Car car) { return Ramp(Dot(car.velocity, car.velocity), 0.0f, 2.0f, 4e2f, 1.0f) * car.inertiaScale; }
 static float WheelInertia(Wheel wheel, float scale)
 {
     return wheel_inertia::Steadying(wheel) * (wheel.tyre.inertia + wheel.inertia) * scale;
@@ -370,7 +370,7 @@ void Accelerate(Car car, Rates rates)
 }
 PHYSICS_MODEL(8266AA18, None, 0x0)
 {
-    Accelerate(Car{ { base, ctx.r3.u32 } }, Rates{ { base, ctx.r4.u32 } });
+    Accelerate(Arg<Car>(base, ctx.r3), Arg<Rates>(base, ctx.r4));
 }
 } // namespace drivetrain
 
@@ -448,7 +448,7 @@ void Accelerate(Car car, Rates rates)
 }
 PHYSICS_MODEL(8266AEB8, None, 0x0)
 {
-    Accelerate(Car{ { base, ctx.r3.u32 } }, Rates{ { base, ctx.r4.u32 } });
+    Accelerate(Arg<Car>(base, ctx.r3), Arg<Rates>(base, ctx.r4));
 }
 } // namespace drivetrain_4wd
 } // namespace physics

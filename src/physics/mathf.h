@@ -14,6 +14,9 @@ inline float MulSub(float a, float b, float c) { return float(double(a) * double
 inline float SubMul(float c, float a, float b) { return float(-(double(a) * double(b) - double(c))); }
 inline float Sqrt(float x) { return float(std::sqrt(double(x))); }
 
+inline float Share(uint8_t pedal) { return float(pedal) * 0.003921569f; } // of 255: a pedal's place, 0-1
+inline float StickShare(int stick) { return float(stick) * 0.007874016f; } // of 127: -1 to 1
+
 // the compiler's branch-free select (fsel): a unless test is negative (or not a number)
 inline float Pick(float test, float a, float b) { return test >= 0.0f ? a : b; }
 inline float Select(float test, float a, float b, Place at = Place::current(), int part = 0)

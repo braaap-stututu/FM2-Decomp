@@ -25,6 +25,9 @@ struct Object
     void put_##name(uint32_t i, type v) const { lift::Store<type>(base, at + (offset) + i * uint32_t(sizeof(type)), v); } \
     __declspec(property(get = get_##name, put = put_##name)) type name[]
 
+// an argument of the game's that points to a structure
+template <typename T> inline T Arg(uint8_t* base, const PPCRegister& r) { return T{ { base, r.u32 } }; }
+
 // a structure inside this one, and one it points to
 #define PART(Type, name, offset)                              \
     Type get_##name() const { return Type{ { base, at + (offset) } }; } \

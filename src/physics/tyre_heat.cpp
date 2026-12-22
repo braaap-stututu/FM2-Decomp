@@ -3,10 +3,10 @@
 
 namespace physics::tyre_heat
 {
-constexpr float kAmbient = 70.0f;           // F: the air and the road are always this
-constexpr float kReferenceLoad = 4.16782665f; // 0.425 g: the load a tyre's slip is measured against, per car mass
+constexpr float kAmbient = 7e1f;           // F: the air and the road are always this
+constexpr float kReferenceLoad = 4.1678267f; // 0.425 g: the load a tyre's slip is measured against, per car mass
 
-static float Kelvin(float fahrenheit) { return MulAdd(fahrenheit, 0.555555522f, 255.372223f); }
+static float Kelvin(float fahrenheit) { return MulAdd(fahrenheit, 0.5555555f, 255.37222f); }
 
 // How far a slip is along this tyre's curve, whose width depends on the load
 static float SlipWidth(TyreData tyre, float load)
@@ -24,7 +24,7 @@ void Update(Car car, Wheel wheel, float dt)
     float heating = 1.0f;
     IF (bool(ground))
         heating = car.surfaces[ground.surface].heating;
-    const float simulated = car.tyreSimulation == 0 ? 0.0f : 1.0f;
+    const float simulated = car.tyreSimulation == Realism::Off ? 0.0f : 1.0f;
 
     // the angle between the tyre and the road, with what the slip angle adds
     const float lean = Dot(wheel.axle, wheel.groundNormal);
@@ -38,7 +38,7 @@ void Update(Car car, Wheel wheel, float dt)
     const float tilt = SubMul(SubMul(lean, gained, side), settings.CamberOffsetHackForTempCalcs * kDegrees, side);
 
     const float left = wheel.treadLeft, middle = wheel.treadMiddle, right = wheel.treadRight, core = wheel.core;
-    const float temperature = MulAdd((right + middle) + left, 0.333332986f, core);
+    const float temperature = MulAdd((right + middle) + left, 0.333333f, core);
     const float load = wheel.suspensionLoad + wheel.aeroLoad;
     const float slip = SlipWidth(tyre, load) / SlipWidth(tyre, car.mass * kReferenceLoad) * wheel.slipMean;
     const float speed = Length(PointVelocity(car, wheel.hub - car.position));
@@ -129,7 +129,7 @@ void Update(Car car, Wheel wheel, float dt)
 
 PHYSICS_MODEL(826635B8, None, 0x0)
 {
-    const Car car{ { base, ctx.r3.u32 } };
+    const auto car = Arg<Car>(base, ctx.r3);
     Update(car, car.wheel(ctx.r4.u32), float(ctx.f1.f64));
 }
 } // namespace physics::tyre_heat

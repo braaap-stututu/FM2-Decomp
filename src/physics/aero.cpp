@@ -94,7 +94,7 @@ void Force(Car car, Out forceOut, Out torqueOut)
 }
 PHYSICS_MODEL(8265EDB8, None, 0x0)
 {
-    Force(Car{ { base, ctx.r3.u32 } }, Out{ { base, ctx.r4.u32 } }, Out{ { base, ctx.r5.u32 } });
+    Force(Arg<Car>(base, ctx.r3), Arg<Out>(base, ctx.r4), Arg<Out>(base, ctx.r5));
 }
 } // namespace aero
 } // namespace physics

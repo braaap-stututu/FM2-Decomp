@@ -271,4 +271,15 @@ struct Settings : Object
         return driven < 3 ? lift::Load<float>(base, at + kAt[driven] + (ai ? 0xC : 0)) : 1.0f;
     }
 };
+
+// Numbers the game keeps as variables of its own, with no name in its files
+struct Variables : Object
+{
+    explicit Variables(uint8_t* b) : Object{ b, 0x829B6700 } {}
+    FIELD(float, clutchFullSlip, 0x0);   // 31.4 rad/s (300 rpm): a clutch slipping this fast passes all it can hold
+    FIELD(float, clutchTakesHold, 0x4);  // 31.4 rad/s: slipping less than this, it stops slipping
+    FIELD(float, slipLatelyUp, 0x28);    // 3 1/s: how fast Wheel::slipLately follows
+    FIELD(float, slipLatelyDown, 0x2C);  // 4 1/s
+    FIELD(uint8_t, wheelMapping, 0x30);  // 1: a racing wheel steers by WheelMapping, 0: by SteeringWheelFilter
+};
 } // namespace physics

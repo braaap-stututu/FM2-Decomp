@@ -102,7 +102,7 @@ bool Within(Contact ground, Vector point, float radius)
 }
 PHYSICS_MODEL(82575FC0, Int, 0x0)
 {
-    ctx.r3.u64 = Within(Contact{ { base, ctx.r3.u32 } }, { lift::VGet(ctx.v1) }, float(ctx.f1.f64));
+    ctx.r3.u64 = Within(Arg<Contact>(base, ctx.r3), { lift::VGet(ctx.v1) }, float(ctx.f1.f64));
 }
 } // namespace triangle
 
@@ -113,21 +113,21 @@ PHYSICS_BRANCHES
 static Vector Unpack(uint32_t bits, float unused)
 {
     const auto part = [](uint32_t top, int shift) { return float(int32_t(top) >> shift); };
-    return Point(part(bits << 21, 21) * 0.0009775171056389809f, part(bits, 22) * 0.001956947147846222f,
-                 part(bits << 10, 21) * 0.0009775171056389809f, unused);
+    return Point(part(bits << 21, 21) * 0.0009775171f, part(bits, 22) * 0.0019569471f,
+                 part(bits << 10, 21) * 0.0009775171f, unused);
 }
 static Vector At(Contact ground, Vector point)
 {
     const StackFrame frame(ground.base, 160);
     const Vector normal = ground.normal;
-    IF (std::fabs(normal[1]) < 0.00100000005f)
+    IF (std::fabs(normal[1]) < 0.001f)
         return normal; // it stands upright
     const Corner a = ground.corner(0), b = ground.corner(1), c = ground.corner(2);
     const Vector p = MulAdd(normal, -Dot(point - a.position, normal), point); // in its plane
     // the shares of the corners by the areas opposite them, seen from above
     const float ax = a.x, az = a.z, bx = b.x, bz = b.z, cx = c.x, cz = c.z, px = p[0], pz = p[2];
     const float area = MulAdd(cz, bx, SubMul(MulAdd(cx - bx, az, bz * ax), bz, cx) - cz * ax);
-    IF (std::fabs(area) < 9.99999975e-05f)
+    IF (std::fabs(area) < 0.0001f)
         return normal;
     const float whole = 1.0f / area;
     const float ofB = whole * SubMul(MulAdd(cz, px, SubMul(MulSub(az, cx, cz * ax), az, px)) + pz * ax, pz, cx);
@@ -140,7 +140,7 @@ static Vector At(Contact ground, Vector point)
 }
 PHYSICS_MODEL(82575A60, None, 0x0)
 {
-    const Contact ground{ { base, ctx.r4.u32 } };
+    const auto ground = Arg<Contact>(base, ctx.r4);
     lift::StoreV(base, ctx.r3.u32, At(ground, { lift::VGet(ctx.v1) }).v);
 }
 } // namespace smooth_normal
@@ -165,7 +165,7 @@ static void Copy(Contact to, Contact from)
 }
 PHYSICS_MODEL(82574CE0, None, 0x0)
 {
-    Copy(Contact{ { base, ctx.r3.u32 } }, Contact{ { base, ctx.r4.u32 } });
+    Copy(Arg<Contact>(base, ctx.r3), Arg<Contact>(base, ctx.r4));
 }
 } // namespace contact_copy
 void triangle::Copy(Contact to, Contact from) { contact_copy::Copy(to, from); }
@@ -187,7 +187,7 @@ static float Pattern(SurfaceTable table, float x, float z)
     }
     return SmoothCurve::Between(across[0], across[1], across[2], across[3], z - low);
 }
-bool Any(Surface surface) { return surface.bumpHeight > 9.99999975e-05f && surface.bumpsPerMetre > 9.99999975e-05f; }
+bool Any(Surface surface) { return surface.bumpHeight > 0.0001f && surface.bumpsPerMetre > 0.0001f; }
 float Height(SurfaceTable table, Surface surface, Vector point)
 {
     IF (!Any(surface))
@@ -197,7 +197,7 @@ float Height(SurfaceTable table, Surface surface, Vector point)
 }
 PHYSICS_MODEL(82672898, Float, 0x0)
 {
-    ctx.f1.f64 = Height(SurfaceTable{ { base, ctx.r3.u32 } }, Surface{ { base, ctx.r4.u32 } }, { lift::VGet(ctx.v1) });
+    ctx.f1.f64 = Height(Arg<SurfaceTable>(base, ctx.r3), Arg<Surface>(base, ctx.r4), { lift::VGet(ctx.v1) });
 }
 } // namespace surface_bumps
 } // namespace physics

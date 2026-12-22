@@ -1,25 +1,91 @@
 # FM2's handling model, readable
 
-The game's physics functions rewritten as ordinary C++ with named fields, from the asm and the lifted code. Each runs
-under the same check as the lifted functions (`src/decomp/lift.h`): in the check build every call is compared with the
-game's own code, bit for bit, so what's here is known to be what the game does on the calls that happened.
+This is how a car drives in Forza Motorsport 2, written out as ordinary C++ with named parts. It isn't a remake or a
+guess: every function here is compared with the game's own code, bit for bit, while the game runs.
 
-- `guest.h`: fields of the game's structures (big-endian guest memory) as plain-looking members.
-- `mathf.h`: the PowerPC float operations that matter for exact results, and the game's small table and ramp helpers.
-- `rotation.h`: 3x3 matrices as values (`Axes`), rotations, inertia in world axes. `ground.h`: triangles, surfaces, bumps.
-- `car.h`: the structures: `Car`, `Wheel`, `TyreData`; the game's own names stand in brackets. `settings.h`: the physics
-  settings, under the names the game loads them by.
-- `step.cpp`: a frame of one car, the place to start reading; `forces.cpp`: everything that pushes on it.
-- one `.cpp` per part of the model, each function registered with `PHYSICS_MODEL`.
+- Want to know **what it means for driving**? Read [docs/handling-guide.md](../../docs/handling-guide.md) instead.
+- Want the **model on one page**? See the top of [docs/physics-model.md](../../docs/physics-model.md).
 
-`IF (condition)` is an `if` whose two sides the check counts, so a function's row in `check_*.tsv` says which branches
-were ever compared. Build and run: `-DFM2_PHYSICS_MODEL=ON -DFM2_STORE_LOG=ON -DFM2_LIFTED=OFF` (build/deck-tu-model),
-then `FM2_CHECK_EXE=build/deck-tu-model/fm2.exe tools/decomp/deck/routes.sh check _m <route>`.
-`tools/decomp/ranges.py <fm2.log>...` lists the sides of conditions, clamps and ramps that no checked call took: agreement
-says nothing about those. `FM2_LIFT_FUZZ=<n>` also compares n altered states a check, and `FM2_LIFT_FUZZ_FROM` gives states
-to start those from that no route has, such as a racing wheel (both explained in `src/decomp/lift.cpp`).
+## Where to start
 
-To play on it: the same with `-DFM2_STORE_LOG=OFF` and no check variables (build/deck-tu-readable). Races there are as fast as,
-and no different from, the game's own.
+Read `step.cpp` from the bottom up. `frame::Step` is one frame of one car, and it calls everything else in order:
 
-Units: metres, seconds, mass in 100 kg, force in 100 N, temperatures in Fahrenheit, pressures in psi.
+1. **Once a frame** (`gearbox.cpp`, `before_frame`): the driver's controls, fuel, the gears, the tyres' heat and grip.
+2. **Then 239 times a second**, so four times a frame at 60 fps:
+
+   | Step | What happens | File |
+   |---|---|---|
+   | `before_substep` | rev limiter, misfires, nitrous, rollover help | `controls.cpp` |
+   | | ABS, traction and stability control | `assists.cpp` |
+   | `forces` | gravity, holding a parked car, and everything below added up | `forces.cpp` |
+   | | drag, downforce, wings | `aero.cpp` |
+   | | springs, dampers, bump stops | `suspension.cpp` |
+   | | the tyres | `tyre_force.cpp` |
+   | `steering` | the front wheels' angle | `steering.cpp` |
+   | `drivetrain` | engine, clutch, differentials, brakes, wheel spin | `drivetrain.cpp` |
+   | `integrate` | the car moves; what follows from that | `state.cpp` |
+   | `contact` | each wheel finds the ground again | `contact.cpp`, `ground.cpp` |
+   | `slow` | turbo, gusts, juddering tyres, brake heat | `step.cpp`, `chance.cpp` |
+
+3. **Once for all cars**, before they are stepped: the slipstream (`drafting.cpp`).
+
+## How to read a function
+
+```cpp
+IF (engine.speed > car.limiterSpeed)      // IF is an ordinary if. The check notes which sides ran
+{
+    engine.cutTime = 0.0f;                // reads and writes the game's own memory, like any member
+    engine.limiting = 1;
+}
+```
+
+| You see | It means |
+|---|---|
+| `car.steerMost` | a field of the game's own structure. `car.h` lists them by topic, with the unit and, in `[brackets]`, the game's own name |
+| `settings.TractionControlSpeed` | a setting from the game's files, under its official name (`settings.h`) |
+| `Ramp(x, x0, y0, x1, y1)` | a straight line from (x0, y0) to (x1, y1), flat outside it. The game uses this everywhere |
+| `Clamp`, `AtMost`, `AtLeast` | hold a value within limits |
+| `Lower(a, b)`, `Higher(a, b)` | the smaller and larger of two limits. The game sorts its limits before using them |
+| `Select(test, a, b)` | `a` if `test` is 0 or more, else `b` |
+| `MulAdd(a, b, c)` | `a * b + c`, rounded once. `MulSub` is `a * b - c`, `SubMul(c, a, b)` is `c - a * b` |
+| `!(a < b)` instead of `a >= b` | deliberate: the two differ when a number is invalid, and the game does it this way |
+| `perMass`, `perRadius` | 1 / mass, 1 / radius |
+| `...Mean` | the average of the last four substeps |
+| `...Share` | a fraction, mostly 0 to 1. A slip share of 1 is where the tyre grips best |
+| `StackFrame frame(...)` | bookkeeping for the check. Skip it |
+| `CallGame(sub_82572AF8, ...)` | one of the few places that still use the game's own function |
+| `PHYSICS_MODEL(82662E48, ...)` | ties the function above it to the game's function at that address. Skip it |
+
+**Units:** metres, seconds and radians. **Mass is in 100 kg, force in 100 N** and torque in 100 Nm, so they work together
+without factors. Temperatures are in °F, pressures in psi.
+
+**Axes:** right, up, forward. Wheels 0 and 1 are in front, 2 and 3 behind.
+
+**Odd-looking sums** are often there on purpose. `(a + b) + c` and `a + (b + c)` can round differently, and these follow
+the game to the last bit. Don't simplify them without checking.
+
+## The files
+
+| | |
+|---|---|
+| `car.h` | the car, its wheels, engine and tyres: the best overview of what the model knows |
+| `settings.h` | every physics setting |
+| `mathf.h`, `rotation.h` | the arithmetic, tables, vectors and rotations |
+| `tyre_table.h`, `tyre_tables.cpp`, `tyre_heat.cpp` | grip curves; temperature, pressure and wear |
+| `geometry.cpp` | where each wheel is and how it leans |
+| `guest.h`, `guest.cpp` | how fields reach the game's memory, and the check's bookkeeping |
+
+## Changing and checking it
+
+- **Playing on it:** `-DFM2_PHYSICS_MODEL=ON -DFM2_LIFTED=OFF -DFM2_STORE_LOG=OFF` (build/deck-tu-readable). Races there
+  are as fast as, and no different from, the game's own.
+- **Checking it:** the same with `-DFM2_STORE_LOG=ON` (build/deck-tu-model), then
+  `FM2_CHECK_EXE=build/deck-tu-model/fm2.exe tools/decomp/deck/routes.sh check _m <route>`. `check_*.tsv` has a row a
+  function: calls compared, calls that differed, and which branches ran.
+- `tools/decomp/ranges.py <fm2.log>...` lists the sides of conditions, clamps and ramps that no compared call took.
+  Agreement says nothing about those.
+- `FM2_LIFT_FUZZ=<n>` also compares n altered states a check, and `FM2_LIFT_FUZZ_FROM` starts those from states no route
+  has, such as a racing wheel (both explained in `src/decomp/lift.cpp`).
+- **Renamed something or changed a comment?** Compare the compiled code before and after: if it is the same, nothing changed.
+
+**Not here:** collisions, loading and set-up.

@@ -18,7 +18,7 @@ struct TyreCurveSource : Object
 
 namespace tyre_table
 {
-constexpr float kKgf = 0.0980665013f; // kgf in 100 N
+constexpr float kKgf = 0.0980665f; // kgf in 100 N
 
 PHYSICS_BRANCHES
 static void Build(TyreTable table, TyreCurveSource source, float grip, float slipScale)
@@ -69,7 +69,7 @@ static void Build(TyreTable table, TyreCurveSource source, float grip, float sli
 }
 PHYSICS_MODEL(8266E318, None, 0x4000)
 {
-    Build(TyreTable{ { base, ctx.r3.u32 } }, TyreCurveSource{ { base, ctx.r4.u32 } }, float(ctx.f1.f64), float(ctx.f2.f64));
+    Build(Arg<TyreTable>(base, ctx.r3), Arg<TyreCurveSource>(base, ctx.r4), float(ctx.f1.f64), float(ctx.f2.f64));
 }
 } // namespace tyre_table
 
@@ -78,7 +78,7 @@ namespace curve
 PHYSICS_BRANCHES
 PHYSICS_MODEL(82675708, Float, 0x0)
 {
-    ctx.f1.f64 = Curve{ { base, ctx.r3.u32 } }(float(ctx.f1.f64));
+    ctx.f1.f64 = Arg<Curve>(base, ctx.r3)(float(ctx.f1.f64));
 }
 } // namespace curve
 } // namespace physics
