@@ -19,4 +19,7 @@ then `FM2_CHECK_EXE=build/deck-tu-model/fm2.exe tools/decomp/deck/routes.sh chec
 says nothing about those. `FM2_LIFT_FUZZ=<n>` also compares n altered states a check, and `FM2_LIFT_FUZZ_FROM` gives states
 to start those from that no route has, such as a racing wheel (both explained in `src/decomp/lift.cpp`).
 
+To play on it: the same with `-DFM2_STORE_LOG=OFF` and no check variables (build/deck-tu-readable). Races there are as fast as,
+and no different from, the game's own.
+
 Units: metres, seconds, mass in 100 kg, force in 100 N, temperatures in Fahrenheit, pressures in psi.

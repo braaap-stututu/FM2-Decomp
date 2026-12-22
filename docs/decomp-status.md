@@ -11,6 +11,11 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   build/deck-tu-kept is built from it): 4,294 kept, physics 714 of 1,380, **substep 205/235**. Gated at 15 W:
   racestart 14 s, tourshot/racefreeze/raceshot ok, racefps 8,618, ab 115.4 (plain) against 115.6 (kept) fps, handling
   59.36 m/s over 4 races (59.19-59.47). Round 110 is the fallback (`out/lift-kept110`), but it holds the wrong 82239C08.
+- **The game races on the readable model (22 Dec 14:20):** `build/deck-tu-readable` (`FM2_PHYSICS_MODEL=ON`, `FM2_LIFTED=OFF`,
+  `FM2_STORE_LOG=OFF`; `~/fm2-round-state/readablebuild.sh`) has src/physics/ in place of the game's functions, no checking:
+  handling 59.51 m/s over 4 races (59.41-59.60), about 12,200 frames in 120 s, as round 112's kept build. In the check build
+  (stores logged, slow) 8 interleaved races each gave 59.092 (model) and 59.022 (`FM2_DECOMP_OFF=1`), p 0.36: that build's own
+  level is about 0.4 lower for both, so judge handling there only against its own off arm (`~/fm2-round-state/handrep-22dec/`).
 - **Handling, replicated (21 Dec; `~/fm2-round-state/handrep-21dec/`, `run.sh`, `stats.py`):** 8 interleaved races per
   arm, field mean speed over race clock 34-76 s, exact permutation tests:
 
