@@ -4,7 +4,6 @@
 #include "physics/forces.h"
 
 PPC_FUNC(sub_82667AF0);
-PPC_FUNC(sub_82660200); // the gear for the car's speed
 PPC_FUNC(sub_82572AF8); // solves a 4x4
 
 namespace physics
@@ -46,9 +45,9 @@ static float Torque(Car car)
     float torque = engine_map::Torque(engine, throttle, speed);
     IF (torque > 0.0f)
     {
-        float extra = 1.0f, turbo = 1.0f, charger = 1.0f;
-        IF (engine.extraOn != 0)
-            extra = MulAdd(AtMost(engine.extraLeft / car.extraFull, 1.0f), car.extraFactor - 1.0f, 1.0f);
+        float nitrous = 1.0f, turbo = 1.0f, charger = 1.0f;
+        IF (engine.nitrousOn != 0)
+            nitrous = MulAdd(AtMost(engine.nitrousTime / car.nitrousRamp, 1.0f), car.nitrousFactor - 1.0f, 1.0f);
         IF (car.turbo != 0)
         {
             turbo = Ramp(engine.turboBoost, car.turboLow, car.turboFactorLow, car.turboHigh, car.turboFactorHigh);
@@ -61,8 +60,8 @@ static float Torque(Car car)
             IF (charger > 1.0f)
                 charger = AtSpeed(charger, engine.speed, car.chargerSpeedLow, car.chargerShareLow, car.chargerSpeedHigh, car.chargerShareHigh);
         }
-        torque = ((((charger - 1.0f) + (turbo - 1.0f)) + (extra - 1.0f)) + 1.0f) * torque;
-        IF (engine.cut != 0)
+        torque = ((((charger - 1.0f) + (turbo - 1.0f)) + (nitrous - 1.0f)) + 1.0f) * torque;
+        IF (engine.sputtering != 0)
             torque = torque * 0.0500000007f;
         torque = engine.torqueScale * torque;
     }
@@ -210,9 +209,9 @@ static float Rate(Car car)
         // the wheels have caught up: let it in
         IF (car.automatic == 1)
         {
-            CallGame(sub_82660200, car.base, car.at);
-            car.gearWanted = t_context->r3.s32;
-            car.gear = t_context->r3.s32;
+            const uint32_t best = gearbox::GearFor(car);
+            car.gearWanted = best;
+            car.gear = best;
         }
         car.clutchTime = 0.0f;
         car.clutchMode = 6;

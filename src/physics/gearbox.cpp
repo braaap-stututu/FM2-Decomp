@@ -1,0 +1,503 @@
+// Once a frame, before the substeps (the game's 82669FB0): what the driver asks for, fuel, the gears and the clutch, and
+// the tyres' grip and heat.
+#include "physics/forces.h"
+#include "physics/random.h"
+
+#include "ppc_recomp_shared.h"
+
+PPC_FUNC(sub_82666FE0); // tells the world of a gear change
+PPC_FUNC(sub_82574270); // holds a vector to a length
+
+namespace physics
+{
+static float Share(uint8_t pedal) { return float(pedal) * 0.00392156886f; } // / 255
+
+// ---- the gears and the clutch -----------------------------------------------------------------------------------
+namespace gearbox
+{
+PHYSICS_BRANCHES
+// The lowest gear with the car's speed under 0.9 of what it reaches at the engine speed it changes up at
+uint32_t GearFor(Car car)
+{
+    if (car.gear == 0)
+        return 0;
+    const float ahead = Dot(car.velocity, car.forward);
+    for (uint32_t g = 1; g < car.gears; g++)
+        if (ahead < car.gearSpeedUp(g) * car.driveWheel(0).radius / (car.axleRatio * car.gearRatio(g)) * 0.899999976f)
+            return g;
+    return car.gears - 1;
+}
+
+static void Tell(Car car, uint32_t wanted, uint32_t gear, uint32_t mode)
+{
+    t_context->r4.u64 = wanted;
+    t_context->r5.u64 = gear;
+    t_context->r6.u64 = mode;
+    CallGame(sub_82666FE0, car.base, car.at);
+}
+static void MatchSpeeds(Car car)
+{
+    car.shiftTime = 0.0f;
+    car.clutchTime = 0.0f;
+    car.revving = 1;
+    car.blip = 0.0f;
+    car.clutchMode = 5;
+}
+
+static void Update(Car car, float dt)
+{
+    const StackFrame frame(car.base, 224);
+    const Engine engine = car.engine;
+    const float speedSquared = Dot(car.velocity, car.velocity), turningSquared = Dot(car.angularVelocity, car.angularVelocity);
+    IF (car.clutchMode == 8)
+    {
+        // on the grid: first gear, clutch down, hand brake on
+        car.handbrakeScale = 1.0f;
+        car.gearWanted = 1;
+        car.gear = 1;
+        car.buttons = car.buttons | 0x80;
+        car.declutched = 1;
+        car.clutchPedal = 1.0f;
+        return;
+    }
+    IF ((car.buttons & 0x20) != 0)
+    {
+        IF (uint32_t(car.gearWanted) < car.gears - 1)
+        {
+            car.clutchMode = 3;
+            car.gearWanted = car.gearWanted + 1;
+            Tell(car, car.gearWanted, car.gear, 3);
+        }
+        car.buttons = car.buttons & 0xDF;
+    }
+    IF ((car.buttons & 0x10) != 0)
+    {
+        IF (car.gearWanted != 0)
+        {
+            car.clutchMode = 3;
+            car.gearWanted = car.gearWanted - 1;
+            IF (speedSquared < 9.0f && car.gearWanted > 1)
+                car.gearWanted = 1; // almost stopped: straight to first
+            Tell(car, car.gearWanted, car.gear, 3);
+            car.revving = 1;
+        }
+        car.buttons = car.buttons & 0xEF;
+    }
+
+    const float idle = car.idleSpeed;
+    IF (!(engine.speed > idle))
+    {
+        // it never stalls
+        car.clutchPedal = 1.0f;
+        car.clutchMode = 0;
+        engine.speed = idle;
+        car.declutched = 1;
+    }
+    const uint8_t buttons = car.buttons;
+    const bool handbrake = (buttons & 0x80) != 0;
+    IF (handbrake && (!(engine.speed > idle) || car.clutchMode == 0 || car.clutchMode == 1))
+    {
+        car.clutchPedal = 1.0f;
+        car.declutched = 1;
+        car.clutchMode = 7;
+    }
+
+    // stopped with no pedal pressed, the car brakes by itself
+    IF (car.light != 0 || speedSquared >= 1.0f || turningSquared >= 0.25f || car.askedThrottle != 0 || (car.askedButtons & 8) != 0
+        || car.throttle != 0 || (buttons & 8) != 0 || handbrake)
+        car.stillTime = 0.0f;
+    else
+    {
+        car.stillTime = car.stillTime + dt;
+        IF (car.stillTime > 1.0f
+            || (speedSquared < 0.0900000036f && turningSquared < 0.0400000028f && car.wheel(0).spin < 1.0f && car.wheel(1).spin < 1.0f
+                && car.wheel(2).spin < 1.0f && car.wheel(3).spin < 1.0f))
+            car.brakePedal = 255;
+    }
+
+    const bool automatic = car.automatic == 1;
+    switch (uint32_t(car.clutchMode))
+    {
+    case 0: // idling
+    {
+        IF (automatic)
+        {
+            car.gear = car.gearWanted;
+            car.gearWanted = GearFor(car);
+        }
+        const uint32_t gear = car.gearWanted;
+        car.gear = gear;
+        const uint32_t wheels = car.driven == 2 ? 4 : 2;
+        float spin = 0.0f;
+        for (uint32_t i = 0; i < wheels; i++)
+            spin = car.driveWheel(i).spin + spin;
+        const float wheelSpeed = spin * (1.0f / float(wheels));
+        IF (car.gearRatio(automatic && gear > 1 ? 1 : gear) * car.axleRatio * wheelSpeed > idle)
+        {
+            MatchSpeeds(car); // rolling fast enough to drive in gear
+            break;
+        }
+        const float high = car.launchSpeedHigh, low = MulAdd(high - car.launchSpeedLow, 0.200000003f, car.launchSpeedLow);
+        const float throttle = Share(car.throttle);
+        IF (throttle > 0.100000001f && engine.speed > MulAdd(high - low, throttle, low) && Share(car.brakePedal) < 0.100000001f)
+        {
+            car.clutchTime = 0.0f;
+            car.clutchMode = 1;
+        }
+        break;
+    }
+    case 1: // launching
+        IF (!(car.clutchPedal > 0.0f))
+        {
+            car.clutchPedal = 0.0f;
+            car.clutchMode = 2;
+        }
+        else IF (Share(car.brakePedal) > 0.100000001f || handbrake)
+        {
+            car.clutchMode = 0;
+            car.declutched = 1;
+            car.clutchPedal = 1.0f;
+        }
+        break;
+    case 3: // the clutch opening
+    {
+        const float pedal = car.clutchPedal;
+        car.declutched = 1;
+        car.throttle = 0;
+        IF (!(pedal < 1.0f))
+        {
+            car.shiftTime = 0.0f;
+            car.clutchMode = 4;
+            car.clutchPedal = 1.0f;
+        }
+        break;
+    }
+    case 4: // between gears
+        car.throttle = 0;
+        car.shiftTime = car.shiftTime + dt;
+        IF (!(car.shiftTime < car.shiftLength * car.shiftScale))
+        {
+            car.shiftTime = 0.0f;
+            car.blip = 0.0f;
+            car.gear = car.gearWanted;
+            car.clutchMode = 5;
+        }
+        break;
+    case 5: // the engine matching the new gear's speed (controls.cpp)
+        car.shiftTime = car.shiftTime + dt;
+        IF (!(car.shiftTime < 0.0500000007f) && car.revving == 0)
+        {
+            car.clutchMode = 6;
+            Tell(car, car.gear, car.gear, 6);
+        }
+        break;
+    case 6: // the clutch closing
+        IF (!(car.clutchPedal > 0.0f))
+        {
+            car.clutchPedal = 0.0f;
+            car.clutchMode = 2;
+        }
+        break;
+    case 7: // the hand brake on
+        car.gear = car.gearWanted;
+        IF (!handbrake)
+        {
+            IF (automatic)
+            {
+                const uint32_t best = GearFor(car);
+                car.gearWanted = best;
+                car.gear = best;
+            }
+            IF (uint32_t(car.gear) > 1)
+                MatchSpeeds(car);
+            else
+                car.clutchMode = 1;
+            car.clutchTime = 0.0f;
+        }
+        break;
+    case 9:
+        car.declutched = 1;
+        car.clutchPedal = 1.0f;
+        break;
+    default: // 2: driving
+        break;
+    }
+}
+PHYSICS_MODEL(82667050, None, 0x0)
+{
+    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+}
+} // namespace gearbox
+
+// ---- what the driver asks for -----------------------------------------------------------------------------------
+namespace driver
+{
+PHYSICS_BRANCHES
+static float Approach(float from, float to, float step) // (82574330)
+{
+    if (to - from > step)
+        return from + step;
+    if (to - from < -step)
+        return from - step;
+    return to;
+}
+static uint8_t Byte(float v) { return uint8_t(int64_t(Clamp(v, 0.0f, 255.0f) + 0.5f)); }
+
+// The automatic gearbox's choices: gears up and down, and forwards or back by holding the brake at a standstill
+static void Choose(Car car, float dt)
+{
+    const Settings settings(car.base);
+    const float ahead = Dot(car.velocity, car.forward);
+    car.buttons = car.buttons & 0xCF; // (the driver's own gear changes don't count)
+    const float throttle = Share(car.throttle);
+    const uint8_t braking = car.brakePedal;
+    const bool reverse = (car.buttons & 8) != 0;
+    const bool turning = std::fabs(ahead) < 1.0f && Share(braking) > 0.5f && throttle == 0.0f;
+    IF (car.gear == 0)
+    {
+        IF (throttle > 0.0f && !reverse)
+        {
+            car.clutchPedal = 1.0f;
+            car.gearWanted = 1;
+            car.clutchMode = 0;
+            car.declutched = 1;
+            car.reverseTime = 0.0f;
+        }
+        else IF (reverse)
+        {
+            IF (car.assistPreset == 0)
+                car.throttle = 255;
+            car.reversing = 0;
+            car.reverseTime = 0.0f;
+        }
+        else IF (car.reversing != 0)
+        {
+            IF (!turning)
+            {
+                car.reverseTime = 0.0f;
+                return;
+            }
+            car.reverseTime = car.reverseTime + dt;
+            IF (car.reverseTime > settings.value(0x38))
+            {
+                car.reversing = 0;
+                car.reverseTime = 0.0f;
+            }
+        }
+        else
+        {
+            car.throttle = braking; // in reverse the brake pedal drives
+            car.brakePedal = 0;
+            IF (braking == 0 && std::fabs(ahead) > 1.0f)
+                car.reversing = 1;
+            car.reverseTime = 0.0f;
+        }
+        return;
+    }
+
+    IF (car.clutchMode == 0)
+    {
+        car.gearWanted = 1;
+        car.gear = 1;
+    }
+    IF (reverse || turning)
+    {
+        car.reverseTime = car.reverseTime + dt;
+        IF (reverse || car.reverseTime > settings.value(0x38))
+        {
+            car.clutchPedal = 1.0f;
+            car.declutched = 1;
+            car.gearWanted = 0;
+            car.clutchMode = 0;
+            car.reversing = 0;
+            car.reverseTime = 0.0f;
+        }
+    }
+    else
+        car.reverseTime = 0.0f;
+
+    IF (car.clutchMode != 2 || car.declutched != 0 || car.shifting != 0)
+        return;
+    const uint32_t gear = car.gear;
+    const float speed = car.engine.speed;
+    IF (speed < car.gearSpeedDown(gear))
+    {
+        IF (gear > 1)
+            car.buttons = car.buttons | 0x10;
+    }
+    else IF (speed > car.gearSpeedUp(gear) && gear < car.gears - 1)
+    {
+        // not while the wheels spin
+        const uint32_t wheels = car.driven == 2 ? 4 : 2;
+        bool spinning = false;
+        for (uint32_t i = 0; i < wheels; i++)
+            spinning = spinning || car.driveWheel(i).slipForwardMean > 1.10000002f;
+        IF (!spinning)
+            car.buttons = car.buttons | 0x20;
+    }
+}
+static void Ask(Car car, float dt)
+{
+    const Settings settings(car.base);
+    car.pedals = car.askedPedals;
+    car.steerWord = car.askedSteer;
+    IF (car.automatic == 1 && car.clutchMode != 8)
+        Choose(car, dt);
+    IF (car.assistPreset == 0)
+    {
+        car.throttleSmooth = Approach(car.throttleSmooth, float(car.throttle), settings.value(0x2D8) * dt * 255.0f);
+        car.throttle = Byte(car.throttleSmooth);
+        car.brakeSmooth = Approach(car.brakeSmooth, float(car.brakePedal), settings.value(0x2DC) * dt * 255.0f);
+        car.brakePedal = Byte(car.brakeSmooth);
+        car.handbrakeScale = Approach(car.handbrakeScale, float(car.buttons >> 7), settings.value(0x2E0) * dt);
+    }
+    car.throttlePedal = Share(car.throttle);
+}
+PHYSICS_MODEL(826602A0, None, 0x0)
+{
+    Ask(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+}
+} // namespace driver
+
+// ---- fuel -------------------------------------------------------------------------------------------------------
+namespace fuel
+{
+PHYSICS_BRANCHES
+// Fuel goes by the fastest wheel's speed (at least 10 m/s) and the throttle. Out of it, the engine sputters: with
+// simulation 2 it dies after 30 s
+static void Burn(Car car, float dt)
+{
+    const Settings settings(car.base);
+    const Engine engine = car.engine;
+    const uint32_t kind = car.tyreSimulation;
+    const float counts = kind == 0 ? 0.0f : 1.0f;
+    float fastest = 10.0f;
+    for (uint32_t i = 0; i < 4; i++)
+        fastest = AtLeast(fastest, std::fabs(car.wheel(i).radius * car.wheel(i).spin));
+    const float rolling = fastest * 0.0250000004f * settings.value(0xDC);
+    const float burnt = MulAdd(car.fuelFull - car.fuelIdle, Share(car.throttle), car.fuelIdle) * rolling * counts;
+    const float least = car.assistPreset != 0 ? 0.00100000005f : 0.0f; // (the AI never runs out)
+    const float left = AtLeast(SubMul(engine.fuel, burnt, dt), least);
+    engine.fuel = left;
+    IF (left != 0.0f)
+    {
+        engine.emptyTime = 0.0f;
+        engine.emptyNext = 0.0f;
+        engine.sputtering = 0;
+        return;
+    }
+    IF (!(engine.emptyTime < 30.0f) && kind == 2)
+    {
+        car.throttle = 0;
+        engine.sputtering = 0;
+        return;
+    }
+    engine.emptyTime = engine.emptyTime + dt;
+    IF (!(engine.emptyTime < engine.emptyNext))
+    {
+        const bool starts = engine.sputtering == 0;
+        engine.sputtering = starts;
+        engine.emptyNext = RandomBetween(car, 0.100000001f, starts ? 1.5f : 0.800000012f) + engine.emptyTime;
+    }
+}
+PHYSICS_MODEL(8265D5D8, None, 0x0)
+{
+    Burn(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+}
+} // namespace fuel
+
+// ---- the tyres' grip --------------------------------------------------------------------------------------------
+namespace grips
+{
+PHYSICS_BRANCHES
+static void Update(Car car, float dt)
+{
+    const Settings settings(car.base);
+    const TyreData tyre = car.wheel(0).tyre;
+    const float slow = tyre.driveSpeedSlow, fast = tyre.driveSpeedFast;
+    car.driveGrip = Ramp(Dot(car.velocity, car.velocity), slow * slow, tyre.driveGripSlow, fast * fast, tyre.driveGripFast);
+    // (a setting's table at a value that is always 0 in this version)
+    const float onRoad = Ramp(0.0f, settings.value(0x3C), settings.value(0x44), settings.value(0x40), settings.value(0x48));
+    for (uint32_t i = 0; i < 4; i++)
+    {
+        const Wheel wheel = car.wheel(i);
+        float scale = 1.0f;
+        IF (wheel.touching && !(car.surfaces[wheel.contactData.surface].grip < 0.949999988f))
+            scale = onRoad;
+        wheel.gripAllScale = scale;
+        tyre_heat::Update(car, wheel, dt);
+    }
+}
+PHYSICS_MODEL(826684A0, None, 0x0)
+{
+    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+}
+} // namespace grips
+
+// ---- all of them ------------------------------------------------------------------------------------------------
+namespace before_frame
+{
+PHYSICS_BRANCHES
+void Update(Car car, float dt)
+{
+    const StackFrame frame(car.base, 112);
+    car.positionLast = car.position;
+    const auto drives = [&] { return car.light == 0 || car.assistPreset != 0; };
+    IF (drives())
+        driver::Ask(car, dt);
+    fuel::Burn(car, dt);
+    IF (drives())
+        gearbox::Update(car, dt);
+    grips::Update(car, dt);
+    IF (car.measuring != 0)
+    {
+        const Wheel wheel = car.driveWheel(3);
+        const uint32_t rolled = car.at + 0xF20, time = car.at + 0xF28;
+        const double step = std::fabs(double(wheel.radius) * double(wheel.spin) * double(dt));
+        lift::Store<double>(car.base, time, double(dt) + lift::Load<double>(car.base, time));
+        lift::Store<double>(car.base, rolled, step + lift::Load<double>(car.base, rolled));
+    }
+}
+PHYSICS_MODEL(82669FB0, None, 0x0)
+{
+    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+}
+} // namespace before_frame
+
+// ---- after the substeps: the acceleration cameras and gauges show -----------------------------------------------
+namespace shown
+{
+PHYSICS_BRANCHES
+void Update(Car car, float dt)
+{
+    const StackFrame frame(car.base, 176);
+    const float time = Select(1.00000001e-07f - dt, 1.00000001e-07f, dt), perTime = 1.0f / time;
+    const Out velocity{ { car.base, frame.at + 96 } }, smooth{ { car.base, car.at + 0xE90 } };
+    velocity.all = (car.position - car.positionLast) * perTime;
+    IF (Dot(velocity.all, velocity.all) > 31975.1602f) // 400 mph: it was put somewhere else
+    {
+        velocity.none();
+        smooth.none();
+    }
+    else
+    {
+        const Vector now = (velocity.all - car.velocityShown) * perTime;
+        smooth.all = MulAdd(now - smooth.all, AtMost(time * 15.0f, 1.0f), smooth.all);
+    }
+    CallGame(sub_82574270, car.base, smooth.at, 196.132996f); // at most 20 g
+    car.positionLast = car.position;
+    car.velocityShown = velocity.all;
+}
+PHYSICS_MODEL(8265D7B8, None, 0x0)
+{
+    Update(Car{ { base, ctx.r3.u32 } }, float(ctx.f1.f64));
+}
+} // namespace shown
+} // namespace physics
+
+PHYSICS_REPLACE(82667050, physics::gearbox)
+PHYSICS_REPLACE(826602A0, physics::driver)
+PHYSICS_REPLACE(8265D5D8, physics::fuel)
+PHYSICS_REPLACE(826684A0, physics::grips)
+PHYSICS_REPLACE(82669FB0, physics::before_frame)
+PHYSICS_REPLACE(8265D7B8, physics::shown)

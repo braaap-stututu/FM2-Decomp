@@ -185,6 +185,15 @@ void Writer()
             fclose(f);
             MoveFileExA("out/lift_check.tsv.tmp", "out/lift_check.tsv", MOVEFILE_REPLACE_EXISTING);
         }
+        static const bool fuzz = getenv("FM2_LIFT_FUZZ") != nullptr;
+        if (FILE* f = fuzz ? fopen("out/lift_fuzz.tsv", "w") : nullptr)
+        {
+            fprintf(f, "address\taltered\twrong\tunjudged\n");
+            for (LiftStats* s = g_all.load(); s; s = s->next)
+                if (s->fuzzed)
+                    fprintf(f, "%08X\t%u\t%u\t%u\n", s->address, s->fuzzed.load(), s->fuzzWrong.load(), s->fuzzUnjudged.load());
+            fclose(f);
+        }
     }
 }
 } // namespace
@@ -295,6 +304,166 @@ static bool RunShadow(PPCFunc* lifted, PPCContext& c, uint8_t* base)
         return false;
     }
 }
+
+thread_local std::vector<LiftSide>* t_liftSides = nullptr;
+void (*g_liftSideAgreed)(const LiftSide&) = nullptr;
+static void SidesAgreed(const std::vector<LiftSide>& sides)
+{
+    if (g_liftSideAgreed)
+        for (const LiftSide& side : sides)
+            g_liftSideAgreed(side);
+}
+
+#ifdef FM2_STORE_LOG
+// FM2_LIFT_FUZZ=<n>: after a check that agreed, n more on altered states: a few of the values the function read are
+// changed (scaled, negated, zeroed, set to another it read; bytes and small integers to other small ones), both
+// versions run on that against overlays of their own, and the two are compared. The game sees none of it. A state the
+// game would never be in is as good as any for telling whether two pieces of code are the same, and it gets to branches
+// no route does (22 Dec: the readable model's rollover help, limiter and nitrous "agreed" on three routes without once
+// having had anything to do). Runs that fault, spin or reach an import aren't judged.
+static void FuzzRun(LiftStats& s, const PPCContext& entry, uint8_t* base, PPCFunc* original, PPCFunc* lifted, uint32_t sp,
+                    const std::vector<ReadByte>& reads, uint32_t count, uint32_t unusedWord)
+{
+    thread_local uint32_t random = 88172645u;
+    auto next = [&] { random ^= random << 13, random ^= random >> 17, random ^= random << 5; return random; };
+    auto dead = [sp, unusedWord](uint32_t a) { return (a < sp + 0x60 && a >= sp - 0x10000) || a - unusedWord < 4; };
+    // the words it read, but for constants (the model has those as numbers) and its own dead stack
+    std::vector<uint32_t> words;
+    std::unordered_set<uint32_t> bytes;
+    for (const ReadByte& r : reads)
+        if (!dead(r.addr) && !(r.addr >= 0x82000000 && r.addr < 0x82900000) && bytes.insert(r.addr).second
+            && (words.empty() || words.back() != (r.addr & ~3u)))
+            words.push_back(r.addr & ~3u);
+    std::sort(words.begin(), words.end());
+    words.erase(std::unique(words.begin(), words.end()), words.end());
+    auto word = [&](uint32_t a) { return uint32_t(base[a]) << 24 | uint32_t(base[a + 1]) << 16 | uint32_t(base[a + 2]) << 8 | base[a + 3]; };
+    // not pointers: a value with something read close after it
+    std::erase_if(words, [&](uint32_t a) {
+        const uint32_t v = word(a);
+        if (v < 0x10000)
+            return false;
+        auto it = std::lower_bound(words.begin(), words.end(), v & ~3u);
+        return v >= 0x82000000 && v < 0x83000000 || it != words.end() && *it - v < 0x4000;
+    });
+    if (words.empty())
+        return;
+    const uint8_t poison = 0xA7;
+    const uint32_t oldLo = t_poisonLo, oldHi = t_poisonHi, oldSaveLo = t_saveLo, oldSaveHi = t_saveHi;
+    const uint8_t oldPoison = t_poison;
+    const bool logging = g_fm2StoreLog;
+    ShadowOverlay* const outerOverlay = t_overlay;
+    std::vector<ReadByte>* const outerReads = t_reads;
+    std::vector<uint32_t>* const outerJmpbufs = t_jmpbufs;
+    std::vector<uint32_t>* const outerPoisonReads = t_poisonReads;
+    std::vector<LiftSide>* const outerSides = t_liftSides;
+    auto* const outerBranches = t_liftBranches;
+    auto run = [&](PPCFunc* f, PPCContext& c, ShadowOverlay& overlay, std::vector<LiftSide>* sides, uint64_t* branches) {
+        std::vector<ReadByte> read;
+        std::vector<uint32_t> jmpbufs, poisonReads;
+        t_overlay = &overlay, t_reads = &read, t_jmpbufs = &jmpbufs, t_poisonReads = &poisonReads;
+        t_liftSides = sides, t_liftBranches = branches;
+        t_poison = poison, t_poisonLo = sp - 0x8000, t_poisonHi = sp, t_saveLo = sp + 0x10, t_saveHi = sp + 0x50;
+        g_fm2StoreLog = false, g_fm2Shadow = true, t_shadowLoads = 0, t_escapedBy = "a fault", t_liftBail = false;
+        const bool ok = RunShadow(f, c, base) && !t_liftBail;
+        t_liftBail = false, g_fm2Shadow = false, g_fm2StoreLog = logging;
+        t_overlay = outerOverlay, t_reads = outerReads, t_jmpbufs = outerJmpbufs, t_poisonReads = outerPoisonReads;
+        t_liftSides = outerSides, t_liftBranches = outerBranches;
+        t_poison = oldPoison, t_poisonLo = oldLo, t_poisonHi = oldHi, t_saveLo = oldSaveLo, t_saveHi = oldSaveHi;
+        return ok;
+    };
+    for (uint32_t n = 0; n < count; n++)
+    {
+        ShadowOverlay a, b;
+        PPCContext ca = entry, cb = entry;
+        std::string changes;
+        auto put = [&](uint32_t at, uint32_t v) {
+            for (uint32_t i = 0; i < 4; i++)
+                a[at + i] = b[at + i] = uint8_t(v >> (24 - i * 8));
+            changes += " " + Hex(at, 8) + ":" + Hex(word(at), 8) + ">" + Hex(v, 8);
+        };
+        for (uint32_t k = 1 + next() % 4; k; k--)
+        {
+            const uint32_t at = words[next() % words.size()], was = word(at);
+            const uint32_t exponent = was >> 23 & 0xFF;
+            if (exponent > 127 - 40 && exponent < 127 + 40 || was == 0 && next() % 2) // a float
+            {
+                static constexpr float kBy[] = { 0.0f, -1.0f, 0.5f, 2.0f, 0.1f, 10.0f, 0.9f, 1.1f, -0.3f, 100.0f, 0.01f, 1.01f };
+                float v = std::bit_cast<float>(was);
+                const uint32_t how = next() % 16;
+                if (how < 12)
+                    v = (v == 0.0f ? 1.0f : v) * kBy[how];
+                else if (how < 14) // another value it read
+                {
+                    const uint32_t other = word(words[next() % words.size()]);
+                    if ((other >> 23 & 0xFF) > 127 - 40 && (other >> 23 & 0xFF) < 127 + 40)
+                        v = std::bit_cast<float>(other);
+                }
+                else
+                    v = float(int32_t(next() % 2001) - 1000) * 0.002f;
+                put(at, std::bit_cast<uint32_t>(v));
+            }
+            else if (was < 64) // a small integer or a flag
+                put(at, next() % 10);
+            else // bytes
+            {
+                static constexpr uint8_t kBytes[] = { 0, 1, 2, 4, 8, 0x10, 0x20, 0x40, 0x7F, 0x80, 0xC0, 0xFF };
+                std::vector<uint32_t> of;
+                for (uint32_t i = 0; i < 4; i++)
+                    if (bytes.count(at + i))
+                        of.push_back(i);
+                const uint32_t shift = 24 - 8 * of[next() % of.size()];
+                put(at, was & ~(0xFFu << shift) | uint32_t(kBytes[next() % 12]) << shift);
+            }
+        }
+        std::vector<LiftSide> sides;
+        uint64_t branches[LiftStats::kCoverWords] = {};
+        s.fuzzed++;
+        if (!run(lifted, ca, a, &sides, branches) || !run(original, cb, b, nullptr, nullptr))
+        {
+            s.fuzzUnjudged++;
+            continue;
+        }
+        auto value = [&](const ShadowOverlay& m, uint32_t at) { const uint8_t* p = m.get(at); return p ? *p : base[at]; };
+        auto nanWord = [&](uint32_t at) {
+            uint32_t x = 0, y = 0;
+            for (uint32_t i = 0; i < 4; i++)
+                x = x << 8 | value(a, (at & ~3u) + i), y = y << 8 | value(b, (at & ~3u) + i);
+            auto isNan = [](uint32_t w) { return (w & 0x7FFFFFFFu) > 0x7F800000u; };
+            return isNan(x) && isNan(y);
+        };
+        std::map<uint32_t, std::pair<uint32_t, uint32_t>> differ;
+        for (const auto* m : { &a, &b })
+            for (const auto& [at, v] : m->items())
+                if (!dead(at) && value(a, at) != value(b, at) && !nanWord(at))
+                {
+                    uint32_t x = 0, y = 0;
+                    for (uint32_t i = 0; i < 4; i++)
+                        x = x << 8 | value(a, (at & ~3u) + i), y = y << 8 | value(b, (at & ~3u) + i);
+                    differ[at & ~3u] = { y, x };
+                }
+        const bool ret = s.ret == LiftReturn::Int ? ca.r3.u32 == cb.r3.u32
+                       : s.ret == LiftReturn::Float ? ca.f1.u64 == cb.f1.u64 || ca.f1.f64 != ca.f1.f64 && cb.f1.f64 != cb.f1.f64
+                       : s.ret == LiftReturn::Vec ? !memcmp(ca.v1.u8, cb.v1.u8, 16) : true;
+        if (differ.empty() && ret)
+        {
+            for (int w = 0; w < LiftStats::kCoverWords; w++)
+                s.covered[w] |= branches[w];
+            SidesAgreed(sides);
+            continue;
+        }
+        if (++s.fuzzWrong <= 12)
+        {
+            std::string line;
+            int k = 0;
+            for (const auto& [at, v] : differ)
+                if (++k <= 8)
+                    line += " " + Hex(at, 8) + ":" + Hex(v.first, 8) + "/" + Hex(v.second, 8);
+            Log("lift: %08X altered state differs: r3 %08X r4 %08X; changed%s; %zu words original/lifted%s%s", s.address, entry.r3.u32,
+                entry.r4.u32, changes.c_str(), differ.size(), line.c_str(), ret ? "" : " and what it returns");
+        }
+    }
+}
+#endif
 
 bool LiftInCheck()
 {
@@ -598,6 +767,8 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     t_escapedBy = "a fault"; // unless an escape says otherwise
     uint64_t branches[LiftStats::kCoverWords] = {};
     t_liftBranches = branches;
+    std::vector<LiftSide> sides, *const outerSides = t_liftSides;
+    t_liftSides = &sides;
     t_liftBail = false;
     std::vector<uint32_t> liftPoisonReads;
     t_poisonReads = &liftPoisonReads;
@@ -616,6 +787,7 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         t_escapedBy = "a branch no check ran";
     }
     t_liftBranches = nullptr;
+    t_liftSides = outerSides;
     g_fm2Shadow = false;
     g_fm2StoreLog = outerLogging;
     t_overlay = nullptr;
@@ -1026,6 +1198,14 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     {
         for (int w = 0; w < LiftStats::kCoverWords; w++)
             s.covered[w] |= branches[w];
+        SidesAgreed(sides);
+        static const uint32_t fuzz = getenv("FM2_LIFT_FUZZ") ? uint32_t(atoi(getenv("FM2_LIFT_FUZZ"))) : 0;
+        if (fuzz && twin && overlay.size() < 65536)
+        {
+            t_depth++;
+            FuzzRun(s, entry, base, original, lifted, sp, reads, fuzz, unusedWord);
+            t_depth--;
+        }
     }
     s.calls++;
     // a function that writes this much is slow to check (an overlay entry a byte): it isn't checked again, and

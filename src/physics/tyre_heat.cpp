@@ -1,5 +1,5 @@
 // Tyre temperature, pressure and wear, and the grip they leave (the game's 826635B8), per wheel and step.
-#include "physics/car.h"
+#include "physics/forces.h"
 
 namespace physics::tyre_heat
 {
@@ -16,7 +16,7 @@ static float SlipWidth(TyreData tyre, float load)
 
 PHYSICS_BRANCHES
 
-static void Update(Car car, Wheel wheel, float dt)
+void Update(Car car, Wheel wheel, float dt)
 {
     const TyreData tyre = wheel.tyre;
     const Settings settings(car.base);
@@ -41,7 +41,7 @@ static void Update(Car car, Wheel wheel, float dt)
     const float temperature = MulAdd((right + middle) + left, 0.333332986f, core);
     const float load = wheel.suspensionLoad + wheel.aeroLoad;
     const float slip = SlipWidth(tyre, load) / SlipWidth(tyre, car.mass * kReferenceLoad) * wheel.slipMean;
-    const float speed = Length(PointVelocity(car, wheel.contactPoint - car.position));
+    const float speed = Length(PointVelocity(car, wheel.hub - car.position));
 
     // the tread loses heat to the air, faster at speed and faster again when hot
     const float airflow = MulAdd(speed, tyre.treadCoolingPerSpeed, 1.0f);

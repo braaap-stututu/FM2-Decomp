@@ -5,16 +5,8 @@
 
 #include "ppc_recomp_shared.h"
 
-PPC_FUNC(sub_82669FB0); // before the substeps: the controls, damage, tyre heat
-PPC_FUNC(sub_8266B770); // before each: gears, boosts, assists
-PPC_FUNC(sub_8265DC68); // where its hub and axle are
-PPC_FUNC(sub_82663170);
-PPC_FUNC(sub_8265D270);
-PPC_FUNC(sub_8265D340);
-PPC_FUNC(sub_826633D0);
 PPC_FUNC(sub_825741C0); // makes a 3x3 orthogonal
 PPC_FUNC(sub_82663DF0); // TireAeroHack
-PPC_FUNC(sub_8265D7B8); // the acceleration cameras and gauges show
 
 namespace physics
 {
@@ -118,10 +110,7 @@ static void Contacts(Car car)
         contact::Follow(car, i);
     const StackFrame inner(car.base, 112); // (a virtual: 82664C60)
     for (uint32_t i = 0; i < 4; i++)
-    {
-        t_context->r4.u64 = i;
-        CallGame(sub_8265DC68, car.base, car.at);
-    }
+        geometry::Place(car, i);
 }
 static void Step(Car car, float dt)
 {
@@ -202,11 +191,11 @@ static void Update(Car car, float dt)
     const StackFrame frame(car.base, 128);
     IF (car.light == 0)
     {
-        CallGame(sub_82663170, car.base, car.at, dt);
-        CallGame(sub_8265D270, car.base, car.at, dt);
+        turbo::Update(car, dt);
+        supercharger::Update(car, dt);
     }
-    CallGame(sub_8265D340, car.base, car.at, dt);
-    CallGame(sub_826633D0, car.base, car.at, dt);
+    gusts::Update(car, dt);
+    judder::Update(car, dt);
 
     const Settings settings(car.base);
     for (uint32_t i = 0; i < 4; i++)
@@ -257,20 +246,20 @@ static void Step(Car car, float time, double nominal)
 {
     const StackFrame stack(car.base, 144);
     time = Select(time - 0.100000001f, 0.100000001f, time); // a long frame slows the game down
-    CallGame(sub_82669FB0, car.base, car.at, time);
+    before_frame::Update(car, time);
     // six substeps in 1/60 s, more in a longer frame
     const double wanted = std::ceil(double(uint32_t(Settings(car.base).substeps)) * double(time) / nominal);
     const uint32_t substeps = std::max(uint32_t(int64_t(wanted)), 1u);
     const float dt = time / float(substeps);
     for (uint32_t i = 0; i < substeps; i++)
     {
-        CallGame(sub_8266B770, car.base, car.at, dt);
+        before_substep::Update(car, dt);
         substep::Step(car, dt);
         slow::Update(car, dt);
         clutch_state::Update(car);
     }
     CallGame(sub_82663DF0, car.base, car.at, time);
-    CallGame(sub_8265D7B8, car.base, car.at, time);
+    shown::Update(car, time);
 }
 PHYSICS_MODEL(8266B7C0, None, 0x0)
 {

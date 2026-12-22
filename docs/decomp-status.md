@@ -37,14 +37,16 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
     for bit** on AI races, player races, damage and wear without assists, and a winged car (`_m8`, `_m9`; `_m10` is the
     last run). One word is left out of the comparison (`FM2_LIFT_UNUSED`): car+0xE8C, the acceleration's unused fourth
     lane, which is stack leftovers in the game too.
-  - **What that doesn't say:** of the 530 sides of conditions, clamps and ramps, `_m8` and `_m9` took 414 (`ranges.py`). Not:
-    the hand brake, nitrous, wings lost, a parked car on its brakes, the stick held right over, aided steering with
-    the front sliding, 82669268 (another way of steering, still the game's), tyre tables (they are built while loading).
+  - **What that doesn't say:** agreeing on a route covers what happened on it. Of the 808 sides of conditions, clamps and
+    ramps, `_m12` (four routes) took 581; the rollover help, limiter, misfires, nitrous, supercharger and shift ratio ran
+    on every substep without once having anything to do. **Altered-state checks** (`FM2_LIFT_FUZZ=<n>`, 22 Dec, lift.cpp
+    `FuzzRun`) are for those: after a check that agreed, n more with a few of the values the function read changed.
   - The check of the frame runs with `FM2_LIFT_STACK_NOTE=1`: reading stack the game had written is a note there, not a
     difference; the results are compared all the same.
   - The check was tested with seven deliberate mistakes: four caught, down to one rounding; one changed nothing (`to` is `from`);
     two sat in ranges no sampled call reached (slow wheels). The sampling over the whole race and `ranges.py` came of it.
-  - Still the game's own code: the search for the ground (82664CB0) and wheel geometry (8265DC68), what runs before each frame and substep, TireAeroHack (82663DF0).
+  - Still the game's own code: the search for the ground once a frame (82664CB0), 82669268 (another way of steering), small
+    helpers (rotations, the 4x4 solve, a surface's bumps), and TireAeroHack (82663DF0), which is force feedback.
 - **Stale failures:** the ledger drops evidence when a function's own body changes, not when a callee's does. On 21 Dec
   82665208, 82664CB0, 82667050, 82668280, 8266B6D8 and 8266B7C0 (the whole substep), all listed as differing, traced
   clean. `LEDGER_FORGET` takes `ADDR=N` to forget one function's archives up to check-beforeN.

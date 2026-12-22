@@ -16,8 +16,8 @@ void Force(Car car, Out force, Out torque, Wheel wheel)
     IF (!wheel.touching)
         return;
     const Vector normal = wheel.groundNormal;
-    const Vector hub = (wheel.contactPoint - wheel.down * wheel.radius) - car.position;
-    const Vector velocity = PointVelocity(car, hub);
+    const Vector patch = (wheel.hub - wheel.up * wheel.radius) - car.position; // where the tyre meets the ground
+    const Vector velocity = PointVelocity(car, patch);
     const float upright = Dot(normal, car.up); // 1 with the car flat on the ground
     IF (!(upright > 0.0f))
         return; // on its roof
@@ -55,7 +55,7 @@ void Force(Car car, Out force, Out torque, Wheel wheel)
     wheel.suspensionLoad = Select(total, total, 0.0f);
     const Vector push = normal * total;
     force.all = push;
-    torque.all = Cross(hub, push);
+    torque.all = Cross(patch, push);
 }
 
 PHYSICS_MODEL(82665D18, None, 0x0)

@@ -25,6 +25,50 @@ namespace forces
 {
 void Sum(Car car, Out force, Out torque, float dt);
 }
+namespace geometry
+{
+void Place(Car car, uint32_t wheel);
+}
+namespace gearbox
+{
+uint32_t GearFor(Car car); // the gear for the car's speed
+}
+namespace before_frame
+{
+void Update(Car car, float dt); // gearbox.cpp
+}
+namespace shown
+{
+void Update(Car car, float dt);
+}
+namespace tyre_heat
+{
+void Update(Car car, Wheel wheel, float dt);
+}
+namespace before_substep
+{
+void Update(Car car, float dt); // controls.cpp
+}
+namespace gusts
+{
+void Update(Car car, float dt);
+}
+namespace judder
+{
+void Update(Car car, float dt);
+}
+namespace turbo
+{
+void Update(Car car, float dt);
+}
+namespace supercharger
+{
+void Update(Car car, float dt);
+}
+namespace assists
+{
+void Update(Car car, float dt);
+}
 namespace contact
 {
 void Follow(Car car, uint32_t wheel);

@@ -24,8 +24,8 @@ static void Bar(Car car, AntiRollBar bar)
         health = (bar.right.damperHealth + bar.left.damperHealth) * 0.5f;
     const Wheel left = bar.left, right = bar.right;
     const float apart = left.spring - right.spring;
-    const Vector leftVelocity = PointVelocity(car, left.contactPoint - car.position);
-    const Vector rightVelocity = PointVelocity(car, right.contactPoint - car.position);
+    const Vector leftVelocity = PointVelocity(car, left.hub - car.position);
+    const Vector rightVelocity = PointVelocity(car, right.hub - car.position);
 
     const float force = bar.rate * apart;
     left.antiRollForce = force + left.antiRollForce;
@@ -81,7 +81,7 @@ static void Force(Car car, Out force, Out torque, Wheel wheel)
     const float load = wheel.aeroLoad + wheel.suspensionLoad;
 
     // the ground under the wheel, from the centre of mass, and how the hub moves over it
-    const Vector arm = (wheel.contactPoint - wheel.down * wheel.radius) - car.position;
+    const Vector arm = (wheel.hub - wheel.up * wheel.radius) - car.position;
     const Vector velocity = Across(PointVelocity(car, arm), normal);
     const Vector sideways = Normalize(Across(wheel.axle, normal)), ahead = Cross(sideways, normal);
     const float forwardSpeed = Dot(velocity, ahead), sideSpeed = Dot(velocity, sideways);
@@ -201,7 +201,7 @@ static void Hold(Car car, Out force, Out torque, Vector others, float dt)
     {
         const Wheel wheel = car.wheel(i);
         const float load = loadOf(wheel);
-        arms[i] = (wheel.contactPoint - wheel.down * wheel.radius) - car.position;
+        arms[i] = (wheel.hub - wheel.up * wheel.radius) - car.position;
         total = load + total;
         gripping = MulAdd(car.surfaces[wheel.contactData.surface].grip, load, gripping);
         IF (std::fabs(wheel.slideSide) > 2.0f || std::fabs(wheel.groundSpeed) > 2.0f || std::fabs(wheel.slideForward) > 2.0f)

@@ -1,6 +1,6 @@
 // The driver assists: stability control (82668628, its brakes 82664B28), ABS and traction control (8266A198), and the
 // engine speed the wheels give (826669B0).
-#include "physics/car.h"
+#include "physics/forces.h"
 
 namespace physics
 {
@@ -198,7 +198,7 @@ static void TractionControl(Car car)
     }
 }
 
-static void Update(Car car, float dt)
+void Update(Car car, float dt)
 {
     const float pedal = float(car.brakePedal) * 0.00392156886f; // / 255
     for (uint32_t i = 0; i < 4; i++)

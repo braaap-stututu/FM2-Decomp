@@ -16,11 +16,17 @@ Each car is a rigid body (`TRefCountedObject<CCarDynamics>`, vtable 82122370) on
 100 N, temperatures in F, pressure in psi.
 
 **A frame** (`8266B7C0`, from the car step `82673CB0`): what happens once a frame (`82669FB0`), then the substeps, six in
-1/60 s (a setting, 82A1CA04), more in a longer frame, none of them for more than 0.1 s; then TireAeroHack (`82663DF0`)
-and the acceleration shown on gauges and cameras (`8265D7B8`).
+1/60 s (a setting, 82A1CA04), more in a longer frame, none of them for more than 0.1 s; then the acceleration shown on
+gauges and cameras (`8265D7B8`) and "TireAeroHack" (`82663DF0`), which in spite of its name is the
+**force feedback** of a steering wheel (car+0x510, -1 to 1: the tyres' self-aligning twist, jolts from kerbs, a spring).
+It touches nothing of the car's motion but the random numbers it takes from the car's own.
 
 **A substep** (`8266B770`, `8266B6D8`, `82668280`, `82662870`):
-1. The controls: gears and boosts, then the assists (`8266A198`): stability control's brakes, ABS, traction control.
+1. The controls (`controls.cpp`): the throttle through a gear change (it brings the engine to the speed the wheels will
+   turn it at), the limiter (no throttle for 0.04 s each time; 150 rpm past it the engine wears, if damage is on), a worn
+   engine's misfires (0.08 s, at random), nitrous, then the assists (`8266A198`): stability control's brakes, ABS, traction control.
+   After them, **the help against rolling over** (`8265D900`): a car leaning past a set angle is turned back upright by a
+   spring and a damper about the axis it leans over; further still, its rotation that way is stopped outright.
 2. The rates of change (`8266B560`):
    - the forces on the body (`8266A7D0`, `forces.cpp`), below;
    - the steering (`82669840`): the stick asks for a share of the angle the front tyres grip best at for the speed, and
@@ -32,10 +38,18 @@ and the acceleration shown on gauges and cameras (`8265D7B8`).
    - the automatic clutch's pedal (`82666B38`), which off the line holds the engine at a launch speed.
 3. The step (`82662E48`): semi-implicit Euler. Rotation is kept as angular momentum; no car turns faster than 6 rad/s.
 4. The wheels' new contact (`82665208`): each stays on the plane of the triangle found once a frame (`82664CB0`), plus
-   the surface's bumps, which come in from 1 to 2.3 m/s and tilt the normal; then where the wheels are (`8265DC68`).
+   the surface's bumps, which come in from 1 to 2.3 m/s and tilt the normal; then where the wheels are
+   (`8265DC68`, `geometry.cpp`): on an arm each, or on a solid axle, with camber, toe and the steering's pin.
 5. The means of forces and slips over the last four substeps (`82662A60`). **The assists and the tyre's heat go by those
    means** (wheel+0x1F0, +0x208, +0x220), in shares of the slip the tyre peaks at, not by the slip of the moment.
-6. The clutch taking hold or slipping, heat in the brakes and tyres, timers.
+6. The clutch taking hold or slipping, heat in the brakes, the boosts (a turbo stores the engine's power with an inertia:
+   its lag), timers, and what is left to chance (`chance.cpp`; not for cars on the assist preset, so not for the AI):
+   **gusts** (more often, longer and stronger by the square of a ramp over speed) and **juddering tyres** (sliding on a
+   surface with grip, a wheel's load goes up and down in a square wave).
+
+**Once a frame, before the substeps** (`gearbox.cpp`): the pad's pedals, smoothed for the player; the automatic gearbox
+(change points per gear, no change up while the driven wheels spin, the brake held at a standstill to reverse); fuel; the
+gears' and the clutch's states; a car stopped with no pedal pressed puts its brakes on by itself; the tyres' heat and grip.
 
 **The forces** (`forces.cpp`, `aero.cpp`, `suspension.cpp`, `tyre_force.cpp`):
 - **Gravity**, scaled up by settings: always, for each wheel off the ground, and with none on it.

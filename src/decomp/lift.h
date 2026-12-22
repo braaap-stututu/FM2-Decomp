@@ -205,8 +205,21 @@ enum class LiftReturn : uint8_t
     Vec, // a 128-bit vector in v1 (20 Dec: ApplyVecRetFm2 gives Ghidra the vector results)
 };
 
+// The readable model's record of the sides its conditions, clamps and ramps took in a run (src/physics/guest.cpp): kept
+// here while the run is judged, handed over only if it agreed
+struct LiftSide
+{
+    uint32_t slot, line, column;
+    const char* file;
+    int part;
+    bool first;
+};
+extern thread_local std::vector<LiftSide>* t_liftSides;
+extern void (*g_liftSideAgreed)(const LiftSide&);
+
 struct LiftStats
 {
+    std::atomic<uint32_t> fuzzed{ 0 }, fuzzWrong{ 0 }, fuzzUnjudged{ 0 }; // FM2_LIFT_FUZZ
     uint32_t address;
     LiftReturn ret;
     std::atomic<uint32_t> calls{ 0 }, wrong{ 0 }, voidR3{ 0 };
