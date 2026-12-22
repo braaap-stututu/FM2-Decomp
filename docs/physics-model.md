@@ -10,6 +10,22 @@
   its cosine is between the ground's normal and the car's up axis.
 - **Gravity isn't constant** (`8266A7D0`): it is scaled up by settings (82A1C934; C93C for each wheel off the ground;
   C938 with none on it).
+- **What the assists and the tyre heat read is the mean slip of the last four substeps** (wheel+0x1F0, +0x208, +0x220;
+  `82662A60`), in shares of the slip the tyre peaks at, not the slip of the moment.
+- **Two grip factors don't turn the car** (`826688D0`): the torque is of the tyre's force divided again by wheel+0x44 and
+  by the compound's drive/brake grip (wheel+0x50) or side grip (tyre+0xC). Raising those pushes the car harder without
+  rolling or yawing it more; the grip from heat, wear, camber and the surface does both.
+- **The tyres' yaw torque is limited** (`8265E918`) between 10 and 20 m/s and up: a factor and a limit of the car's own,
+  one pair when the torque adds to the rotation, another when it goes against it. Below, the limit is ten times higher.
+- **Surfaces drag** (`826688D0`): a rolling resistance per surface, by speed, on a load halfway between the wheel's own
+  and a quarter of the car.
+- **A parked car is held** (`82665690`): tyre forces need slip, so under 2 m/s with four wheels down and no throttle a
+  separate force stops the car within the step, as far as grip allows.
+- **Downforce can pass the springs by** (`8265EDB8`): where the springs carry a set share of the car's weight, the rest
+  goes to the tyres directly. The game's sum for the rear wheels counts the rear wing twice and leaves the body's rear
+  downforce out (it looks like a slip in the original).
+- **Substeps:** a setting (82A1CA04) a 1/60 s, more in a longer frame, and no frame counts for more than 0.1 s.
+- car+0x11C8 is the **automatic clutch's state** (1 launching, 3 opening, 6 closing), not a traction control mode.
 - Slow wheels are up to four times heavier to turn (not the engine) (`826617E0` and `8266AA18`), to keep them steady.
 
 The goal (the user, 8 Dec 2026): extract FM2's physics/handling model, the hardest part to recreate. This file

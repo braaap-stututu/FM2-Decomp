@@ -7,9 +7,13 @@ game's own code, bit for bit, so what's here is known to be what the game does o
 - `guest.h`: fields of the game's structures (big-endian guest memory) as plain-looking members.
 - `mathf.h`: the PowerPC float operations that matter for exact results, and the game's small table and ramp helpers.
 - `car.h`: the structures: `Car`, `Wheel`, `TyreData`, `Settings`.
+- `step.cpp`: a frame of one car, the place to start reading; `forces.cpp`: everything that pushes on it.
 - one `.cpp` per part of the model, each function registered with `PHYSICS_MODEL`.
 
 `IF (condition)` is an `if` whose two sides the check counts, so a function's row in `check_*.tsv` says which branches
 were ever compared. Build and run: `-DFM2_PHYSICS_MODEL=ON -DFM2_STORE_LOG=ON -DFM2_LIFTED=OFF` (build/deck-tu-model),
 then `FM2_CHECK_EXE=build/deck-tu-model/fm2.exe tools/decomp/deck/routes.sh check _m <route>`.
+`tools/decomp/ranges.py <fm2.log>...` lists the sides of conditions, clamps and ramps that no checked call took: agreement
+says nothing about those.
+
 Units: metres, seconds, mass in 100 kg, force in 100 N, temperatures in Fahrenheit, pressures in psi.

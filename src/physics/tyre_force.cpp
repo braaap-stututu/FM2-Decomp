@@ -1,6 +1,8 @@
 // The tyre force (the game's 826660C8): a load and the contact patch's velocity in, a forward and a side force out.
 // Each way has a table of friction against slip, a curve per load. Slips are measured in shares of the slip the tyre
 // peaks at, so forward and side slip combine into one (the friction ellipse), which is looked up in both tables.
+#include "physics/forces.h"
+#include "physics/state.h"
 #include "physics/tyre_table.h"
 
 #include "ppc_recomp_shared.h"
@@ -9,11 +11,6 @@ PPC_FUNC(sub_8242D888); // atan2
 
 namespace physics::tyre_force
 {
-struct Force : Object
-{
-    FIELD(float, value, 0x0);
-};
-
 static float Sign(float v) { return v < 0.0f ? 1.0f : -1.0f; } // the way the force pushes: against the sliding
 
 static float Atan2(uint8_t* base, float y, float x) { return CallGame(sub_8242D888, base, t_context->r3.u32, y, x); }
@@ -22,8 +19,9 @@ PHYSICS_BRANCHES
 
 // wanted: the load (100 N); ahead, side: the wheel's velocity over the ground, along and across it; sliding: the
 // contact patch's velocity along the wheel (m/s)
-static void Compute(Car car, Wheel wheel, Force forwardOut, Force sideOut, float wanted, float ahead, float side, float sliding)
+void Compute(Car car, Wheel wheel, ForceOut forwardOut, ForceOut sideOut, float wanted, float ahead, float side, float sliding)
 {
+    const StackFrame frame(car.base, 384);
     const TyreData tyre = wheel.tyre;
     const TyreTable forwardTable{ { car.base, tyre.at + TyreData::kForwardTable } };
     const TyreTable sideTable{ { car.base, tyre.at + TyreData::kSideTable } };
@@ -56,10 +54,10 @@ static void Compute(Car car, Wheel wheel, Force forwardOut, Force sideOut, float
         const float taken = (keep - 1.0f) * slidingSign * slidingSpeed * wheel.perRadius;
         slidingSpeed = keep * slidingSpeed;
         wheel.spin = wheel.spin + taken;
-        IF (car.spinTaken != 0)
+        IF (car.stepping != 0)
         {
-            const uint32_t at = car.spinTaken + (wheel.index + 11) * 12;
-            lift::Store<float>(car.base, at, lift::Load<float>(car.base, at) + taken);
+            const WheelState state = State{ { car.base, car.stepping } }.wheel(wheel.index);
+            state.spin = state.spin + taken;
         }
     }
 
@@ -103,7 +101,7 @@ static void Compute(Car car, Wheel wheel, Force forwardOut, Force sideOut, float
     {
         const float bySlip = Ramp(std::fabs(sideSlip), car.rearHoldSlip, car.rearHold, car.rearHoldSlipNone, 1.0f);
         const float from = car.rearHoldSteer, to = car.rearHoldSteerNone;
-        const float lo = Select(from - to, to, from), hi = Select(from - to, from, to);
+        const float lo = Lower(from, to), hi = Higher(from, to);
         const float steer = std::fabs(car.steer);
         const float steered = Select(lo - steer, 0.0f, Select(steer - hi, 1.0f, (steer - lo) / (hi - lo)));
         sideOut.value = MulAdd(steered, 1.0f - bySlip, bySlip) * sideOut.value;
@@ -124,7 +122,7 @@ static void Compute(Car car, Wheel wheel, Force forwardOut, Force sideOut, float
 
 PHYSICS_MODEL(826660C8, None, 0x0)
 {
-    Compute(Car{ { base, ctx.r3.u32 } }, Wheel{ { base, ctx.r4.u32 } }, Force{ { base, ctx.r9.u32 } }, Force{ { base, ctx.r10.u32 } },
+    Compute(Car{ { base, ctx.r3.u32 } }, Wheel{ { base, ctx.r4.u32 } }, ForceOut{ { base, ctx.r9.u32 } }, ForceOut{ { base, ctx.r10.u32 } },
             float(ctx.f1.f64), float(ctx.f2.f64), float(ctx.f3.f64), float(ctx.f4.f64));
 }
 } // namespace physics::tyre_force

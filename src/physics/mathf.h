@@ -15,22 +15,30 @@ inline float SubMul(float c, float a, float b) { return float(-(double(a) * doub
 inline float Sqrt(float x) { return float(std::sqrt(double(x))); }
 
 // the compiler's branch-free select (fsel): a unless test is negative (or not a number)
-inline float Select(float test, float a, float b) { return test >= 0.0f ? a : b; }
-inline float AtMost(float x, float hi) { return Select(x - hi, hi, x); }
-inline float AtLeast(float x, float lo) { return Select(x - lo, x, lo); }
-inline float Clamp(float x, float lo, float hi) { return AtLeast(AtMost(x, hi), lo); }
+inline float Pick(float test, float a, float b) { return test >= 0.0f ? a : b; }
+inline float Select(float test, float a, float b, Place at = Place::current(), int part = 0)
+{
+    NoteSide(at, part, test >= 0.0f);
+    return Pick(test, a, b);
+}
+inline float AtMost(float x, float hi, Place at = Place::current(), int part = 0) { return Select(x - hi, hi, x, at, part); }
+inline float AtLeast(float x, float lo, Place at = Place::current(), int part = 0) { return Select(x - lo, x, lo, at, part); }
+inline float Clamp(float x, float lo, float hi, Place at = Place::current()) { return AtLeast(AtMost(x, hi, at, 1), lo, at, 2); }
+// the lower and the higher of two limits (the game sorts its limits before it uses them)
+inline float Lower(float a, float b) { return Pick(a - b, b, a); }
+inline float Higher(float a, float b) { return Pick(a - b, a, b); }
 
 // The line through (x0, y0) and (x1, y1), flat outside them
-inline float Ramp(float x, float x0, float y0, float x1, float y1)
+inline float Ramp(float x, float x0, float y0, float x1, float y1, Place at = Place::current())
 {
-    const float d = x0 - x1;
-    const float lo = Select(d, x1, x0), hi = Select(d, x0, x1);
+    const float lo = Lower(x0, x1), hi = Higher(x0, x1);
     const float inside = MulAdd((x - lo) / (hi - lo), y1 - y0, y0);
-    return Select(lo - x, y0, Select(x - hi, y1, inside));
+    return Select(lo - x, y0, Select(x - hi, y1, inside, at, 1), at, 2);
 }
 
 // The game's own function, for the parts not written out here: r3 and up to three floats in, f1 back. The recompiled
-// code changes no register the model holds; its frame goes below the caller's.
+// code changes no register the model holds. Callers have a StackFrame of the game function's size: the check compares
+// what the called function finds on the stack too.
 template <typename... F> inline float CallGame(PPCFunc* f, uint8_t* base, uint32_t r3, F... floats);
 
 // A table of evenly spaced values, linear between them, its ends held (the game's 82675708)
@@ -45,9 +53,7 @@ struct Curve : Object
 
     float operator()(float x) const
     {
-        const float d = first - last;
-        const float hi = Select(d, first, last), lo = Select(d, last, first);
-        const float along = Clamp(x, lo, hi) - first;
+        const float along = Clamp(x, Lower(first, last), Higher(first, last)) - first;
         const uint32_t cell = std::min(uint32_t(int64_t(perStep * along)), count - 2);
         const float part = SubMul(along, step, float(int32_t(cell))) * perStep;
         return MulAdd(part, value[cell + 1] - value[cell], value[cell]);
@@ -60,13 +66,10 @@ inline thread_local PPCContext* t_context = nullptr; // set for each model call 
 template <typename... F> inline float CallGame(PPCFunc* f, uint8_t* base, uint32_t r3, F... floats)
 {
     PPCContext& ctx = *t_context;
-    const uint32_t r1 = ctx.r1.u32;
-    ctx.r1.u32 = r1 - 512;
     ctx.r3.u64 = r3;
     PPCRegister* f1 = &ctx.f1;
     ((f1++->f64 = floats), ...);
     f(ctx, base);
-    ctx.r1.u32 = r1;
     ctx.fpscr.disableFlushMode();
     return float(ctx.f1.f64);
 }
@@ -105,6 +108,21 @@ inline Vector Cross(Vector a, Vector b)
         return NMSub(c, Permwi(a.v, 0x87), Permwi(b.v, 0x63), p);
     });
 }
+// v without its part along a unit vector (the game's 825742C0)
+inline Vector Across(Vector v, Vector unit) { return v - unit * Dot(v, unit); }
+// The unit vector, by the reciprocal square root estimate and one Newton step
+inline Vector Normalize(Vector a)
+{
+    using namespace lift::vmx;
+    return OnVectorUnit([&](PPCContext& c)
+    {
+        const lift::V128 half = CvtS(c, Spltisw(1), 1);
+        const lift::V128 sq = Dot3(c, a.v, a.v);
+        const lift::V128 est = RSqrtE(c, sq);
+        const lift::V128 step = NMSub(c, Mul(c, sq, half), Mul(c, est, est), half);
+        return Sel(Mul(c, a.v, MAdd(c, est, step, est)), sq, CmpEq(c, sq, Spltisw(0)));
+    });
+}
 // by the reciprocal square root estimate and one Newton step
 inline float Length(Vector a)
 {
@@ -120,17 +138,26 @@ inline float Length(Vector a)
     })[0];
 }
 
+// The game function's own stack frame, where a result's place in it shows (Out, Transform)
+struct StackFrame : Object
+{
+    uint32_t size;
+    StackFrame(uint8_t* base, uint32_t size) : Object{ base, t_context->r1.u32 -= size }, size(size) {}
+    ~StackFrame() { t_context->r1.u32 += size; }
+    StackFrame(const StackFrame&) = delete;
+};
+
 // The game's vector-times-matrix (82572F48) works out x, y and z and stores a whole vector: the fourth lane is what
-// the stack held, `frame` bytes under the function that calls it. Nothing uses it, but it's in the stored bytes.
+// the stack held under its caller's frame. Nothing uses it, but it's in the stored bytes.
 struct Matrix : Object
 {
     float operator()(int row, int column) const { return lift::Load<float>(base, at + row * 16 + column * 4); }
 };
-inline Vector Transform(Vector a, Matrix m, uint32_t frame)
+inline Vector Transform(Vector a, Matrix m)
 {
     const auto lane = [&](int c) { return MulAdd(m(0, c), a[0], MulAdd(m(2, c), a[2], m(1, c) * a[1])); };
     const float x = lane(0), y = lane(1), z = lane(2);
-    return { lift::vmx::FromW(lift::Load<uint32_t>(m.base, t_context->r1.u32 - frame - 4), std::bit_cast<uint32_t>(z),
+    return { lift::vmx::FromW(lift::Load<uint32_t>(m.base, t_context->r1.u32 - 4), std::bit_cast<uint32_t>(z),
                               std::bit_cast<uint32_t>(y), std::bit_cast<uint32_t>(x)) };
 }
 
@@ -138,4 +165,14 @@ inline Vector Transform(Vector a, Matrix m, uint32_t frame)
     Vector get_##name() const { return { lift::LoadV(base, (at + (offset)) & ~0xFu) }; }              \
     void put_##name(Vector v) const { lift::StoreV(base, (at + (offset)) & ~0xFu, v.v); }             \
     __declspec(property(get = get_##name, put = put_##name)) Vector name
+
+// A vector a function gives back through memory. Those that say "none" write three zeros and leave the fourth lane as
+// it was, so callers keep these where the game does (in the frame of its own function)
+struct Out : Object
+{
+    VECTOR(all, 0x0);
+    ARRAY(float, axis, 0x0);
+    void none() const { axis[2] = 0.0f, axis[1] = 0.0f, axis[0] = 0.0f; }
+    void add(Vector v) const { all = all + v; }
+};
 } // namespace physics

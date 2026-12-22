@@ -1,6 +1,6 @@
 // What moves, and how a substep moves it: the state is copied out of the car (8265D198), stepped by its rates
 // (82662E48) and put back (8266A090, up to the call that derives the rest).
-#include "physics/car.h"
+#include "physics/state.h"
 
 #include "ppc_recomp_shared.h"
 
@@ -9,30 +9,10 @@ PPC_FUNC(sub_82668230); // the world inertia and what else follows from the stat
 
 namespace physics
 {
-struct WheelState : Object
-{
-    FIELD(float, spring, 0x0);
-    FIELD(float, spin, 0x4);
-    FIELD(float, angle, 0x8);
-};
-struct State : Object
-{
-    VECTOR(position, 0x0);
-    static constexpr uint32_t kOrientation = 0x10; // Matrix
-    VECTOR(velocity, 0x40);
-    VECTOR(angularMomentum, 0x50);
-    VECTOR(angularVelocity, 0x60);
-    FIELD(float, steer, 0x70);
-    FIELD(float, steerWheel, 0x74);
-    FIELD(float, engineSpeed, 0x78);
-    FIELD(float, clutchPedal, 0x7C);
-    WheelState wheel(uint32_t i) const { return WheelState{ { base, at + 0x80 + i * 12 } }; }
-};
-
 // between -most and most
 static float Within(float x, float most)
 {
-    return Clamp(x, Select(-most - most, most, -most), Select(-most - most, -most, most));
+    return Clamp(x, Lower(-most, most), Higher(-most, most));
 }
 static void CopyRows(uint8_t* base, uint32_t to, uint32_t from)
 {
@@ -43,7 +23,7 @@ static void CopyRows(uint8_t* base, uint32_t to, uint32_t from)
 namespace save_state
 {
 PHYSICS_BRANCHES
-static void Save(Car car, State state)
+void Save(Car car, State state)
 {
     state.position = car.position;
     CopyRows(car.base, state.at + State::kOrientation, car.at + 0x20);
@@ -70,8 +50,9 @@ PHYSICS_MODEL(8265D198, None, 0x0)
 namespace load_state
 {
 PHYSICS_BRANCHES
-static void Load(Car car, State state)
+void Load(Car car, State state)
 {
+    const StackFrame frame(car.base, 112);
     car.position = state.position;
     CopyRows(car.base, car.at + 0x20, state.at + State::kOrientation);
     car.velocity = state.velocity;
@@ -99,21 +80,21 @@ namespace integrate
 {
 constexpr float kPi = 3.14159274f, kTurn = 6.28318548f;
 constexpr float kFastestTurn = 6.0f; // rad/s: the car never rotates faster
-constexpr uint32_t kFrame = 240;     // (the game function's own, for Transform)
 
 PHYSICS_BRANCHES
 // Semi-implicit Euler: the velocities first, then the positions by the new velocities. `to` is mostly `from` itself
-static void Step(Car car, State to, State from, Rates rates, float dt)
+void Step(Car car, State to, State from, Rates rates, float dt)
 {
+    const StackFrame frame(car.base, 240);
     to.velocity = MulAdd(rates.force * car.perMass, dt, from.velocity);
     // rotation is kept as angular momentum
     to.angularMomentum = MulAdd(rates.torque, dt, from.angularMomentum);
-    to.angularVelocity = Transform(to.angularMomentum, Matrix{ { car.base, car.at + Car::kWorldInverseInertia } }, kFrame);
+    to.angularVelocity = Transform(to.angularMomentum, Matrix{ { car.base, car.at + Car::kWorldInverseInertia } });
     const float turning = Dot(to.angularVelocity, to.angularVelocity);
     IF (turning > kFastestTurn * kFastestTurn)
     {
         to.angularVelocity = to.angularVelocity * (kFastestTurn / Sqrt(turning));
-        to.angularMomentum = Transform(to.angularVelocity, Matrix{ { car.base, car.at + Car::kWorldInertia } }, kFrame);
+        to.angularMomentum = Transform(to.angularVelocity, Matrix{ { car.base, car.at + Car::kWorldInertia } });
     }
     to.position = MulAdd(to.velocity, dt, from.position);
     lift::VSet(t_context->v1.u8, (to.angularVelocity * dt).v);
@@ -142,7 +123,7 @@ static void Step(Car car, State to, State from, Rates rates, float dt)
             rate.spin = 0.0f;
         }
         const float a = wheel.travelTop, b = wheel.travelBottom;
-        now.spring = Clamp(MulAdd(rate.spring, dt, was.spring), Select(a - b, b, a), Select(a - b, a, b));
+        now.spring = Clamp(MulAdd(rate.spring, dt, was.spring), Lower(a, b), Higher(a, b));
         const float spin = MulAdd(rate.spin, dt, was.spin);
         now.spin = spin;
         float angle = MulAdd(spin, dt, was.angle);

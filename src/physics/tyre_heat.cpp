@@ -34,13 +34,13 @@ static void Update(Car car, Wheel wheel, float dt)
     float side = 1.0f;
     IF (wheel.side < 0.0f)
         side = -1.0f;
-    const float gained = Ramp(-(wheel.slipAngle * side), settings.camberGainTo, 0.0f, settings.camberGainFrom, settings.camberGainMost * kDegrees);
+    const float gained = Ramp(-(wheel.slipSideMean * side), settings.camberGainTo, 0.0f, settings.camberGainFrom, settings.camberGainMost * kDegrees);
     const float tilt = SubMul(SubMul(lean, gained, side), settings.camberBias * kDegrees, side);
 
     const float left = wheel.treadLeft, middle = wheel.treadMiddle, right = wheel.treadRight, core = wheel.core;
     const float temperature = MulAdd((right + middle) + left, 0.333332986f, core);
     const float load = wheel.suspensionLoad + wheel.aeroLoad;
-    const float slip = SlipWidth(tyre, load) / SlipWidth(tyre, car.mass * kReferenceLoad) * wheel.slip;
+    const float slip = SlipWidth(tyre, load) / SlipWidth(tyre, car.mass * kReferenceLoad) * wheel.slipMean;
     const float speed = Length(PointVelocity(car, wheel.contactPoint - car.position));
 
     // the tread loses heat to the air, faster at speed and faster again when hot

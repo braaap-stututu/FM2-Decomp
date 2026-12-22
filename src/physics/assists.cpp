@@ -52,10 +52,10 @@ static void Control(Car car)
         from = car.stabilityAngle;
         full = car.stabilityAngleFull;
     }
-    const float angle = (car.wheel(3).slipAngle + car.wheel(2).slipAngle) * 0.5f;
+    const float angle = (car.wheel(3).slipSideMean + car.wheel(2).slipSideMean) * 0.5f;
     IF (std::fabs(angle) < from)
         return;
-    const float lo = Select(from - full, full, from), hi = Select(from - full, from, full);
+    const float lo = Lower(from, full), hi = Higher(from, full);
     const float size = std::fabs(angle);
     const float amount = Select(lo - size, 0.0f, Select(size - hi, 1.0f, (size - lo) / (hi - lo)));
     stability_brakes::Apply(car, false, angle > 0.0f, amount);
@@ -76,7 +76,7 @@ static void Update(Car car)
     const float axle = car.driveWheel(1).spin + car.driveWheel(0).spin;
     float turning;
     IF (car.driven == 2)
-        turning = MulAdd((car.driveWheel(3).spin + car.driveWheel(2).spin) * car.rearRatio, 0.5f, axle * car.frontRatio * 0.5f);
+        turning = MulAdd((car.driveWheel(3).spin + car.driveWheel(2).spin) * car.rearDifferential.ratio, 0.5f, axle * car.frontDifferential.ratio * 0.5f);
     else
         turning = axle * car.axleRatio;
     car.gearboxOut = turning * 0.5f;
@@ -132,7 +132,7 @@ static void Abs(Car car)
         }
         IF (!(wheel.brake > 0.0f))
             continue;
-        IF ((wheel.slipRatio > limit && wheel.spin <= 0.0f) || (wheel.slipRatio < -limit && wheel.spin >= 0.0f)) // locking
+        IF ((wheel.slipForwardMean > limit && wheel.spin <= 0.0f) || (wheel.slipForwardMean < -limit && wheel.spin >= 0.0f)) // locking
             wheel.brake = 0.0f;
         else
         {
@@ -171,9 +171,9 @@ static void TractionControl(Car car)
     for (uint32_t i = 0; i < wheels; i++)
     {
         const Wheel wheel = car.driveWheel(i);
-        angle = wheel.slipAngle + angle;
+        angle = wheel.slipSideMean + angle;
         slide = wheel.slideForward + slide;
-        const float driving = wheel.slipRatio * direction;
+        const float driving = wheel.slipForwardMean * direction;
         slip = Select(-driving, 0.0f, driving) + slip;
     }
     slip = slip * share;
@@ -182,10 +182,10 @@ static void TractionControl(Car car)
     // full power up to the limit, none past limit + width; the limit comes down as the driven wheels slide sideways
     const float sideways = Ramp(angle, 0.0f, 1.0f, 1.0f, settings.tractionSideways(car.driven, car.assistPreset != 0));
     const float a = sideways * limit, b = a + settings.tractionWidth;
-    const float none = Select(a - b, b, a), all = Select(a - b, a, b);
+    const float none = Lower(a, b), all = Higher(a, b);
     car.throttleCut = Select(none - slip, 0.0f, Select(slip - all, 1.0f, (slip - none) / (all - none)));
 
-    IF (car.tractionHoldsWheels == 1 && slip > car.tractionSlip)
+    IF (car.clutchMode == 1 && slip > car.tractionSlip)
     {
         // and hold the wheels themselves back to the limit
         const float cut = (1.0f - Clamp(car.tractionSlip / slip, 0.0f, 1.0f)) * (slide * share);

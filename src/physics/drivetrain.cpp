@@ -1,11 +1,11 @@
 // From the engine to the wheels: the engine's torque (8265F948 on the map 8265F878), the clutch (82666A68), the brakes
 // (826698B0), and the wheels' and engine's accelerations through a limited-slip differential (8266AA18).
 // Torques are in 100 Nm, inertias in 100 kg m^2.
-#include "physics/car.h"
+#include "physics/forces.h"
 
-PPC_FUNC(sub_8265F558);
 PPC_FUNC(sub_82667AF0);
-PPC_FUNC(sub_82666B38);
+PPC_FUNC(sub_82666B38); // the automatic clutch
+PPC_FUNC(sub_82572AF8); // solves a 4x4
 
 namespace physics
 {
@@ -16,7 +16,7 @@ PHYSICS_BRANCHES
 static float Torque(Engine engine, float throttle, float speed)
 {
     const float last = engine.mapLast;
-    const float x = Clamp(speed, Select(-last, last, 0.0f), Select(-last, 0.0f, last));
+    const float x = Clamp(speed, Lower(0.0f, last), Higher(0.0f, last));
     const uint32_t cell = std::min(uint32_t(int64_t(engine.mapPerStep * x)), engine.mapCount - 2);
     const float part = SubMul(x, engine.mapStep, float(cell)) * engine.mapPerStep;
     const float closed = MulAdd(engine.mapClosed[cell + 1] - engine.mapClosed[cell], part, engine.mapClosed[cell]);
@@ -42,7 +42,7 @@ static float Torque(Car car)
 {
     const Engine engine = car.engine;
     const float speed = engine.speed;
-    const float throttle = CallGame(sub_8265F558, car.base, car.at + 0x4E0); // (what the driver and the limiter leave)
+    const float throttle = float(car.throttle) * 0.00392156886f; // / 255
     float torque = engine_map::Torque(engine, throttle, speed);
     IF (torque > 0.0f)
     {
@@ -86,7 +86,7 @@ static float Torque(Car car, float engineTorque)
     const float slipping = SubMul(car.engine.speed, car.gearboxOut, car.currentRatio());
     const float full = lift::Load<float>(car.base, 0x829B6700); // 31.4 rad/s, 300 rpm
     const float holds = AtLeast(std::fabs(engineTorque) + 4.0f, car.clutchLeast);
-    const float lo = Select(-full - full, full, -full), hi = Select(-full - full, -full, full);
+    const float lo = Lower(-full, full), hi = Higher(-full, full);
     const float inside = MulSub((slipping - lo) / (hi - lo), 2.0f, 1.0f);
     const float way = Select(lo - slipping, -1.0f, Select(slipping - hi, 1.0f, inside));
     return way * (holds * (1.0f - car.clutchPedal));
@@ -114,6 +114,7 @@ static float Response(Settings settings, float pedal)
 // The brake torque on a wheel, against its spin (easing off below pi rad/s)
 static float Torque(Car car, Wheel wheel)
 {
+    const StackFrame frame(car.base, 144);
     IF (car.assistPreset == 0)
     {
         wheel.braking = Response(Settings(car.base), wheel.brake) * wheel.brakeStrength * wheel.brakeHealth;
@@ -156,21 +157,66 @@ PHYSICS_MODEL(826617E0, Float, 0x200)
 }
 } // namespace wheel_inertia
 
+namespace gauges
+{
+PHYSICS_BRANCHES
+// The engine's torque and power, and each as a share of the most it has
+static void Show(Car car, float torque, float acceleration)
+{
+    const Engine engine = car.engine;
+    const auto share = [](float v) { return Clamp(v, -1.0f, 1.0f); };
+    engine.torque = torque;
+    float ofTorque;
+    IF (torque < 0.0f)
+        ofTorque = -(car.perMostDrag * torque);
+    else
+        ofTorque = car.perMostTorque * torque;
+    const float power = engine.speed * torque;
+    engine.power = power;
+    engine.torqueShare = share(ofTorque);
+    float ofPower;
+    IF (power < 0.0f)
+        ofPower = -(car.perMostDragPower * power);
+    else
+        ofPower = car.perMostPower * power;
+    engine.torqueLeft = SubMul(torque, acceleration, engine.inertia);
+    engine.powerShare = share(ofPower);
+}
+} // namespace gauges
+
+// What a differential passes from its faster side to the slower: more under load, all it has from fullLockSpeed apart
+static float Lock(Differential differential, float load, float apart)
+{
+    const float most = Ramp(load, 0.0f, differential.lockIdle, differential.fullLoad, differential.lockLoaded);
+    return Ramp(apart, -differential.fullLockSpeed, -most, differential.fullLockSpeed, most);
+}
+// Slow wheels are made up to four times as heavy to turn: twice by Steadying, twice by the car's speed
+static float SpeedScale(Car car) { return Ramp(Dot(car.velocity, car.velocity), 0.0f, 2.0f, 400.0f, 1.0f) * car.inertiaScale; }
+static float WheelInertia(Wheel wheel, float scale)
+{
+    return wheel_inertia::Steadying(wheel) * (wheel.tyre.inertia + wheel.inertia) * scale;
+}
+// The brake and the tyre on a wheel, 100 Nm
+static float Resisting(Car car, Wheel wheel)
+{
+    const float brake = brakes::Torque(car, wheel);
+    return SubMul(brake, wheel.radius, wheel.forceForward);
+}
+
 namespace drivetrain
 {
 PHYSICS_BRANCHES
-static void Accelerate(Car car, Rates rates)
+void Accelerate(Car car, Rates rates)
 {
+    const StackFrame frame(car.base, 336);
     const Wheel a = car.driveWheel(0), b = car.driveWheel(1), c = car.driveWheel(2), d = car.driveWheel(3);
     const Engine engine = car.engine;
     const Differential differential = car.differential;
     const float ratio = car.currentRatio(), final = differential.ratio;
     const float shaft = car.shaftInertia * car.inertiaScale, gears = car.gearInertia * car.inertiaScale;
 
-    // the wheels turn twice as hard at a standstill as from 20 m/s up (on top of Steadying)
-    const float scale = Ramp(Dot(car.velocity, car.velocity), 0.0f, 2.0f, 400.0f, 1.0f) * car.inertiaScale;
-    const auto inertia = [&](Wheel w) { return wheel_inertia::Steadying(w) * (w.tyre.inertia + w.inertia) * scale; };
-    const float ia = inertia(a), ib = inertia(b), ic = inertia(c), id = inertia(d);
+    const float scale = SpeedScale(car);
+    const float ia = WheelInertia(a, scale), ib = WheelInertia(b, scale), ic = WheelInertia(c, scale), id = WheelInertia(d, scale);
 
     const float throttleCut = car.throttleCut;
     float torque = engine_torque::Torque(car);
@@ -191,26 +237,18 @@ static void Accelerate(Car car, Rates rates)
     const float load = ratio * passed * car.gearEfficiency * final;
     reflected = reflected * final * final;
 
-    // the differential holds the faster wheel back, more under load
-    const float most = Ramp(load, 0.0f, differential.lockIdle, differential.fullLoad, differential.lockLoaded);
-    const float lock = Ramp(a.spin - b.spin, -differential.fullLockSpeed, -most, differential.fullLockSpeed, most);
-
-    const auto resisting = [&](Wheel w)
-    {
-        const float brake = brakes::Torque(car, w);
-        return SubMul(brake, w.radius, w.forceForward);
-    };
+    const float lock = Lock(differential, load, a.spin - b.spin);
     const float half = load * 0.5f;
-    const float ta = (resisting(a) + half) - lock;
-    const float tb = (resisting(b) + lock) + half;
+    const float ta = (Resisting(car, a) + half) - lock;
+    const float tb = (Resisting(car, b) + lock) + half;
     // both wheels turn the shaft, so each one's torque speeds the other up:
     // (ia + r/4) a' + r/4 b' = ta and the same for b, solved
     const float whole = MulAdd(ib + ia, reflected, ib * ia * 4.0f);
     const float across = ta * reflected - tb * reflected, back = tb * reflected - ta * reflected;
     const float da = MulAdd(ta * ib, 4.0f, across) / whole;
     const float db = MulAdd(tb * ia, 4.0f, back) / whole;
-    const float dc = resisting(c) / ic;
-    const float dd = resisting(d) / id;
+    const float dc = Resisting(car, c) / ic;
+    const float dd = Resisting(car, d) / id;
     float de;
     IF (car.declutched == 0)
         de = (db + da) * final * 0.5f * ratio;
@@ -224,30 +262,90 @@ static void Accelerate(Car car, Rates rates)
     rates.engine = de;
     rates.clutch = CallGame(sub_82666B38, car.base, car.at);
 
-    // for the gauges
-    const auto share = [](float v) { return Clamp(v, -1.0f, 1.0f); };
-    engine.torque = torque;
-    float ofTorque;
-    IF (torque < 0.0f)
-        ofTorque = -(car.perMostDrag * torque);
-    else
-        ofTorque = car.perMostTorque * torque;
-    const float power = engine.speed * torque;
-    engine.power = power;
-    engine.torqueShare = share(ofTorque);
-    float ofPower;
-    IF (power < 0.0f)
-        ofPower = -(car.perMostDragPower * power);
-    else
-        ofPower = car.perMostPower * power;
-    engine.torqueLeft = SubMul(torque, de, engine.inertia);
-    engine.powerShare = share(ofPower);
+    gauges::Show(car, torque, de);
 }
 PHYSICS_MODEL(8266AA18, None, 0x0)
 {
     Accelerate(Car{ { base, ctx.r3.u32 } }, Rates{ { base, ctx.r4.u32 } });
 }
 } // namespace drivetrain
+
+namespace drivetrain_4wd
+{
+PHYSICS_BRANCHES
+// Three differentials: one between the front and the rear, and one on each axle. Wheels a and b are the front axle's
+void Accelerate(Car car, Rates rates)
+{
+    const StackFrame frame(car.base, 416);
+    const Wheel a = car.driveWheel(0), b = car.driveWheel(1), c = car.driveWheel(2), d = car.driveWheel(3);
+    const Engine engine = car.engine;
+    const Differential front = car.frontDifferential, rear = car.rearDifferential;
+    const float ratio = car.currentRatio(), toFront = front.ratio, toRear = rear.ratio;
+    const float shaft = car.shaftInertia * car.inertiaScale;
+    float gears = car.gearInertia * car.inertiaScale;
+    const float scale = SpeedScale(car);
+    const float ia = WheelInertia(a, scale), ib = WheelInertia(b, scale), ic = WheelInertia(c, scale), id = WheelInertia(d, scale);
+
+    const float throttleCut = car.throttleCut;
+    float torque = engine_torque::Torque(car);
+    torque = MulAdd(-torque, throttleCut, torque);
+    float passed;
+    IF (car.declutched == 0)
+    {
+        passed = torque;
+        gears = MulAdd(ratio * ratio, engine.inertia, gears);
+    }
+    else
+        passed = clutch::Torque(car, torque);
+    const float geared = car.gearEfficiency * ratio * passed;
+    const float load = car.axleRatio * geared;
+
+    const float frontLock = Lock(front, load, a.spin - b.spin);
+    const float ta = Resisting(car, a) - frontLock, tb = Resisting(car, b) + frontLock;
+    const float rearLock = Lock(rear, load, c.spin - d.spin);
+    const float tc = Resisting(car, c) - rearLock, td = Resisting(car, d) + rearLock;
+    // the axles' speeds, with wheels of different sizes evened out
+    const float apart = MulSub((a.spin + b.spin) * 0.5f, c.perRadius * a.radius, (d.spin + c.spin) * 0.5f);
+    const float centreLock = Lock(car.centreDifferential, load, apart) * 2.0f;
+    const float frontDrive = MulAdd(geared * toFront, 0.25f, -centreLock * 0.5f);
+    const float rearDrive = MulAdd(geared * toRear, 0.25f, centreLock * 0.5f);
+
+    // every wheel turns the gears, and so all the others: four equations for the four accelerations
+    const float turned = MulAdd(shaft, 0.25f, gears * 0.0625f);
+    const float ff = turned * toFront * toFront, rr = turned * toRear * toRear;
+    const float fr = gears * toRear * toFront * 0.0625f;
+    const float matrix[16] = { ia + ff, ff, fr, fr, //
+                               ff, ib + ff, fr, fr, //
+                               fr, fr, ic + rr, rr, //
+                               fr, fr, rr, id + rr };
+    const float torques[4] = { frontDrive + ta, frontDrive + tb, tc + rearDrive, td + rearDrive };
+    for (uint32_t i = 0; i < 16; i++)
+        lift::Store<float>(car.base, frame.at + 112 + i * 4, matrix[i]);
+    for (uint32_t i = 0; i < 4; i++)
+        lift::Store<float>(car.base, frame.at + 96 + i * 4, torques[i]);
+    lift::VSet(t_context->v1.u8, lift::LoadV(car.base, frame.at + 96));
+    t_context->r4.u64 = frame.at + 112;
+    CallGame(sub_82572AF8, car.base, frame.at + 96); // (solves it)
+    const auto turn = [&](uint32_t i) { return lift::Load<float>(car.base, frame.at + 96 + i * 4); };
+
+    float de;
+    IF (car.declutched == 0)
+        de = MulAdd((turn(3) + turn(2)) * toRear, 0.5f, (turn(1) + turn(0)) * toFront * 0.5f) * 0.5f * ratio;
+    else
+        de = (torque - passed) / engine.inertia;
+    rates.setWheelSpin(car.wheelIndex(a), turn(0));
+    rates.setWheelSpin(car.wheelIndex(b), turn(1));
+    rates.setWheelSpin(car.wheelIndex(c), turn(2));
+    rates.setWheelSpin(car.wheelIndex(d), turn(3));
+    rates.engine = de;
+    rates.clutch = CallGame(sub_82666B38, car.base, car.at);
+    gauges::Show(car, torque, de);
+}
+PHYSICS_MODEL(8266AEB8, None, 0x0)
+{
+    Accelerate(Car{ { base, ctx.r3.u32 } }, Rates{ { base, ctx.r4.u32 } });
+}
+} // namespace drivetrain_4wd
 } // namespace physics
 
 PHYSICS_REPLACE(8265F878, physics::engine_map)
@@ -256,3 +354,4 @@ PHYSICS_REPLACE(82666A68, physics::clutch)
 PHYSICS_REPLACE(826698B0, physics::brakes)
 PHYSICS_REPLACE(826617E0, physics::wheel_inertia)
 PHYSICS_REPLACE(8266AA18, physics::drivetrain)
+PHYSICS_REPLACE(8266AEB8, physics::drivetrain_4wd)

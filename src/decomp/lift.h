@@ -224,6 +224,7 @@ struct LiftStats
     // 64; 20 Dec: TireAeroHack 82663DF0 more than 128)
     static constexpr int kCoverWords = 4;
     std::atomic<uint64_t> covered[kCoverWords] = {};
+    std::atomic<uint32_t> windowEnds{ 0 }, windowCalls{ 0 }; // FM2_LIFT_RATE
     LiftStats* next = nullptr;
     LiftStats(uint32_t a, LiftReturn r, uint32_t branches, uint32_t outs = 0);
 };

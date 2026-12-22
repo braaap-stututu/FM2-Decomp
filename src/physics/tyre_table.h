@@ -40,7 +40,7 @@ struct LoadSpot
     LoadSpot(const TyreTable& t, float wanted)
     {
         const float first = t.loadFirst, limit = t.loadLimit;
-        load = Clamp(wanted, Select(first - limit, limit, first), Select(first - limit, first, limit));
+        load = Clamp(wanted, Lower(first, limit), Higher(first, limit));
         const float along = load - first;
         row = std::min(uint32_t(int64_t(t.perLoadStep * along)), t.loads - 2);
         part = SubMul(along, t.loadStep, float(row)) * t.perLoadStep;
@@ -51,7 +51,7 @@ struct LoadSpot
     float friction(const TyreTable& t, float slip) const
     {
         const float first = t.slipFirst, last = t.slipLast;
-        const float along = Clamp(slip, Select(first - last, last, first), Select(first - last, first, last)) - first;
+        const float along = Clamp(slip, Lower(first, last), Higher(first, last)) - first;
         const uint32_t cell = std::min(uint32_t(int64_t(t.perSlipStep * along)), t.slips - 2);
         const float q = SubMul(along, t.slipStep, float(cell)) * t.perSlipStep;
         const auto curve = [&](uint32_t r) { return MulAdd(t.force(r, cell + 1) - t.force(r, cell), q, t.force(r, cell)); };

@@ -1,19 +1,13 @@
 // The suspension force of one wheel (the game's 82665D18): spring, anti-roll bar, bump stop and damper, along the
 // ground's normal.
-#include "physics/car.h"
+#include "physics/forces.h"
 
 namespace physics::suspension
 {
 constexpr float kMostPull = -0.490332514f; // -g / 20, per car mass
 
-struct Out : Object
-{
-    VECTOR(all, 0x0);
-    ARRAY(float, axis, 0x0);
-};
-
 PHYSICS_BRANCHES
-static void Force(Car car, Out force, Out torque, Wheel wheel)
+void Force(Car car, Out force, Out torque, Wheel wheel)
 {
     for (int i = 2; i >= 0; i--)
         force.axis[i] = 0.0f, torque.axis[i] = 0.0f;
@@ -51,7 +45,7 @@ static void Force(Car car, Out force, Out torque, Wheel wheel)
         damped = MulAdd(Select(opening, 0.0f, -opening), wheel.bumpStopDamping, damped);
     }
     const float a = -wheel.reboundForceMost, b = wheel.bumpForceMost;
-    damped = Clamp(damped, Select(a - b, b, a), Select(a - b, a, b));
+    damped = Clamp(damped, Lower(a, b), Higher(a, b));
 
     float total = damped + held;
     IF (total > 0.0f)

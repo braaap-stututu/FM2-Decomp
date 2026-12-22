@@ -513,7 +513,26 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
     // calls seconds into a race and a branch that first runs later (a spin, a wall) was never checked (2 Dec: 95 of 213
     // physics functions with an unchecked branch had hit the cap)
     static const uint32_t maxCalls = getenv("FM2_LIFT_MAX_CALLS") ? uint32_t(atoi(getenv("FM2_LIFT_MAX_CALLS"))) : 1024;
-    if ((s.calls >= 64 && allCovered()) || s.calls >= maxCalls || s.big || s.escaped || s.unchecked >= maxUnchecked)
+    // FM2_LIFT_RATE=<n>: about n checks a second of each function for the whole run, up to the cap, whatever branches have
+    // run (22 Dec: a wheel function reaches 16,384 calls 2 s into a race, and one without branches stopped at 64, so
+    // the readable model's clamps and ramps were only ever checked at the speeds of the start)
+    static const uint32_t rate = getenv("FM2_LIFT_RATE") ? uint32_t(atoi(getenv("FM2_LIFT_RATE"))) : 0;
+    if (rate && s.calls >= 64)
+    {
+        static const auto t0 = std::chrono::steady_clock::now();
+        thread_local uint32_t random = 2463534242u;
+        random ^= random << 13, random ^= random >> 17, random ^= random << 5;
+        const uint32_t ms = uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+        if (ms >= s.windowEnds)
+            s.windowEnds = ms + 150 + random % 100, s.windowCalls = 0; // (uneven, so it doesn't lock onto one car or wheel)
+        if (s.windowCalls >= (rate + 4) / 5 || (random >> 16) % 8)
+        {
+            original(ctx, base);
+            return;
+        }
+        s.windowCalls++;
+    }
+    if ((!rate && s.calls >= 64 && allCovered()) || s.calls >= maxCalls || s.big || s.escaped || s.unchecked >= maxUnchecked)
     {
         original(ctx, base);
         return;
@@ -738,11 +757,22 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         outerLog->insert(outerLog->end(), log.begin(), log.end());
     t_depth--;
 
+    // FM2_LIFT_STACK_NOTE=1 (the readable model, 22 Dec): only a note in the log, and the results are compared all the
+    // same. The model's functions leave other things on the stack than the game's, and game functions they call load
+    // whole vectors with a lane nobody set; the poison there differs from the original's leftovers, so a value that
+    // matters shows in the results
+    static const bool stackNote = getenv("FM2_LIFT_STACK_NOTE") && atoi(getenv("FM2_LIFT_STACK_NOTE"));
     if (const uint32_t dropped = dropsStackStore())
     {
-        stackWrong(dropped);
-        s.calls++;
-        return;
+        if (!stackNote)
+        {
+            stackWrong(dropped);
+            s.calls++;
+            return;
+        }
+        static std::atomic<uint32_t> notes{ 0 };
+        if (notes++ < 40)
+            Log("lift: %08X note: reads %08X (sp-0x%X) unwritten, which the original writes", s.address, dropped, sp - dropped);
     }
     // dead on return: the stack below r1, and the parameter save area above it, which is the callee's to use
     auto dead = [sp](uint32_t a) { return a < sp + 0x60 && a >= sp - 0x10000; };

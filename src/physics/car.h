@@ -12,6 +12,14 @@ struct Surface : Object
     FIELD(float, heating, 0x4);       // how much of the sliding heats and wears the tyre
     FIELD(float, looseness, 0x8);     // 0: slip peaks where the tyre's does; 1: at loosePeak
     FIELD(float, loosePeak, 0x10);    // degrees
+    // the drag of rolling over it, in shares of the load: from *Slow at one speed (m/s) to *Fast at the other
+    FIELD(float, dragSpeedSlow, 0x1C);
+    FIELD(float, dragSideSlow, 0x20);
+    FIELD(float, dragForwardSlow, 0x24);
+    FIELD(float, dragSpeedFast, 0x28);
+    FIELD(float, dragSideFast, 0x2C);
+    FIELD(float, dragForwardFast, 0x30);
+    FIELD(float, dragTurns, 0x34); // how much of the drag also turns the car
 };
 struct SurfaceTable : Object
 {
@@ -29,6 +37,7 @@ struct Contact : Object
 struct TyreData : Object
 {
     FIELD(float, sideGrip, 0xC);
+    FIELD(float, brakeGrip, 0x10);
     static constexpr uint32_t kSideTable = 0x24, kForwardTable = 0x384; // TyreTable
     // grip against load (100 N): the load axis' ends, then the values there
     FIELD(float, loadLow, 0x24);
@@ -79,12 +88,22 @@ struct TyreData : Object
     FIELD(float, camberShift, 0xBE4);
 };
 
+// A value and its mean over the last four substeps
+struct History : Object
+{
+    FIELD(float, now, 0x0);
+    FIELD(float, mean, 0x4);
+    ARRAY(float, last, 0x8);
+};
+
 // One wheel, 0x3C0 bytes, four from car+0x11D0
 struct Wheel : Object
 {
     FIELD(float, spin, 0x8);          // rad/s
     FIELD(float, sinceRelease, 0x14); // s since the ABS last let go
     FIELD(float, brake, 0x18);        // 0-1
+    FIELD(float, slipLately, 0x1C);   // 0-1, follows a tenth of slipMean (for effects?)
+    FIELD(float, brakeHeat, 0x20);    // 0-1
     FIELD(float, treadLeft, 0x2C); // one edge, the middle, the other edge (F)
     FIELD(float, treadMiddle, 0x30);
     FIELD(float, treadRight, 0x34);
@@ -105,6 +124,7 @@ struct Wheel : Object
     FIELD(float, forwardForceShare, 0x70);
     FIELD(float, sideFriction, 0x74);
     FIELD(float, forwardFriction, 0x78);
+    FIELD(float, yawTorque, 0x7C); // 100 Nm
     FIELD(float, loadShare, 0x80);
     VECTOR(groundNormal, 0x90);
     VECTOR(contactPoint, 0xA0);
@@ -137,14 +157,22 @@ struct Wheel : Object
     FIELD(float, bumpStopDamping, 0x328);
     FIELD(float, springRest, 0x32C);
     PART(Contact, contactData, 0x120);
-    FIELD(float, slipRatio, 0x1F0);
-    FIELD(float, slipAngle, 0x208);
-    FIELD(float, slip, 0x220); // combined
+    // their means over the last four substeps, which the assists and the tyre's heat go by
+    FIELD(float, slipForwardMean, 0x1F0);
+    FIELD(float, slipSideMean, 0x208);
+    FIELD(float, slipMean, 0x220); // combined
+    // what has such a mean, from forceForward (0x1BC) to suspensionLoad (0x264)
+    static constexpr uint32_t kHistories = 8;
+    History history(uint32_t i) const { return History{ { base, at + 0x1BC + i * 0x18 } }; }
+    FIELD(float, slipForwardMeanLast, 0x27C); // the substep before's, and how fast it changes (1/s)
+    FIELD(float, slipForwardMeanRate, 0x280);
     FIELD(float, suspensionLoad, 0x264); // 100 N
     FIELD(float, aeroLoad, 0x284);
     FIELD(float, slideSide, 0x288); // the contact patch's sliding velocity, m/s
     FIELD(float, groundSpeed, 0x28C);
     FIELD(float, slideForward, 0x290);
+    VECTOR(sideways, 0x2B0); // along the ground: the way the wheel's axle points, and the way it rolls
+    VECTOR(ahead, 0x2C0);
     FIELD(uint8_t, touching, 0x2EC);
     FIELD(float, travelTop, 0x330);   // the travel's ends
     FIELD(float, travelBottom, 0x334);
@@ -157,10 +185,19 @@ struct Wheel : Object
     FIELD(float, coldTemperature, 0x348);
     FIELD(float, coldPressure, 0x34C);
     FIELD(float, baseGrip, 0x370);
+    FIELD(float, springSpeed, 0x338);       // m/s, by the ground contact; opening
     FIELD(float, side, 0x3A0); // its place across the car: the sign tells the side
     POINTER(TyreData, tyre, 0x3B0);
 
     Contact ground() const { return touching ? contactData : Contact{ { base, 0 } }; }
+};
+
+struct AntiRollBar : Object
+{
+    POINTER(Wheel, left, 0x0);
+    POINTER(Wheel, right, 0x4);
+    FIELD(float, rate, 0x8);
+    FIELD(float, damping, 0xC);
 };
 
 // The engine, inside the car at +0x624
@@ -204,6 +241,7 @@ struct Differential : Object
 // What a step changes: the rates the integrator takes
 struct WheelRates : Object
 {
+    ARRAY(float, record, 0x34); // copies of the wheel's forces, slips and load (step.cpp)
     FIELD(float, spring, 0x2C); // m/s
     FIELD(float, spin, 0x30);   // rad/s^2
 };
@@ -218,6 +256,17 @@ struct Rates : Object
     void setWheelSpin(uint32_t wheel, float v) const { lift::Store<float>(base, at + wheel * 0x34 + 0x30, v); }
 };
 
+// A wing: the front bumper's or the rear one. Coefficients are 100 N per (m/s)^2
+struct AeroPart : Object
+{
+    VECTOR(arm, 0x0); // where its axle is from the centre of mass, in the car's axes
+    FIELD(float, drag, 0x10);
+    FIELD(float, dragSide, 0x14);
+    FIELD(float, downforce, 0x18);
+    FIELD(float, zeroDownforce, 0x1C); // the cosine to the way the car moves at which none is left
+    FIELD(float, lever, 0x20);         // how far past the axle it acts, in shares of the arm
+};
+
 struct Car : Object
 {
     VECTOR(position, 0x10);
@@ -227,6 +276,13 @@ struct Car : Object
     VECTOR(velocity, 0x50);
     VECTOR(angularVelocity, 0x60);
     VECTOR(angularMomentum, 0x70);
+    VECTOR(acceleration, 0xE80); // m/s^2, and the means over four substeps of its three parts
+    static constexpr uint32_t kAccelerationMeans = 0xEC0;
+    FIELD(uint8_t, substep, 0xF1C); // 0-3, the place in the histories
+    FIELD(float, sinceSquared, 0xF14); // s since the orientation was last made orthogonal again
+    FIELD(float, clutchTime, 0xF38);   // s in this clutchMode
+    FIELD(uint8_t, light, 0x3A1C);     // a simpler step: no heat in the brakes and more left out
+    static constexpr uint32_t kOrientation = 0x20;                              // Matrix
     static constexpr uint32_t kWorldInertia = 0x80, kWorldInverseInertia = 0xB0; // Matrix
     FIELD(float, mass, 0xE0);
     FIELD(float, perMass, 0xE4);
@@ -261,6 +317,7 @@ struct Car : Object
     FIELD(float, chargerShareLow, 0xC38);
     FIELD(float, chargerShareHigh, 0xC3C);
     FIELD(float, clutchPedal, 0xC50);     // 1: pressed
+    FIELD(float, clutchSlip, 0xD38);      // rad/s, the last substep's
     FIELD(int32_t, declutched, 0xC54);    // the clutch slips: engine and wheels turn on their own
     FIELD(float, clutchLeast, 0xC60);     // 100 Nm it always holds
     FIELD(int32_t, gear, 0xC64);          // 0 = reverse
@@ -268,8 +325,9 @@ struct Car : Object
     FIELD(float, shiftRatio, 0xC74);      // the ratio while shifting
     FIELD(uint8_t, shifting, 0xC80);
     float gearRatio(int32_t g) const { return lift::Load<float>(base, at + 0xC64 + (g + 3) * 12); }
-    FIELD(float, frontRatio, 0xCF0);      // four-wheel drive: front and rear axle ratios
-    FIELD(float, rearRatio, 0xD04);
+    PART(Differential, frontDifferential, 0xCF0); // four-wheel drive
+    PART(Differential, rearDifferential, 0xD04);
+    PART(Differential, centreDifferential, 0xD18); // (its ratio isn't used)
     FIELD(float, gearInertia, 0xCE8);
     FIELD(float, shaftInertia, 0xCEC);
     FIELD(float, inertiaScale, 0xD48);
@@ -282,11 +340,49 @@ struct Car : Object
     FIELD(uint32_t, driven, 0xD4C);       // 0, 1: an axle; 2: both
     Wheel driveWheel(uint32_t i) const { return Wheel{ { base, lift::Load<uint32_t>(base, at + 0xD50 + i * 4) } }; }
 
+    // the air. (*Health and *WingGone are guesses from how they're used: factors on it, and wings that give nothing)
+    FIELD(float, frontWeight, 0xFA8);     // the front wheels' share of the weight
+    FIELD(float, frontWingHealth, 0x1030);
+    FIELD(float, bodyAeroHealth, 0x1034);
+    FIELD(float, rearWingHealth, 0x1038);
+    FIELD(float, frontDownforceHealth, 0x103C);
+    FIELD(float, rearDownforceHealth, 0x1040);
+    FIELD(float, bodyAeroScale, 0x1050);
+    FIELD(float, frontDownforceScale, 0x1058);
+    FIELD(float, rearDownforceScale, 0x1060);
+    FIELD(int32_t, rearWingGone, 0x1064);
+    FIELD(int32_t, frontWingGone, 0x1068);
+    FIELD(float, downforceNow, 0x106C);   // 100 N, for telemetry
+    FIELD(float, dragNow, 0x1070);
+    VECTOR(windForce, 0x1090);            // in the car's axes
+    VECTOR(windArm, 0x10A0);
+    FIELD(float, bodyDrag, 0x10B0);
+    FIELD(float, bodyDragRise, 0x10B4);
+    FIELD(float, bodyDragSideFront, 0x10B8);
+    FIELD(float, bodyDragSideRear, 0x10BC);
+    FIELD(float, bodyDownforceFront, 0x10C0);
+    FIELD(float, bodyDownforceRear, 0x10C4);
+    FIELD(float, bodyZeroDownforce, 0x10C8);
+    PART(AeroPart, frontAero, 0x10D0);
+    PART(AeroPart, rearAero, 0x1100);
+    // where the springs carry this much of the car's weight, downforce starts to pass them by, and wholly does
+    FIELD(uint8_t, limitsSpringLoad, 0x11B4);
+    FIELD(float, springLoadFrom, 0x11B8);
+    FIELD(float, springLoadTo, 0x11BC);
+
     // the driver's controls and assists
     FIELD(float, throttleCut, 0xEFC);     // 0-1, by traction control
     FIELD(int32_t, stabilityActing, 0xF08);
     FIELD(int32_t, absActing, 0xF0C);
     FIELD(int32_t, assistPreset, 0xF10);  // fixed limits instead of the car's
+    FIELD(float, yawTorque, 0xF18);       // 100 Nm, the tyres', before the limit
+    FIELD(float, driveGrip, 0xF50);
+    FIELD(float, brakeGripScale, 0xFAC);
+    // the tyres' yaw torque at speed: a factor and a limit, when it adds to the rotation and when it goes against it
+    FIELD(float, yawFactor, 0xFB0);
+    FIELD(float, yawFactorAgainst, 0xFB4);
+    FIELD(float, yawMost, 0xFB8);
+    FIELD(float, yawMostAgainst, 0xFBC);
     FIELD(int32_t, absFitted, 0xF60);
     FIELD(float, absSlipPreset, 0xF64);
     FIELD(float, absSlipFront, 0xF68);    // slip ratio limits: straight ahead, and at full steering
@@ -311,15 +407,26 @@ struct Car : Object
     FIELD(float, steerMost, 0x534);
     FIELD(float, steerWheelMost, 0x538);
     FIELD(float, steerSpeedMost, 0x53C);   // rad/s
+    FIELD(uint32_t, stepping, 0xFE0);     // the State a substep works on, while it does
     FIELD(int32_t, noWheelspin, 0xFDC);    // the driven wheels never spin past the tyre's peak (no traction control then)
-    FIELD(uint32_t, spinTaken, 0xFE0);     // (a record that also counts the spin noWheelspin takes off)
+    FIELD(uint8_t, throttle, 0x11C0);
     FIELD(uint8_t, brakePedal, 0x11C1);
     FIELD(int8_t, steering, 0x11C2);
-    FIELD(int32_t, tractionHoldsWheels, 0x11C8); // 1: also takes spin off the wheels
+    // the automatic clutch: 1 launching, 3 opening, 6 closing (82666B38); 2: waits for the speeds to meet; 8: parked
+    FIELD(int32_t, clutchMode, 0x11C8);
     FIELD(int32_t, plainGrip, 0xF98); // the wheels' base grip and nothing else
     FIELD(uint32_t, tyreSimulation, 0xFD8); // 0: heat, pressure and wear have no effect
     uint32_t wheelIndex(Wheel w) const { return (w.at - at - 0x11D0) / 0x3C0; }
     Wheel wheel(uint32_t i) const { return Wheel{ { base, at + 0x11D0 + i * 0x3C0 } }; }
+    PART(AntiRollBar, frontBar, 0xDD4);
+    PART(AntiRollBar, rearBar, 0xDE4);
+    uint32_t wheelsTouching() const // (the game's 82662230)
+    {
+        uint32_t n = 0;
+        for (uint32_t i = 0; i < 4; i++)
+            n += wheel(i).touching != 0;
+        return n;
+    }
 };
 
 // The velocity of a point of the car, `arm` from its centre of mass (the game's 82675398)
@@ -334,6 +441,16 @@ struct Settings : Object
     FIELD(float, wearEffect, 0x10);
     FIELD(float, camberEffect, 0x14);
     FIELD(float, stabilitySpeed, 0x28);        // mph
+    // gravity's factor: always, with no wheel on the ground, and for each wheel off it
+    FIELD(float, gravity, 0x4C);
+    FIELD(float, gravityFlying, 0x50);
+    FIELD(float, gravityPerWheelOff, 0x54);
+    FIELD(float, brakeGripWithoutAbs, 0xF8);
+    // the body's drag, scaled by speed (m/s)
+    FIELD(float, dragSpeedLow, 0x10C);
+    FIELD(float, dragSpeedHigh, 0x110);
+    FIELD(float, dragFactorLow, 0x114);
+    FIELD(float, dragFactorHigh, 0x118);
     FIELD(float, tractionFastSpeed, 0x2C);     // mph
     FIELD(float, tractionWidth, 0x30);         // slip over which the throttle goes from none cut to all
     // how far traction control's limit comes down as the driven wheels slide sideways, a drivetrain
@@ -342,6 +459,11 @@ struct Settings : Object
         static constexpr uint32_t kAt[3] = { 0x70, 0x6C, 0x74 };
         return driven < 3 ? lift::Load<float>(base, at + kAt[driven] + (preset ? 0xC : 0)) : 1.0f;
     }
+    // how brakes warm up, and cool: at a standstill and more per m/s
+    FIELD(float, brakeHeating, 0x100);
+    FIELD(float, brakeCooling, 0x104);
+    FIELD(float, brakeCoolingPerSpeed, 0x108);
+    FIELD(uint32_t, substeps, 0x11C); // a frame
     float brakePedal(int i) const { return lift::Load<float>(base, at + 0x2B8 + i * 4); } // the pedal's response: x and y of four points
     float brakeResponse(int i) const { return lift::Load<float>(base, at + 0x2C8 + i * 4); }
     FIELD(float, absReapplyPreset, 0x84);

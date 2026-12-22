@@ -7,9 +7,10 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 ## Start here (next session)
 
 **Resumed 21 Dec 2026 21:30.**
-- **Good set: round 109** (`out/lift` = `out/lift-kept109`, `~/fm2-round-state/kept109.txt`; build/deck-tu-kept is built
-  from it): physics 698 of 1,380, **substep 199/235**. Gated at 15 W: racestart 14 s, racefreeze/raceshot/racefps ok,
-  ab -0.4%, handling the same as plain (next bullet). Round 104 is the fallback (`out/lift-kept104`).
+- **Good set: round 110** (22 Dec 02:48; `out/lift` = `out/lift-kept110`, `~/fm2-round-state/kept110.txt`;
+  build/deck-tu-kept is built from it): physics 714 of 1,380, **substep 203/235**. Gated at 15 W: racestart 14 s,
+  racefreeze/raceshot ok, racefps ok on the retry (10,326 frames first, over the 9,800 bound), ab 114.9 against 114.2
+  fps, handling 59.48 m/s over 4 races (59.41-59.53). Round 109 is the fallback (`out/lift-kept109`).
 - **Handling, replicated (21 Dec; `~/fm2-round-state/handrep-21dec/`, `run.sh`, `stats.py`):** 8 interleaved races per
   arm, field mean speed over race clock 34-76 s, exact permutation tests:
 
@@ -28,15 +29,24 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   function is implicated, and the leftover-stack-lane explanation had nothing to explain. `handgate.sh` now judges the
   mean of 4 or more runs.
 - **The readable model, `src/physics/` (started 22 Dec; README there):** the handling functions as plain C++ with named
-  fields, in place of the game's in a check build of its own (`-DFM2_PHYSICS_MODEL=ON`, build/deck-tu-model,
-  `~/fm2-round-state/modelbuild.sh`; `modelcheck.sh <tag> <route>...` runs it). Written so far: tyre force, tyre heat and
-  grip, tyre tables, suspension, engine/clutch/brakes/differential, driver assists, state and integration.
-  **Compiled, not yet checked against the game (22 Dec 00:00).**
+  fields, in place of the game's in a check build of its own (build/deck-tu-model, `~/fm2-round-state/modelbuild.sh`;
+  `modelcheck.sh <tag> <route>...` runs it, `tools/decomp/ranges.py` says what the runs didn't reach). Written: all the
+  forces (gravity, aero, anti-roll, suspension, tyres, yaw limit, holding a parked car), tyre heat and tables, engine,
+  clutch, brakes, two-wheel-drive differential, assists, integration, and the substep and frame around them.
+  - **Checked on an AI race: every function agrees bit for bit** on 16,384 calls each, spread over the race
+    (`FM2_LIFT_RATE`), but for the substep and the frame as wholes, which only ever failed on stack depth (see the log).
+  - **What that doesn't say:** AI cars run with the assist preset on, never stop, never leave the road. On the race alone
+    about half of the model's decisions (branches, clamp and ramp sides) were taken both ways.
+  - The check was tested with seven deliberate mistakes: five caught, down to one rounding; one had no effect by design;
+    two sat in ranges no sampled call reached (slow wheels). The sampling over the whole race and `ranges.py` came of it.
+  - Still the game's own code: four-wheel drive (8266AEB8), ground contact (82665208) and wheel geometry (8265DC68),
+    steering (82669840), clutch control (82666B38), what runs before each frame and substep, TireAeroHack (82663DF0).
 - **Stale failures:** the ledger drops evidence when a function's own body changes, not when a callee's does. On 21 Dec
   82665208, 82664CB0, 82667050, 82668280, 8266B6D8 and 8266B7C0 (the whole substep), all listed as differing, traced
   clean. `LEDGER_FORGET` takes `ADDR=N` to forget one function's archives up to check-beforeN.
 - **Corrected C (`tools/decomp/cfix/`):** replaces Ghidra's C for a function before lifting; checked like the rest.
-- **Round 110** (lift-all66, `~/fm2-round-state/chain110.sh`) started 21 Dec 23:30.
+- **Next round (111):** needs a new lift (`relift.sh 67 66`): since all66, float results of calls in functions that only
+  read f1 (821F8E98). Small, so wait for more to go with it.
 - **The power cap:** a 4 W TDP cap (Steam's slider) made every speed gate fail 20-21 Dec; the user had it restored to
   15 W. Check `/sys/class/hwmon/hwmon7/power1_cap` (15000000) before trusting gates; round2.sh skips gates under 15 W.
 - The user edits the repo too: pull --rebase before push.
