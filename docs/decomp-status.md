@@ -16,11 +16,15 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   handling 59.51 m/s over 4 races (59.41-59.60), about 12,200 frames in 120 s, as round 112's kept build. In the check build
   (stores logged, slow) 8 interleaved races each gave 59.092 (model) and 59.022 (`FM2_DECOMP_OFF=1`), p 0.36: that build's own
   level is about 0.4 lower for both, so judge handling there only against its own off arm (`~/fm2-round-state/handrep-22dec/`).
-- **What is readable, measured in instructions (22 Dec 16:45): all of the handling.** One car's frame and the slipstream (8266B7C0,
-  82673680 and what they call in 82658000-82678000): all 10,760. Of that whole range: 11,624 of 32,664, 35.6%; of what the routes run in it:
-  11,228 of 27,077, 41.5%. **Not written: collisions** (826724A0 -> 826705E8, 82671C48, 82671420; 826738E0; 82676140: 2,153
-  instructions, 569 kept) and about 19,000 of other code, not all looked at (loading, upgrades, small getters). What the model still
-  calls is no physics: memory, a lock, a list (events.cpp), and the tangent's error report for impossible angles.
+- **What is readable, measured in instructions (22 Dec 19:40): handling, collisions, walls and damage.** Of 82658000-82678000: 15,599 of 32,664,
+  47.8%; of what the routes run in it: 15,152 of 27,077, 56.0%. A frame of the world is 82673CB0 (world.cpp). What is left there is loading, upgrades,
+  shapes (each body's virtual +0x28), the search for triangles near a body (the start of 8266F718) and small getters.
+- **Collisions (22 Dec, `_h1`-`_h7` on hd5, hd2c3, race7, crace):** impact.cpp (two bodies), touch.cpp (where they touch), walls.cpp (the
+  track), damage.cpp, world.cpp (loose things; the frame). No normal call differs but in vectors' unused fourth lanes, which
+  `tools/decomp/lanes.py` tells from fields. Springy walls (8266F8F8) ran on one route once (`_h6`, 2,657 calls).
+  Altered states found the friction limit wrong (it goes by the heavier body); crace found the flush-mode bug below.
+- **Flush mode:** the compiler moved vector arithmetic across the switch that flushes denormals (dragNow endless for cars almost standing
+  still). `AfterFlushOn` in lift_vmx.h stops it in the model's build. **The lifted code needs it too: next round.**
 - **[handling-guide.md](handling-guide.md)** says it in plain words, with values read from running races (`~/fm2-round-state/guide/`).
 - **Handling, replicated (21 Dec; `~/fm2-round-state/handrep-21dec/`, `run.sh`, `stats.py`):** 8 interleaved races per
   arm, field mean speed over race clock 34-76 s, exact permutation tests:

@@ -129,6 +129,7 @@ PHYSICS_MODEL(82673680, None, 0x0)
     Update(base, ctx.r3.u32);
 }
 } // namespace drafting
+void Slipstream(uint8_t* base, uint32_t world) { drafting::Update(base, world); }
 } // namespace physics
 
 PHYSICS_REPLACE(826616E8, physics::draft_apply)

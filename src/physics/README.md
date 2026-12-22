@@ -30,6 +30,16 @@ Read `step.cpp` from the bottom up. `frame::Step` is one frame of one car, and i
 3. **At the end of the frame** a racing wheel's force feedback (`force_feedback.cpp`).
 4. **Once for all cars**, before they are stepped: the slipstream (`drafting.cpp`).
 
+All of that is one car. `world.cpp` is a frame of everything: the cars, then things that were knocked over, then every pair
+that can meet, then the track.
+
+| Collisions | File |
+|---|---|
+| where two bodies touch, and which way out is | `touch.cpp` |
+| bounce, friction, the news of it | `impact.cpp` |
+| walls, tyre walls, rumble strips | `walls.cpp` |
+| what breaks | `damage.cpp` |
+
 ## How to read a function
 
 ```cpp
@@ -91,4 +101,4 @@ the game to the last bit. Don't simplify them without checking.
   has, such as a racing wheel (both explained in `src/decomp/lift.cpp`).
 - **Renamed something or changed a comment?** Compare the compiled code before and after: if it is the same, nothing changed.
 
-**Not here:** collisions, loading and set-up.
+**Not here:** loading, set-up, the shapes bodies have, and the search for the track near a body.

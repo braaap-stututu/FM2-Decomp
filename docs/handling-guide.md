@@ -7,8 +7,6 @@ last section says where each part is, for those who do.
 values read from running races on 22 December 2026. Two cars serve as examples: a stock **2006 Mitsubishi Eclipse GT**
 (front-wheel drive, 1,575 kg) and the **2006 Audi R8 race car** (rear-wheel drive, 900 kg).
 
-**Not covered:** collisions with cars and walls. That code hasn't been made readable yet.
-
 ## The ten things that matter most
 
 1. **Cars grip about 40% better than their listed figures.** A hidden factor multiplies every tyre's grip by about 1.43
@@ -277,6 +275,25 @@ What's left for the car **behind**, right in the wake:
   the throttle dumps it.
 - The automatic gearbox won't change up while the driven wheels spin by more than 10% past their best.
 
+## Crashes and damage
+
+- **Every hit between cars has a bounce of 0.1:** they part at a tenth of the speed they met at.
+- **The lighter car is pushed away further** and gets more speed from it.
+- **Hits spin cars less than they should:** 65% of the spin and 55% of the pitch and roll, against cars and walls alike.
+- **Tyre walls push back like springs.** Their damping slows you but never throws you back.
+- **Cones and signs sleep** until something hits them, and again after two seconds of lying still.
+- **What breaks depends on where you are hit,** how hard, and some luck:
+
+| Hit | Can cost you |
+|---|---|
+| Front | straight steering, front downforce |
+| Middle | quick gear changes, low drag |
+| Rear | rear downforce |
+| At a wheel | its brakes and damping, and tyre wear |
+| Where the engine is, front or rear | power, and the clutch |
+
+- **AI cars** never get bent steering, more drag, or weaker brakes or downforce. The rest can break.
+
 ## What to try in tuning
 
 | You want | Look at |
@@ -301,6 +318,7 @@ This table follows from how the model works. I haven't measured lap times for it
 | Suspension; aerodynamics; slipstream | `suspension.cpp`; `aero.cpp`; `drafting.cpp` |
 | Steering; a wheel's force feedback | `steering.cpp`, inner and outer wheel in `state.cpp`; `force_feedback.cpp` |
 | Aids; brakes, engine, differentials | `assists.cpp`; `drivetrain.cpp` |
+| Collisions; damage | `impact.cpp`, `touch.cpp`, `walls.cpp`; `damage.cpp` |
 | Rollover help, limiter, turbo; judder and wind | `controls.cpp`; `chance.cpp` |
 | Every setting by its official name | `settings.h`, values in `Media/physics/PhysicsSettings.ini` |
 | Surfaces | `Media/physics/surfaceTypes.xml` |

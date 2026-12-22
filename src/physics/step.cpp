@@ -266,6 +266,26 @@ PHYSICS_MODEL(8266B7C0, None, 0x0)
     Step(Arg<Car>(base, ctx.r3), float(ctx.f1.f64), ctx.f2.f64);
 }
 } // namespace frame
+namespace elsewhere
+{
+PHYSICS_BRANCHES
+// A car that another console moves (in an online race): only what changes slowly
+static void Step(Car car, float time)
+{
+    const StackFrame stack(car.base, 128);
+    time = Select(time - 0.1f, 0.1f, time);
+    const double wanted = std::ceil(double(uint32_t(Settings(car.base).CarPhysicsUpdateHz)) * double(time));
+    const uint32_t substeps = std::max(uint32_t(int64_t(wanted)), 1u);
+    for (uint32_t i = 0; i < substeps; i++)
+        slow::Update(car, time / float(substeps));
+}
+PHYSICS_MODEL(82669B08, None, 0x0)
+{
+    Step(Arg<Car>(base, ctx.r3), float(ctx.f1.f64));
+}
+} // namespace elsewhere
+void StepElsewhere(Car car, float dt) { elsewhere::Step(car, dt); }
+void StepCar(Car car, float dt) { frame::Step(car, dt, 1.0); }
 } // namespace physics
 
 PHYSICS_REPLACE(8266B560, physics::rates)
@@ -274,3 +294,4 @@ PHYSICS_REPLACE(8266B6D8, physics::substep)
 PHYSICS_REPLACE(82662870, physics::clutch_state)
 PHYSICS_REPLACE(82668280, physics::slow)
 PHYSICS_REPLACE(8266B7C0, physics::frame)
+PHYSICS_REPLACE(82669B08, physics::elsewhere)

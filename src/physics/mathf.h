@@ -147,6 +147,7 @@ inline Vector operator+(Vector a, Vector b) { return OnVectorUnit([&](PPCContext
 inline Vector operator-(Vector a, Vector b) { return OnVectorUnit([&](PPCContext& c) { return lift::vmx::Sub(c, a.v, b.v); }); }
 inline Vector operator*(Vector a, float s) { return OnVectorUnit([&](PPCContext& c) { return lift::vmx::Mul(c, a.v, Vector::All(s).v); }); }
 inline Vector MulAdd(Vector a, float s, Vector b) { return OnVectorUnit([&](PPCContext& c) { return lift::vmx::MAdd(c, a.v, Vector::All(s).v, b.v); }); }
+inline Vector operator-(Vector v) { return { v.v ^ lift::vmx::FromW(0x80000000, 0x80000000, 0x80000000, 0x80000000) }; }
 inline float Dot(Vector a, Vector b)
 {
     return OnVectorUnit([&](PPCContext& c) { return lift::vmx::Dot3(c, a.v, b.v); })[0];

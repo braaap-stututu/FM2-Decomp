@@ -73,6 +73,11 @@ namespace engine_from_wheels
 {
 void Update(Car car); // assists.cpp
 }
+void FindGround(Car car, uint32_t list, uint32_t count, uint32_t wheel, bool held); // contact.cpp
+void StepCar(Car car, float dt);                   // step.cpp: a frame of one car
+void StepElsewhere(Car car, float dt);
+void Slipstream(uint8_t* base, uint32_t world);    // drafting.cpp
+void TurnInertia(Car car);                         // state.cpp: its inertia in the world's axes, as it stands now
 void ForceFeedback(Car car, float dt); // force_feedback.cpp
 namespace assists
 {

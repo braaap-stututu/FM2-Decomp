@@ -20,6 +20,14 @@ struct Body : Object
     FIELD(float, perMass, 0xE4);
     FIELD(uint32_t, world, 0x160);
     FIELD(float, radius, 0x168);     // m: nothing of it is further from its position
+    FIELD(int32_t, isCar, 0x164);
+    // spheres that cover it, which are tried against the track (walls.cpp), and a box round them
+    FIELD(uint32_t, spheres, 0x16C);
+    float sphereRadius(uint32_t i) const { return lift::Load<float>(base, at + 0x170 + i * 32); }
+    Vector sphereCentre(uint32_t i) const { return { lift::LoadV(base, at + 0x180 + i * 32) }; }
+    VECTOR(spheresCentre, 0x470);
+    VECTOR(spheresHalf, 0x480);
+    VECTOR(movedOut, 0x4C0);         // how far hits have moved it this frame
     VECTOR(boxCentre, 0x490);        // its box, in its own axes
     VECTOR(boxHalf, 0x4A0);          // half its width, height and length
     FIELD(uint32_t, surface, 0x4B0); // what it is made of
@@ -43,4 +51,15 @@ struct Push : Object
     VECTOR(place, 0x20);  // of the hit, in the body's own axes
     VECTOR(move, 0x30);   // m, out of the other
 };
+// Calls one of a body's own functions (a virtual): cars, walls and cones each react in their own way
+struct Virtual
+{
+    enum : uint32_t { Asleep = 0x0, WakeUp = 0x4, TellsWorld = 0x8, Friction = 0x10, Move = 0x14, ScaleTorque = 0x18, ScaleWallTorque = 0x1C, MeetTrack = 0x20, MeetTriangles = 0x24, Hit = 0x2C };
+};
+uint32_t Call(Body body, uint32_t which);
+void TakePush(Body body, Push push, bool asIs, float damageScale);
+Vector Own(Body body, Vector v); // a vector of the world along a body's own axes
+bool BoxesOverlap(uint8_t* base, uint32_t a, uint32_t b);      // touch.cpp; each a centre, three axes and half its size
+bool Collide(Body a, Body b, float dt);                    // impact.cpp: hits them against each other if they touch
+bool FindTouch(Body a, Body b, Touch touch, float dt); // where they touch, if they do
 } // namespace physics

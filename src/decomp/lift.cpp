@@ -1253,9 +1253,10 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
             std::string line;
             int n = 0;
             for (const auto& [w, one] : words)
-                if (++n <= 16)
+                if (++n <= 240)
                     line += " " + Hex(w, 8);
-            Log("lift: %08X words that differ (%zu):%s", s.address, words.size(), line.c_str());
+            const auto other = std::count_if(words.begin(), words.end(), [](const auto& w) { return (w.first & 15) != 12; }); // (12: a vector's unused lane)
+            Log("lift: %08X words that differ (%zu, %d not a fourth lane):%s", s.address, words.size(), int(other), line.c_str());
         }
     }
     else

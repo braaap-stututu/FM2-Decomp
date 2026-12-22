@@ -76,6 +76,13 @@ struct Surface : Object
     FIELD(float, dragTurns, 0x34); // how much of the drag also turns the car
     FIELD(float, bumpHeight, 0x38); // m
     FIELD(float, bumpsPerMetre, 0x3C); // of the 64 heights across the pattern
+    // hit by a body (walls.cpp)
+    FIELD(float, scrape, 0x18);          // its friction, a factor on the body's [BodyCollFriction]
+    FIELD(uint8_t, springy, 0x40);       // it gives, like a tyre wall [IsSpringy]
+    FIELD(float, springRate, 0x44);      // [SpringK]
+    FIELD(float, springClosing, 0x48);   // its damping, pushed in and coming back [SpringCompD, SpringRebK]
+    FIELD(float, springOpening, 0x4C);
+    FIELD(float, bounce, 0x94);
 };
 struct SurfaceTable : Object
 {
@@ -479,6 +486,7 @@ struct Car : Object
     PART(Engine, engine, 0x624);
     FIELD(float, idleSpeed, 0xB60);
     FIELD(float, limiterSpeed, 0xB6C);
+    FIELD(uint8_t, engineInFront, 0xBC8);
     FIELD(float, healthNew, 0xB9C); // the engine's health when new and when worn out
     FIELD(float, healthWorn, 0xBA0);
     FIELD(float, fuelIdle, 0xC44); // how fast fuel goes, off the throttle and on it

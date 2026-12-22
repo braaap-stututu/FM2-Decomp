@@ -193,6 +193,7 @@ PHYSICS_MODEL(82664CB0, None, 0x0)
     Find(Arg<Car>(base, ctx.r3), ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32 != 0);
 }
 } // namespace ground_search
+void FindGround(Car car, uint32_t list, uint32_t count, uint32_t wheel, bool held) { ground_search::Find(car, list, count, wheel, held); }
 } // namespace physics
 
 PHYSICS_REPLACE(82665208, physics::contact)

@@ -64,6 +64,7 @@ PHYSICS_MODEL(826752B8, None, 0x0)
     Turn(Car{ { base, ctx.r3.u32 - 0x10 } });
 }
 } // namespace inertia
+void TurnInertia(Car car) { inertia::Turn(car); }
 
 namespace ackermann
 {

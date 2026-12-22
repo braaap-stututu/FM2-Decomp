@@ -1,24 +1,14 @@
 // Two bodies hitting each other, and what that does to them (the game's 826724A0 -> 82671C48, 82671420, 82670300). Where
-// they touch is found by the game's own 826705E8.
+// they touch: touch.cpp.
 #include "physics/impact.h"
 #include "physics/events.h"
 #include "physics/settings.h"
 
 #include "ppc_recomp_shared.h"
 
-PPC_FUNC(sub_825750A0); // whether two boxes overlap
-PPC_FUNC(sub_826705E8); // where two bodies' shapes touch
-
 namespace physics
 {
-static Vector operator-(Vector v) { return { v.v ^ lift::vmx::FromW(0x80000000, 0x80000000, 0x80000000, 0x80000000) }; }
-
-// Calls one of a body's own functions (a virtual): cars, walls and cones each react in their own way
-struct Virtual
-{
-    enum : uint32_t { IsScenery = 0x0, Touched = 0x4, TellsWorld = 0x8, Move = 0x14, ScaleTorque = 0x18, Hit = 0x2C };
-};
-static uint32_t Call(Body body, uint32_t which)
+uint32_t Call(Body body, uint32_t which)
 {
     PPCContext& ctx = *t_context;
     uint8_t* const base = body.base;
@@ -28,6 +18,14 @@ static uint32_t Call(Body body, uint32_t which)
     return ctx.r3.u32;
 }
 static Vector VelocityAt(Body body, Vector arm) { return Cross(body.angularVelocity, arm) + body.velocity; }
+
+// A vector of the world along a body's own axes (its fourth lane: what the stack held)
+Vector Own(Body body, Vector v)
+{
+    const Axes axes = Axes::At(body.base, body.at + Body::kOrientation);
+    const auto along = [&](int r) { return MulAdd(axes.row[r][0], v[0], MulAdd(axes.row[r][2], v[2], axes.row[r][1] * v[1])); };
+    return Point(along(0), along(1), along(2), lift::Load<float>(body.base, t_context->r1.u32 - 4));
+}
 
 // ---- how hard they push each other --------------------------------------------------------------------------------
 namespace impulse
@@ -76,11 +74,10 @@ static bool Find(Body a, Body b, Touch touch, Result out)
     const float push = -((touch.bounce + 1.0f) * closing) / eases, along = Pick(-push, 0.0f, push);
     out.impulse = normal * along;
 
-    // friction, against the way they slide over each other: by the push, held to the heavier body times 3.13 m/s once it is
-    // over the lighter one's
-    const float heavier = Pick(a.mass - b.mass, a.mass, b.mass), lighter = Pick(a.mass - b.mass, b.mass, a.mass);
-    const double most = lift::Load<float>(a.base, 0x829B6914);
-    const float rubbing = -(double(lighter) * most - double(along)) >= 0.0 ? float(double(heavier) * most) : along;
+    // friction, against the way they slide over each other: by the push, of which no more counts than what gives the heavier
+    // body 3.13 m/s
+    const double most = double(Pick(a.mass - b.mass, a.mass, b.mass)) * double(lift::Load<float>(a.base, 0x829B6914));
+    const float rubbing = float(-(most - double(along)) >= 0.0 ? most : double(along));
     const Vector sliding = apart - normal * closing;
     Vector drag;
     IF (Dot(sliding, sliding) > 25.0f) // m/s, squared
@@ -124,15 +121,17 @@ PHYSICS_MODEL(82670300, None, 0x0)
     Take(Arg<Body>(base, ctx.r3), Arg<Push>(base, ctx.r4), ctx.r6.u8 != 0, float(ctx.f1.f64));
 }
 } // namespace take_push
+void TakePush(Body body, Push push, bool asIs, float damageScale) { take_push::Take(body, push, asIs, damageScale); }
 
 namespace torque_scale
 {
 PHYSICS_BRANCHES
 // The settings let a hit turn a car less than it should, each way
-static void Scale(Body car, Out torque)
+static void Scale(Body car, Out torque, uint32_t first)
 {
-    const uint32_t settings = Settings(car.base).at;
-    static constexpr uint32_t kPitchYawRoll[3] = { 0xA8, 0xA4, 0xAC }; // CarObjObjCollTorqueScale*, about right, up, forward
+    // CarObjObjCollTorqueScale* or CarObjWorldCollTorqueScale*: yaw, pitch, roll
+    const uint32_t settings = Settings(car.base).at + first;
+    static constexpr uint32_t kPitchYawRoll[3] = { 4, 0, 8 }; // about right, up, forward
     for (uint32_t i = 0; i < 3; i++)
     {
         const Vector axis{ lift::LoadV(car.base, car.at + Body::kOrientation + i * 16) };
@@ -142,9 +141,17 @@ static void Scale(Body car, Out torque)
 }
 PHYSICS_MODEL(8265FF68, None, 0x0)
 {
-    Scale(Arg<Body>(base, ctx.r3), Arg<Out>(base, ctx.r4));
+    Scale(Arg<Body>(base, ctx.r3), Arg<Out>(base, ctx.r4), 0xA4);
 }
 } // namespace torque_scale
+namespace wall_torque_scale
+{
+PHYSICS_BRANCHES
+PHYSICS_MODEL(8265FFF8, None, 0x0)
+{
+    torque_scale::Scale(Arg<Body>(base, ctx.r3), Arg<Out>(base, ctx.r4), 0xB0);
+}
+} // namespace wall_torque_scale
 
 // ---- both, and the news of it -------------------------------------------------------------------------------------
 namespace resolve
@@ -158,14 +165,6 @@ struct Frame : StackFrame
     PART(Push, b, 208);
     static constexpr uint32_t kEvent = 272;
 };
-// A vector of the world along a body's own axes (its fourth lane: what the stack held)
-static Vector Own(Body body, Vector v)
-{
-    const Axes axes = Axes::At(body.base, body.at + Body::kOrientation);
-    const auto along = [&](int r) { return MulAdd(axes.row[r][0], v[0], MulAdd(axes.row[r][2], v[2], axes.row[r][1] * v[1])); };
-    return Point(along(0), along(1), along(2), lift::Load<float>(body.base, t_context->r1.u32 - 4));
-}
-
 static void Both(Body a, Body b, Touch touch)
 {
     const Frame frame(a.base);
@@ -227,7 +226,7 @@ static void Box(Body body, uint32_t to)
 static bool Pair(Body a, Body b, float dt)
 {
     const StackFrame frame(a.base, 176);
-    IF (Call(a, Virtual::IsScenery) != 0 && Call(b, Virtual::IsScenery) != 0)
+    IF (Call(a, Virtual::Asleep) != 0 && Call(b, Virtual::Asleep) != 0)
         return false;
     IF (a.at == b.at || a.simulated == 2 || b.simulated == 2)
         return false;
@@ -239,19 +238,14 @@ static bool Pair(Body a, Body b, float dt)
         const StackFrame boxes(a.base, 256);
         Box(a, boxes.at + 160);
         Box(b, boxes.at + 80);
-        t_context->r4.u64 = boxes.at + 80;
-        CallGame(sub_825750A0, a.base, boxes.at + 160);
-        IF (t_context->r3.u32 == 0)
+        IF (!BoxesOverlap(a.base, boxes.at + 160, boxes.at + 80))
             return false;
     }
     const Touch touch{ { a.base, frame.at + 80 } };
-    t_context->r4.u64 = b.at;
-    t_context->r6.u64 = touch.at;
-    CallGame(sub_826705E8, a.base, a.at, dt);
-    IF (t_context->r3.u32 == 0)
+    IF (!FindTouch(a, b, touch, dt))
         return false;
-    Call(a, Virtual::Touched);
-    Call(b, Virtual::Touched);
+    Call(a, Virtual::WakeUp);
+    Call(b, Virtual::WakeUp);
     resolve::Both(a, b, touch);
     return true;
 }
@@ -260,10 +254,12 @@ PHYSICS_MODEL(826724A0, Int, 0x0)
     ctx.r3.u64 = Pair(Arg<Body>(base, ctx.r3), Arg<Body>(base, ctx.r4), float(ctx.f1.f64));
 }
 } // namespace collide
+bool Collide(Body a, Body b, float dt) { return collide::Pair(a, b, dt); }
 } // namespace physics
 
 PHYSICS_REPLACE(82671420, physics::impulse)
 PHYSICS_REPLACE(82670300, physics::take_push)
 PHYSICS_REPLACE(8265FF68, physics::torque_scale)
+PHYSICS_REPLACE(8265FFF8, physics::wall_torque_scale)
 PHYSICS_REPLACE(82671C48, physics::resolve)
 PHYSICS_REPLACE(826724A0, physics::collide)
