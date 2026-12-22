@@ -82,6 +82,12 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   cleared. Nine functions left the kept set against 111. Eight only lost their evidence (new text for the fsel fix, no
   check or not every branch again yet, none wrong): 82378638, 82530FE0, 82531030, 82531080, 825310D0, 825783E8, 82655B00
   (last reached by round 99's routes) and 82666880. 82263F40 had one check abandoned ("spinning", a memory release).
+- **Retest (22 Dec 13:23, `~/fm2-round-state/retest113.sh`, tag `_b`, so the next round's ledger counts it):** the eight functions
+  round 112 dropped for lack of evidence: 0 wrong, every branch reached (82655B00 only 2 calls); keep them next round. Round 111's
+  rare differences again, at 16 altered states a check: no wrong normal call but 8266B7C0's (car+0xE8C, a fourth lane nothing
+  uses). The altered ones sampled: denormals against 0 (8265EDB8), a clamp of a NaN taking the other end (8266AA18, 82663DF0,
+  826660C8's telemetry; functions with both fsel and fcmp, which the fsel fix leaves alone), a negative table count (8265F878), the
+  event heap (82669FB0), a double's last bit (824780D8). 8238B660 (244 of 74,088) and 8257D8B0 (307 of 26,352) not explained.
 - **The power cap:** a 4 W TDP cap (Steam's slider) made every speed gate fail 20-21 Dec; the user had it restored to
   15 W. Check `/sys/class/hwmon/hwmon7/power1_cap` (15000000) before trusting gates; round2.sh skips gates under 15 W.
 - The user edits the repo too: pull --rebase before push.
