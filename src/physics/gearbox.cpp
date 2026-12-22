@@ -265,7 +265,7 @@ static void Choose(Car car, float dt)
         }
         else IF (reverse)
         {
-            IF (car.assistPreset == 0)
+            IF (car.isAI == 0)
                 car.throttle = 255;
             car.reversing = 0;
             car.reverseTime = 0.0f;
@@ -278,7 +278,7 @@ static void Choose(Car car, float dt)
                 return;
             }
             car.reverseTime = car.reverseTime + dt;
-            IF (car.reverseTime > settings.value(0x38))
+            IF (car.reverseTime > settings.ShiftReversePause)
             {
                 car.reversing = 0;
                 car.reverseTime = 0.0f;
@@ -303,7 +303,7 @@ static void Choose(Car car, float dt)
     IF (reverse || turning)
     {
         car.reverseTime = car.reverseTime + dt;
-        IF (reverse || car.reverseTime > settings.value(0x38))
+        IF (reverse || car.reverseTime > settings.ShiftReversePause)
         {
             car.clutchPedal = 1.0f;
             car.declutched = 1;
@@ -345,13 +345,13 @@ static void Ask(Car car, float dt)
     car.steerWord = car.askedSteer;
     IF (car.automatic == 1 && car.clutchMode != 8)
         Choose(car, dt);
-    IF (car.assistPreset == 0)
+    IF (car.isAI == 0)
     {
-        car.throttleSmooth = Approach(car.throttleSmooth, float(car.throttle), settings.value(0x2D8) * dt * 255.0f);
+        car.throttleSmooth = Approach(car.throttleSmooth, float(car.throttle), settings.AccelDelaySpeed * dt * 255.0f);
         car.throttle = Byte(car.throttleSmooth);
-        car.brakeSmooth = Approach(car.brakeSmooth, float(car.brakePedal), settings.value(0x2DC) * dt * 255.0f);
+        car.brakeSmooth = Approach(car.brakeSmooth, float(car.brakePedal), settings.BrakeDelaySpeed * dt * 255.0f);
         car.brakePedal = Byte(car.brakeSmooth);
-        car.handbrakeScale = Approach(car.handbrakeScale, float(car.buttons >> 7), settings.value(0x2E0) * dt);
+        car.handbrakeScale = Approach(car.handbrakeScale, float(car.buttons >> 7), settings.HandBrakeDelaySpeed * dt);
     }
     car.throttlePedal = Share(car.throttle);
 }
@@ -376,9 +376,9 @@ static void Burn(Car car, float dt)
     float fastest = 10.0f;
     for (uint32_t i = 0; i < 4; i++)
         fastest = AtLeast(fastest, std::fabs(car.wheel(i).radius * car.wheel(i).spin));
-    const float rolling = fastest * 0.0250000004f * settings.value(0xDC);
+    const float rolling = fastest * 0.0250000004f * settings.FuelConsumptionScale;
     const float burnt = MulAdd(car.fuelFull - car.fuelIdle, Share(car.throttle), car.fuelIdle) * rolling * counts;
-    const float least = car.assistPreset != 0 ? 0.00100000005f : 0.0f; // (the AI never runs out)
+    const float least = car.isAI != 0 ? 0.00100000005f : 0.0f; // (the AI never runs out)
     const float after = SubMul(engine.fuel, burnt, dt);
     const float left = Select(least - after, least, after); // (AtLeast would leave an empty tank at -0)
     engine.fuel = left;
@@ -419,8 +419,8 @@ static void Update(Car car, float dt)
     const TyreData tyre = car.wheel(0).tyre;
     const float slow = tyre.driveSpeedSlow, fast = tyre.driveSpeedFast;
     car.driveGrip = Ramp(Dot(car.velocity, car.velocity), slow * slow, tyre.driveGripSlow, fast * fast, tyre.driveGripFast);
-    // (a setting's table at a value that is always 0 in this version)
-    const float onRoad = Ramp(0.0f, settings.value(0x3C), settings.value(0x44), settings.value(0x40), settings.value(0x48));
+    // grip by the distance from the racing line; the game passes 0 for it, so every car has the grip on the line
+    const float onRoad = Ramp(0.0f, settings.RacingLineFricDist0, settings.RacingLineFricScale0, settings.RacingLineFricDist1, settings.RacingLineFricScale1);
     for (uint32_t i = 0; i < 4; i++)
     {
         const Wheel wheel = car.wheel(i);
@@ -445,7 +445,7 @@ void Update(Car car, float dt)
 {
     const StackFrame frame(car.base, 112);
     car.positionLast = car.position;
-    const auto drives = [&] { return car.light == 0 || car.assistPreset != 0; };
+    const auto drives = [&] { return car.light == 0 || car.isAI != 0; };
     IF (drives())
         driver::Ask(car, dt);
     fuel::Burn(car, dt);

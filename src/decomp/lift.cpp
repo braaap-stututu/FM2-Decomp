@@ -388,6 +388,56 @@ static void Watch()
 // game would never be in is as good as any for telling whether two pieces of code are the same, and it gets to branches
 // no route does (22 Dec: the readable model's rollover help, limiter and nitrous "agreed" on three routes without once
 // having had anything to do). Runs that fault, spin or reach an import aren't judged.
+// FM2_LIFT_FUZZ_FROM=<function>:<at>=<mask>=<value>[/<at>=<mask>=<value>...][,...] (hex; at: an address, or +offset from
+// r3): states to start from as well, each for its share of the runs. What the function reads there, and so what can be
+// changed, is another set of values: steering with a racing wheel is 82669840:+11C0=6=2, and no route has one.
+struct FuzzFrom
+{
+    struct Word
+    {
+        uint32_t at, mask, value;
+        bool fromR3;
+    };
+    std::vector<Word> words;
+};
+static const std::vector<FuzzFrom>& FuzzStarts(uint32_t address)
+{
+    static const std::unordered_map<uint32_t, std::vector<FuzzFrom>> starts = [] {
+        std::unordered_map<uint32_t, std::vector<FuzzFrom>> all;
+        const char* p = getenv("FM2_LIFT_FUZZ_FROM");
+        auto hex = [&] { char* end; const uint32_t v = uint32_t(strtoul(p, &end, 16)); p = end; return v; };
+        while (p && *p)
+        {
+            const uint32_t function = hex();
+            FuzzFrom from;
+            while (*p == ':' || *p == '/')
+            {
+                FuzzFrom::Word w{};
+                p++;
+                w.fromR3 = *p == '+';
+                p += w.fromR3;
+                w.at = hex() & ~3u;
+                if (*p == '=')
+                    p++, w.mask = hex();
+                if (*p == '=')
+                    p++, w.value = hex();
+                from.words.push_back(w);
+            }
+            if (from.words.empty() || *p && *p != ',')
+            {
+                Log("lift: FM2_LIFT_FUZZ_FROM isn't understood from '%s'", p);
+                break;
+            }
+            all[function].push_back(from);
+            p += *p == ',';
+        }
+        return all;
+    }();
+    static const std::vector<FuzzFrom> none;
+    auto it = starts.find(address);
+    return it == starts.end() ? none : it->second;
+}
+
 static void FuzzRun(LiftStats& s, const PPCContext& entry, uint8_t* base, PPCFunc* original, PPCFunc* lifted, uint32_t sp,
                     const std::vector<ReadByte>& reads, uint32_t count)
 {
@@ -396,29 +446,42 @@ static void FuzzRun(LiftStats& s, const PPCContext& entry, uint8_t* base, PPCFun
     const uint32_t r3 = entry.r3.u32;
     auto dead = [sp, r3](uint32_t a) { return (a < sp + 0x60 && a >= sp - 0x10000) || UnusedWord(a - r3); };
     // the words it read, but for constants (the model has those as numbers) and its own dead stack
-    std::vector<uint32_t> words;
-    std::unordered_set<uint32_t> bytes;
-    for (const ReadByte& r : reads)
-        if (!dead(r.addr) && !(r.addr >= 0x82000000 && r.addr < 0x82900000) && bytes.insert(r.addr).second
-            && (words.empty() || words.back() != (r.addr & ~3u)))
-            words.push_back(r.addr & ~3u);
-    std::sort(words.begin(), words.end());
-    words.erase(std::unique(words.begin(), words.end()), words.end());
+    struct Values
+    {
+        std::vector<uint32_t> words;
+        std::unordered_set<uint32_t> bytes;
+        const FuzzFrom* from = nullptr;
+    };
     auto word = [&](uint32_t a) { return uint32_t(base[a]) << 24 | uint32_t(base[a + 1]) << 16 | uint32_t(base[a + 2]) << 8 | base[a + 3]; };
-    // not pointers (a value with something read close after it), nor NaNs (the unused lanes of positions)
-    const std::vector<uint32_t> all = words;
-    std::erase_if(words, [&](uint32_t a) {
-        const uint32_t v = word(a);
-        if (v < 0x10000)
-            return false;
-        auto it = std::lower_bound(all.begin(), all.end(), v & ~3u);
-        return (v & 0x7FFFFFFFu) > 0x7F800000u && (v & 0xFFFFF) == 0 || v >= 0x82000000 && v < 0x83000000 || it != all.end() && *it - v < 0x4000;
-    });
+    auto gather = [&](const std::vector<ReadByte>& reads, const FuzzFrom* from) {
+        Values found;
+        found.from = from;
+        auto& words = found.words;
+        auto& bytes = found.bytes;
+        for (const ReadByte& r : reads)
+            if (!dead(r.addr) && !(r.addr >= 0x82000000 && r.addr < 0x82900000) && bytes.insert(r.addr).second
+                && (words.empty() || words.back() != (r.addr & ~3u)))
+                words.push_back(r.addr & ~3u);
+        std::sort(words.begin(), words.end());
+        words.erase(std::unique(words.begin(), words.end()), words.end());
+        // not pointers (a value with something read close after it), nor NaNs (the unused lanes of positions)
+        const std::vector<uint32_t> all = words;
+        std::erase_if(words, [&](uint32_t a) {
+            const uint32_t v = word(a);
+            if (v < 0x10000)
+                return false;
+            auto it = std::lower_bound(all.begin(), all.end(), v & ~3u);
+            return (v & 0x7FFFFFFFu) > 0x7F800000u && (v & 0xFFFFF) == 0 || v >= 0x82000000 && v < 0x83000000 || it != all.end() && *it - v < 0x4000;
+        });
+        return found;
+    };
+    std::vector<Values> starts;
+    starts.push_back(gather(reads, nullptr));
     // FM2_LIFT_FUZZ_THREE=<hex offset>: the word there from r3 only ever becomes 0, 1 or 2 (car+0xFD8, the simulation of
     // tyres and fuel: from 3 up the game's code reads a variable it never set)
     static const uint32_t threeAt = getenv("FM2_LIFT_FUZZ_THREE") ? uint32_t(strtoul(getenv("FM2_LIFT_FUZZ_THREE"), nullptr, 16)) : ~0u;
     const uint32_t threeWord = threeAt == ~0u ? ~0u : entry.r3.u32 + threeAt;
-    if (words.empty())
+    if (starts[0].words.empty())
         return;
     if (reads.size() > 20000)
         count = std::min(count, 2u); // (a whole frame of a car)
@@ -433,7 +496,7 @@ static void FuzzRun(LiftStats& s, const PPCContext& entry, uint8_t* base, PPCFun
     std::vector<LiftSide>* const outerSides = t_liftSides;
     auto* const outerBranches = t_liftBranches;
     auto run = [&](PPCFunc* f, PPCContext& c, ShadowOverlay& overlay, std::vector<LiftSide>* sides, uint64_t* branches,
-                   std::vector<uint32_t>& poisonReads) {
+                   std::vector<uint32_t>& poisonReads, std::vector<ReadByte>* keepReads = nullptr) {
         std::vector<ReadByte> read;
         std::vector<uint32_t> jmpbufs;
         t_overlay = &overlay, t_reads = &read, t_jmpbufs = &jmpbufs, t_poisonReads = &poisonReads;
@@ -462,8 +525,42 @@ static void FuzzRun(LiftStats& s, const PPCContext& entry, uint8_t* base, PPCFun
         t_overlay = outerOverlay, t_reads = outerReads, t_jmpbufs = outerJmpbufs, t_poisonReads = outerPoisonReads;
         t_liftSides = outerSides, t_liftBranches = outerBranches;
         t_poison = oldPoison, t_poisonLo = oldLo, t_poisonHi = oldHi, t_saveLo = oldSaveLo, t_saveHi = oldSaveHi;
+        if (keepReads)
+            keepReads->swap(read);
         return ok;
     };
+    // the given start's words, with v in the rest of them
+    auto held = [&](const FuzzFrom* from, uint32_t at, uint32_t v) {
+        if (from)
+            for (const auto& w : from->words)
+                if (at == (w.fromR3 ? (r3 + w.at) & ~3u : w.at))
+                    v = v & ~w.mask | w.value & w.mask;
+        return v;
+    };
+    auto store = [](ShadowOverlay& m, uint32_t at, uint32_t v) {
+        for (uint32_t i = 0; i < 4; i++)
+            m[at + i] = uint8_t(v >> (24 - i * 8));
+    };
+    auto begin = [&](const FuzzFrom* from, ShadowOverlay& m) {
+        if (from)
+            for (const auto& w : from->words)
+            {
+                const uint32_t at = w.fromR3 ? (r3 + w.at) & ~3u : w.at;
+                store(m, at, held(from, at, word(at)));
+            }
+    };
+    for (const FuzzFrom& from : FuzzStarts(s.address))
+    {
+        ShadowOverlay m;
+        begin(&from, m);
+        PPCContext c = entry;
+        std::vector<uint32_t> poisonReads;
+        std::vector<ReadByte> read;
+        if (!run(original, c, m, nullptr, nullptr, poisonReads, &read))
+            continue;
+        read.insert(read.end(), reads.begin(), reads.end()); // (the start's own words are in neither: they are written)
+        starts.push_back(gather(read, &from));
+    }
     // Changes that took a run somewhere new, and agreed, are kept (from r3, or as they are outside its structure) and
     // tried again under further changes: the way to a branch behind several conditions
     struct Change
@@ -472,24 +569,32 @@ static void FuzzRun(LiftStats& s, const PPCContext& entry, uint8_t* base, PPCFun
         bool fromR3;
     };
     static std::mutex seedsLock;
-    static std::unordered_map<uint32_t, std::vector<std::vector<Change>>> seeds;
+    static std::unordered_map<uint64_t, std::vector<std::vector<Change>>> seeds;
     for (uint32_t n = 0; n < count; n++)
     {
         ShadowOverlay a, b;
         PPCContext ca = entry, cb = entry;
         std::string changes;
         std::vector<Change> made;
+        const size_t startAt = next() % starts.size();
+        const std::vector<uint32_t>& words = starts[startAt].words;
+        const std::unordered_set<uint32_t>& bytes = starts[startAt].bytes;
+        const FuzzFrom* const from = starts[startAt].from;
+        const uint64_t seedsOf = uint64_t(startAt) << 32 | s.address;
+        begin(from, a), begin(from, b);
+        if (from)
+            changes += " from start " + std::to_string(startAt);
         auto put = [&](uint32_t at, uint32_t v) {
+            v = held(from, at, v);
             const bool inside = at - entry.r3.u32 < 0x4000;
             made.push_back({ inside ? at - entry.r3.u32 : at, v, inside });
-            for (uint32_t i = 0; i < 4; i++)
-                a[at + i] = b[at + i] = uint8_t(v >> (24 - i * 8));
+            store(a, at, v), store(b, at, v);
             changes += " " + Hex(at, 8) + ":" + Hex(word(at), 8) + ">" + Hex(v, 8);
         };
         if (next() % 4)
         {
             std::lock_guard lock(seedsLock);
-            if (auto it = seeds.find(s.address); it != seeds.end())
+            if (auto it = seeds.find(seedsOf); it != seeds.end())
                 for (const Change& change : std::vector<Change>(it->second[next() % it->second.size()]))
                     if (const uint32_t at = change.fromR3 ? entry.r3.u32 + change.at : change.at; std::binary_search(words.begin(), words.end(), at))
                         put(at, change.value);
@@ -588,7 +693,7 @@ static void FuzzRun(LiftStats& s, const PPCContext& entry, uint8_t* base, PPCFun
             if (fresh && !made.empty())
             {
                 std::lock_guard lock(seedsLock);
-                auto& kept = seeds[s.address];
+                auto& kept = seeds[seedsOf];
                 if (kept.size() < 64)
                     kept.push_back(made);
                 else

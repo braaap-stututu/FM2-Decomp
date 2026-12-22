@@ -6,7 +6,7 @@
 #include "ppc_recomp_shared.h"
 
 PPC_FUNC(sub_825741C0); // makes a 3x3 orthogonal
-PPC_FUNC(sub_82663DF0); // TireAeroHack
+PPC_FUNC(sub_82663DF0); // force feedback
 
 namespace physics
 {
@@ -204,8 +204,8 @@ static void Update(Car car, float dt)
         IF (car.light == 0)
         {
             const float heat = wheel.brakeHeat;
-            const float cooling = MulAdd(settings.brakeCoolingPerSpeed, Length(car.velocity), settings.brakeCooling) * heat;
-            const float heating = std::fabs(wheel.spin) * wheel.brake * settings.brakeHeating;
+            const float cooling = MulAdd(settings.RotorTempCoolWithVel, Length(car.velocity), settings.RotorTempCoolAlways) * heat;
+            const float heating = std::fabs(wheel.spin) * wheel.brake * settings.RotorTempHeat;
             wheel.brakeHeat = Clamp(MulAdd(MulSub(heating, wheel.brakeStrength, cooling), dt, heat), 0.0f, 1.0f);
         }
         const float slip = wheel.slipMean * 0.100000001f, lately = wheel.slipLately;
@@ -248,7 +248,7 @@ static void Step(Car car, float time, double nominal)
     time = Select(time - 0.100000001f, 0.100000001f, time); // a long frame slows the game down
     before_frame::Update(car, time);
     // six substeps in 1/60 s, more in a longer frame
-    const double wanted = std::ceil(double(uint32_t(Settings(car.base).substeps)) * double(time) / nominal);
+    const double wanted = std::ceil(double(uint32_t(Settings(car.base).CarPhysicsUpdateHz)) * double(time) / nominal);
     const uint32_t substeps = std::max(uint32_t(int64_t(wanted)), 1u);
     const float dt = time / float(substeps);
     for (uint32_t i = 0; i < substeps; i++)

@@ -3,7 +3,6 @@
 // Torques are in 100 Nm, inertias in 100 kg m^2.
 #include "physics/forces.h"
 
-PPC_FUNC(sub_82667AF0);
 PPC_FUNC(sub_82572AF8); // solves a 4x4
 
 namespace physics
@@ -27,6 +26,23 @@ PHYSICS_MODEL(8265F878, Float, 0x0)
     ctx.f1.f64 = Torque(Engine{ { base, ctx.r3.u32 } }, float(ctx.f1.f64), float(ctx.f2.f64));
 }
 } // namespace engine_map
+
+namespace coasting_throttle
+{
+PHYSICS_BRANCHES
+// The throttle at which the engine neither pulls nor brakes at this speed
+float Find(Engine engine)
+{
+    const float speed = engine.speed;
+    const float open = engine_map::Torque(engine, 1.0f, speed), closed = engine_map::Torque(engine, 0.0f, speed);
+    const float lo = Lower(closed, open), hi = Higher(closed, open);
+    return Select(lo, 0.0f, Select(-hi, 1.0f, -lo / (hi - lo)));
+}
+PHYSICS_MODEL(826600B0, Float, 0x0)
+{
+    ctx.f1.f64 = Find(Car{ { base, ctx.r3.u32 - 0x4E0 } }.engine);
+}
+} // namespace coasting_throttle
 
 namespace engine_torque
 {
@@ -66,7 +82,7 @@ static float Torque(Car car)
         torque = engine.torqueScale * torque;
     }
     float health = engine.health;
-    IF (car.assistPreset != 0)
+    IF (car.isAI != 0)
         health = Select(0.330000013f - health, 0.330000013f, health);
     return health * torque;
 }
@@ -96,6 +112,15 @@ PHYSICS_MODEL(82666A68, Float, 0x0)
 }
 } // namespace clutch
 
+namespace brake_speed
+{
+PHYSICS_BRANCHES
+PHYSICS_MODEL(82667AF0, Float, 0x0)
+{
+    ctx.f1.f64 = Car{ { base, ctx.r3.u32 - 0xE80 } }.brakeBySpeed(float(ctx.f1.f64));
+}
+} // namespace brake_speed
+
 namespace brakes
 {
 PHYSICS_BRANCHES
@@ -103,21 +128,21 @@ PHYSICS_BRANCHES
 static float Response(Settings settings, float pedal)
 {
     int i = 2;
-    IF (pedal <= settings.brakePedal(1))
+    IF (pedal <= settings.brakeInput(1))
         i = 0;
-    else IF (pedal <= settings.brakePedal(2))
+    else IF (pedal <= settings.brakeInput(2))
         i = 1;
-    return Ramp(pedal, settings.brakePedal(i), settings.brakeResponse(i), settings.brakePedal(i + 1), settings.brakeResponse(i + 1));
+    return Ramp(pedal, settings.brakeInput(i), settings.brakeOutput(i), settings.brakeInput(i + 1), settings.brakeOutput(i + 1));
 }
 
 // The brake torque on a wheel, against its spin (easing off below pi rad/s)
 static float Torque(Car car, Wheel wheel)
 {
     const StackFrame frame(car.base, 144);
-    IF (car.assistPreset == 0)
+    IF (car.isAI == 0)
     {
         wheel.braking = Response(Settings(car.base), wheel.brake) * wheel.brakeStrength * wheel.brakeHealth;
-        const float atSpeed = CallGame(sub_82667AF0, car.base, car.at + 0xE80, Dot(car.velocity, car.forward));
+        const float atSpeed = car.brakeBySpeed(Dot(car.velocity, car.forward));
         wheel.braking = atSpeed * wheel.braking;
     }
     else
@@ -125,7 +150,7 @@ static float Torque(Car car, Wheel wheel)
     IF ((car.buttons & 0x80) != 0)
     {
         float scale = 1.0f;
-        IF (car.assistPreset == 0)
+        IF (car.isAI == 0)
             scale = car.handbrakeScale;
         wheel.braking = MulAdd(wheel.handbrakeStrength, scale, wheel.braking);
     }
@@ -429,6 +454,8 @@ PHYSICS_MODEL(8266AEB8, None, 0x0)
 } // namespace physics
 
 PHYSICS_REPLACE(8265F878, physics::engine_map)
+PHYSICS_REPLACE(826600B0, physics::coasting_throttle)
+PHYSICS_REPLACE(82667AF0, physics::brake_speed)
 PHYSICS_REPLACE(8265F948, physics::engine_torque)
 PHYSICS_REPLACE(82666A68, physics::clutch)
 PHYSICS_REPLACE(826698B0, physics::brakes)

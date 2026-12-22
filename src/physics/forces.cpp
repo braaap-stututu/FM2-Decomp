@@ -8,7 +8,7 @@ namespace physics
 static float SideGrip(Car car) { return car.wheel(0).tyre.sideGrip; }
 static float BrakeGrip(Car car)
 {
-    const float abs = car.absFitted == 0 ? float(Settings(car.base).brakeGripWithoutAbs) : 1.0f;
+    const float abs = car.absFitted == 0 ? float(Settings(car.base).ABSOffBrakingFrictionScale) : 1.0f;
     return car.brakeGripScale * car.wheel(0).tyre.brakeGrip * abs;
 }
 
@@ -20,7 +20,7 @@ PHYSICS_BRANCHES
 static void Bar(Car car, AntiRollBar bar)
 {
     float health = 1.0f;
-    IF (car.assistPreset == 0)
+    IF (car.isAI == 0)
         health = (bar.right.damperHealth + bar.left.damperHealth) * 0.5f;
     const Wheel left = bar.left, right = bar.right;
     const float apart = left.spring - right.spring;
@@ -273,11 +273,11 @@ void Sum(Car car, Out force, Out torque, float dt)
     // gravity, which the game can turn up for a car that leaves the ground
     const Settings settings(car.base);
     const uint32_t touching = car.wheelsTouching();
-    float flying = settings.gravityFlying;
+    float flying = settings.AirbornGravityScale;
     IF (touching != 0)
         flying = 1.0f;
-    const float off = MulAdd(float(4 - touching), settings.gravityPerWheelOff - 1.0f, 1.0f);
-    const float gravity = ((((settings.gravity - 1.0f) + (off - 1.0f)) + (flying - 1.0f)) + 1.0f) * kGravity;
+    const float off = MulAdd(float(4 - touching), settings.PerTireOffGroundGravityScale - 1.0f, 1.0f);
+    const float gravity = ((((settings.CarGravityScale - 1.0f) + (off - 1.0f)) + (flying - 1.0f)) + 1.0f) * kGravity;
     force.axis[1] = SubMul(force.axis[1], gravity, car.mass);
 
     aero::Force(car, frame.airForce, frame.airTorque);

@@ -42,12 +42,12 @@ static void Control(Car car)
     IF (car.stabilityFitted == 0)
         return;
     const Vector velocity = car.velocity;
-    IF (Dot(velocity, velocity) < settings.stabilitySpeed * settings.stabilitySpeed * kMphSquared)
+    IF (Dot(velocity, velocity) < settings.StabilityManageSpeed * settings.StabilityManageSpeed * kMphSquared)
         return;
     IF (Dot(velocity, car.forward) < 0.0f)
         return;
     float from = 1.0f, full = 2.0f;
-    IF (car.assistPreset == 0)
+    IF (car.isAI == 0)
     {
         from = car.stabilityAngle;
         full = car.stabilityAngleFull;
@@ -98,10 +98,10 @@ static void Abs(Car car)
 {
     const Settings settings(car.base);
     float front, rear, reapply;
-    IF (car.assistPreset != 0)
+    IF (car.isAI != 0)
     {
-        front = rear = car.absSlipPreset;
-        reapply = settings.absReapplyPreset;
+        front = rear = car.absSlipAI;
+        reapply = settings.ABSDurationAI;
     }
     else
     {
@@ -115,9 +115,9 @@ static void Abs(Car car)
         }
         else
         {
-            front = MulAdd(settings.absSlipFrontTurned - settings.absSlipFront, turned, settings.absSlipFront);
-            rear = MulAdd(settings.absSlipRearTurned - settings.absSlipRear, turned, settings.absSlipRear);
-            reapply = settings.absReapply;
+            front = MulAdd(settings.NoABSSlipDefFrontFullSteer - settings.NoABSSlipDefFrontNoSteer, turned, settings.NoABSSlipDefFrontNoSteer);
+            rear = MulAdd(settings.NoABSSlipDefRearFullSteer - settings.NoABSSlipDefRearNoSteer, turned, settings.NoABSSlipDefRearNoSteer);
+            reapply = settings.NoABSDisableTime;
         }
     }
     for (uint32_t i = 0; i < 4; i++)
@@ -162,9 +162,9 @@ static void TractionControl(Car car)
     const Vector going = MulAdd(forward, undo, velocity);
 
     float limit = 1.0f;
-    IF (car.assistPreset == 0)
+    IF (car.isAI == 0)
         limit = car.tractionSlip;
-    IF (Dot(going, going) > settings.tractionFastSpeed * settings.tractionFastSpeed * kMphSquared)
+    IF (Dot(going, going) > settings.TractionControlSpeed * settings.TractionControlSpeed * kMphSquared)
         limit = car.tractionSlipFast;
 
     float angle = 0.0f, slide = 0.0f, slip = 0.0f;
@@ -180,8 +180,8 @@ static void TractionControl(Car car)
     angle = std::fabs(angle * share);
 
     // full power up to the limit, none past limit + width; the limit comes down as the driven wheels slide sideways
-    const float sideways = Ramp(angle, 0.0f, 1.0f, 1.0f, settings.tractionSideways(car.driven, car.assistPreset != 0));
-    const float a = sideways * limit, b = a + settings.tractionWidth;
+    const float sideways = Ramp(angle, 0.0f, 1.0f, 1.0f, settings.tractionSideways(car.driven, car.isAI != 0));
+    const float a = sideways * limit, b = a + settings.TCSFullEffectFricDiff;
     const float none = Lower(a, b), all = Higher(a, b);
     car.throttleCut = Select(none - slip, 0.0f, Select(slip - all, 1.0f, (slip - none) / (all - none)));
 
@@ -211,7 +211,7 @@ void Update(Car car, float dt)
 
     const Settings settings(car.base);
     car.absActing = 0;
-    IF (car.absFitted != 0 || float(car.brakePedal) * 0.00392156886f < settings.absAlwaysUnderPedal)
+    IF (car.absFitted != 0 || float(car.brakePedal) * 0.00392156886f < settings.NoABSBrakeTravel)
         Abs(car);
     car.throttleCut = 0.0f;
     IF (car.noWheelspin == 0 && car.tractionFitted != 0)

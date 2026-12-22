@@ -5,6 +5,14 @@ collects what the decomp has established about it: the objects, their fields, wh
 of the step. Addresses are TU4. "Seen" means read from a running race (`tools/decomp/deck/handtrace.py`);
 "code" means read from the lifted/decompiled functions. Coverage counts: `tools/decomp/physics_cov.py`.
 
+**The game's own names (22 Dec).** Two loaders give them. `825B79A8` reads the physics settings (82A1C8E8) by name: all of
+them are in `src/physics/settings.h`. The car's data comes out of the game's database column by column, by name
+(`python3 -I tools/decomp/dbnames.py` prints loader, offset, name for all 1,711 such reads); in `src/physics/car.h` those
+stand in brackets behind the field. They agree with what the fields had been taken for from how they're used, in the same
+order. Three things they add: the help for the rear tyres near straight ahead is a fix for "listing"; the limit on downforce
+by spring load is "TireAeroHack" (82663DF0, which has carried that name here, is force feedback); 0x3C-0x48 of the settings
+are grip by the distance from the racing line, for which the game now passes 0.
+
 ## The model in one page (22 Dec: as written out in `src/physics/`, and checked there)
 
 `src/physics/` is the model as readable code, and the authority where this file and it disagree. Start at `step.cpp`.
@@ -17,7 +25,7 @@ Each car is a rigid body (`TRefCountedObject<CCarDynamics>`, vtable 82122370) on
 
 **A frame** (`8266B7C0`, from the car step `82673CB0`): what happens once a frame (`82669FB0`), then the substeps, six in
 1/60 s (a setting, 82A1CA04), more in a longer frame, none of them for more than 0.1 s; then the acceleration shown on
-gauges and cameras (`8265D7B8`) and "TireAeroHack" (`82663DF0`), which in spite of its name is the
+gauges and cameras (`8265D7B8`) and the function long called "TireAeroHack" here (`82663DF0`), which is the
 **force feedback** of a steering wheel (car+0x510, -1 to 1: the tyres' self-aligning twist, jolts from kerbs, a spring).
 It touches nothing of the car's motion but the random numbers it takes from the car's own.
 

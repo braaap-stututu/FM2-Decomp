@@ -35,11 +35,11 @@ void Force(Car car, Out forceOut, Out torqueOut)
     const float rearScale = car.rearDownforceHealth * car.rearDownforceScale;
     const float ahead = Dot(velocity, forward), side = Dot(velocity, right), rise = Dot(velocity, up);
     const float aheadSign = Sign(ahead), sideSign = Sign(side), riseSign = Sign(rise);
-    const float speedFactor = Ramp(std::fabs(ahead), settings.dragSpeedLow, settings.dragFactorLow, settings.dragSpeedHigh, settings.dragFactorHigh);
+    const float speedFactor = Ramp(std::fabs(ahead), settings.HighSpeedDragSpeed0MetersSec, settings.HighSpeedDragScale0, settings.HighSpeedDragSpeed1MetersSec, settings.HighSpeedDragScale1);
     const Vector dragAhead = forward * (-(speedFactor * car.bodyDrag) * ahead * ahead * aheadSign * bodyScale);
     const float sideways = side * side * sideSign * bodyScale;
     const Vector dragFront = right * (-car.bodyDragSideFront * sideways), dragRear = right * (-car.bodyDragSideRear * sideways);
-    const Vector dragRise = up * (-car.bodyDragRise * rise * rise * riseSign * bodyScale);
+    const Vector dragRise = up * (-car.bodyDragVertical * rise * rise * riseSign * bodyScale);
     Vector drag = (dragAhead + (dragFront + dragRear)) + dragRise;
 
     // downforce: from none with the car this far askew to all of it straight ahead

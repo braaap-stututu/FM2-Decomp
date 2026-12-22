@@ -1,5 +1,5 @@
 // What the game leaves to chance: gusts of wind (8265D340) and tyres juddering as they slide (826633D0). Neither is there
-// for cars on the assist preset (the AI's), nor with noWheelspin.
+// for the AI's cars, nor with noWheelspin.
 #include "physics/forces.h"
 #include "physics/random.h"
 
@@ -12,36 +12,36 @@ PHYSICS_BRANCHES
 void Update(Car car, float dt)
 {
     const Settings settings(car.base);
-    IF (!(car.noWheelspin == 0 && settings.flag(0x21C) != 0 && car.assistPreset == 0))
+    IF (!(car.noWheelspin == 0 && settings.WindIsOn != 0 && car.isAI == 0))
     {
         car.windForceOut.none();
         return;
     }
     IF (car.gustLeft == 0.0f)
     {
-        const float fast = Ramp(Length(car.velocity), settings.value(0x220), 0.0f, settings.value(0x224), 1.0f);
+        const float fast = Ramp(Length(car.velocity), settings.WindSpeed0, 0.0f, settings.WindSpeed1, 1.0f);
         const float strength = fast * fast;
-        const float wait = MulAdd(settings.value(0x22C) - settings.value(0x228), strength, settings.value(0x228));
+        const float wait = MulAdd(settings.WindFreq1 - settings.WindFreq0, strength, settings.WindFreq0);
         IF (Random01(car) * wait < dt)
         {
             const Out gust = car.gust, arm = car.windArmOut;
-            gust.axis[0] = RandomBetween(car, settings.value(0x238), settings.value(0x23C));
-            gust.axis[1] = RandomBetween(car, settings.value(0x240), settings.value(0x244));
-            gust.axis[2] = RandomBetween(car, settings.value(0x248), settings.value(0x24C));
+            gust.axis[0] = RandomBetween(car, settings.WindForceXMin1, settings.WindForceXMax1);
+            gust.axis[1] = RandomBetween(car, settings.WindForceYMin1, settings.WindForceYMax1);
+            gust.axis[2] = RandomBetween(car, settings.WindForceZMin1, settings.WindForceZMax1);
             gust.all = gust.all * (car.gustScale * car.mass * strength * kGravity);
             // where it pushes: somewhere between the wheels
-            const float across = RandomBetween(car, settings.value(0x250), settings.value(0x254));
+            const float across = RandomBetween(car, settings.WindForceAppliedNormXMin, settings.WindForceAppliedNormXMax);
             float reach = -car.wheel(0).side;
             IF (across > 0.0f)
                 reach = car.wheel(1).side;
             arm.axis[0] = reach * across;
             arm.axis[1] = 0.0f;
-            const float along = RandomBetween(car, settings.value(0x258), settings.value(0x25C));
+            const float along = RandomBetween(car, settings.WindForceAppliedNormZMin, settings.WindForceAppliedNormZMax);
             reach = -car.wheel(3).placeForward;
             IF (along > 0.0f)
                 reach = car.wheel(0).placeForward;
             arm.axis[2] = reach * along;
-            const float length = MulAdd(settings.value(0x234) - settings.value(0x230), strength, settings.value(0x230));
+            const float length = MulAdd(settings.WindDuration1 - settings.WindDuration0, strength, settings.WindDuration0);
             car.gustLength = length;
             car.gustLeft = length;
         }
@@ -69,7 +69,7 @@ PHYSICS_BRANCHES
 void Update(Car car, float dt)
 {
     const Settings settings(car.base);
-    IF (!(car.noWheelspin == 0 && settings.flag(0x260) != 0 && car.assistPreset == 0))
+    IF (!(car.noWheelspin == 0 && settings.SlidingIsOn != 0 && car.isAI == 0))
     {
         for (uint32_t i = 0; i < 4; i++)
             car.wheel(i).loadScale = 1.0f;
@@ -78,10 +78,10 @@ void Update(Car car, float dt)
     for (uint32_t i = 0; i < 4; i++)
     {
         const Wheel wheel = car.wheel(i);
-        const float sliding = Ramp(wheel.slipMean, settings.value(0x264), 0.0f, settings.value(0x268), 1.0f);
+        const float sliding = Ramp(wheel.slipMean, settings.SlidingFriction0, 0.0f, settings.SlidingFriction1, 1.0f);
         float share = 0.0f;
         IF (wheel.touching && !(car.surfaces[wheel.contactData.surface].grip < 0.949999988f))
-            share = settings.value(0x278) * sliding;
+            share = settings.SlidingScale1 * sliding;
         IF (!(wheel.judderTime < wheel.judderPeriod * 0.5f))
         {
             wheel.judderTime = 0.0f;
@@ -90,8 +90,8 @@ void Update(Car car, float dt)
             else
             {
                 wheel.judderWay = 1.10000002f;
-                const float uneven = settings.value(0x274);
-                const float period = MulAdd(settings.value(0x270) - settings.value(0x26C), sliding, settings.value(0x26C));
+                const float uneven = settings.SlidingDurationRandScale;
+                const float period = MulAdd(settings.SlidingDuration1 - settings.SlidingDuration0, sliding, settings.SlidingDuration0);
                 wheel.judderPeriod = RandomBetween(car, (1.0f - uneven) * period, (uneven + 1.0f) * period);
             }
         }

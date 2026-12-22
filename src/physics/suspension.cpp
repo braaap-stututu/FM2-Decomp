@@ -29,7 +29,7 @@ void Force(Car car, Out force, Out torque, Wheel wheel)
         damping = wheel.reboundDamping;
     else
         damping = MulAdd(wheel.bumpDamping - wheel.bumpDampingLeaned, upright, wheel.bumpDampingLeaned);
-    IF (car.assistPreset == 0)
+    IF (car.isAI == 0)
         damping = wheel.damperHealth * damping;
     const float damper = opening * damping;
 

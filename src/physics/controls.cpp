@@ -5,7 +5,6 @@
 
 #include "ppc_recomp_shared.h"
 
-PPC_FUNC(sub_826600B0); // the throttle a gear change starts from (?)
 PPC_FUNC(sub_82675580); // a new event
 PPC_FUNC(sub_82674DE0); // tells the world of it
 PPC_FUNC(sub_82572F48); // vector times matrix
@@ -32,7 +31,7 @@ static void Update(Car car, float dt)
         IF (!(engine.speed < AtMost(asked, engine.redline)))
         {
             car.revving = 0;
-            car.blip = CallGame(sub_826600B0, car.base, car.at + 0x4E0);
+            car.blip = coasting_throttle::Find(engine);
             car.clutchMode = 6;
         }
         return;
@@ -67,9 +66,9 @@ static void Update(Car car, float dt)
     {
         engine.cutTime = 0.0f;
         engine.limiting = 1;
-        IF (car.light == 0 && engine.speed > car.limiterSpeed + 15.7079544f && car.assistPreset == 0 && car.damageKind == 2)
+        IF (car.light == 0 && engine.speed > car.limiterSpeed + 15.7079544f && car.isAI == 0 && car.damageKind == 2)
         {
-            engine.wear = AtMost(MulAdd(Settings(car.base).value(0xD0), dt, engine.wear), 1.0f);
+            engine.wear = AtMost(MulAdd(Settings(car.base).RevLimitEngineDamageAmount, dt, engine.wear), 1.0f);
             engine.health = MulAdd(Clamp(engine.wear, 0.0f, 1.0f), car.healthWorn - car.healthNew, car.healthNew);
         }
     }
@@ -97,12 +96,12 @@ static void Update(Car car, float dt)
 {
     const Settings settings(car.base);
     const Engine engine = car.engine;
-    float most = settings.value(0xD8);
+    float most = settings.EngineDamageMaxSputtersPerSec;
     IF (car.damageKind != 2)
         most = most * 0.5f;
     const float wear = Clamp(engine.wear, 0.0f, 1.0f);
     const float random = Random01(car);
-    IF (random < Ramp(wear, settings.value(0xD4), 0.0f, 1.0f, most) * dt)
+    IF (random < Ramp(wear, settings.EngineDamageLevelStartSputter, 0.0f, 1.0f, most) * dt)
     {
         engine.missTime = 0.0f;
         engine.missing = 1;
@@ -241,25 +240,25 @@ static void Update(Car car, float dt)
     const StackFrame frame(car.base, 128);
     const Settings settings(car.base);
     const Out up{ { car.base, car.at + 0x30 } };
-    const float upright = up.axis[1], from = settings.value(0x2A0);
-    IF (settings.flag(0x29C) == 0 || !(upright < from))
+    const float upright = up.axis[1], from = settings.GimbalCosAngle0;
+    IF (settings.GimbalLockOn == 0 || !(upright < from))
         return;
     using lift::vmx::FromW;
     const Vector leaning{ FromW(0, std::bit_cast<uint32_t>(float(up.axis[2])), 0, std::bit_cast<uint32_t>(float(up.axis[0]))) };
     const Vector sky{ FromW(0, 0, std::bit_cast<uint32_t>(1.0f), 0) };
     const Vector axis = Cross(sky, Normalize(leaning)); // rolling over turns this way
 
-    IF (upright < settings.value(0x2A4))
+    IF (upright < settings.GimbalCosAngle1)
     {
         const float over = Dot(car.angularVelocity, axis);
         IF (over > 0.0f)
-            car.angularVelocity = car.angularVelocity - axis * ((settings.value(0x2B4) + 1.0f) * over);
+            car.angularVelocity = car.angularVelocity - axis * ((settings.GimbalAngImpulseElasticity + 1.0f) * over);
     }
     const float over = Dot(car.angularVelocity, axis);
-    float damping = settings.value(0x2B0);
+    float damping = settings.GimbalSpringDRebound;
     IF (over > 0.0f)
-        damping = settings.value(0x2AC);
-    const float push = MulSub(settings.value(0x2A0) - upright, -settings.value(0x2A8), over * damping) * dt;
+        damping = settings.GimbalSpringDCompress;
+    const float push = MulSub(settings.GimbalCosAngle0 - upright, -settings.GimbalSpringK, over * damping) * dt;
     car.angularVelocity = MulAdd(axis, push, car.angularVelocity);
     lift::VSet(t_context->v1.u8, car.angularVelocity.v);
     t_context->r4.u64 = car.at + Car::kWorldInertia;

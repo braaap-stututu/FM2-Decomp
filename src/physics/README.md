@@ -6,7 +6,8 @@ game's own code, bit for bit, so what's here is known to be what the game does o
 
 - `guest.h`: fields of the game's structures (big-endian guest memory) as plain-looking members.
 - `mathf.h`: the PowerPC float operations that matter for exact results, and the game's small table and ramp helpers.
-- `car.h`: the structures: `Car`, `Wheel`, `TyreData`, `Settings`.
+- `car.h`: the structures: `Car`, `Wheel`, `TyreData`; the game's own names stand in brackets. `settings.h`: the physics
+  settings, under the names the game loads them by.
 - `step.cpp`: a frame of one car, the place to start reading; `forces.cpp`: everything that pushes on it.
 - one `.cpp` per part of the model, each function registered with `PHYSICS_MODEL`.
 

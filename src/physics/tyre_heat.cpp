@@ -34,8 +34,8 @@ void Update(Car car, Wheel wheel, float dt)
     float side = 1.0f;
     IF (wheel.side < 0.0f)
         side = -1.0f;
-    const float gained = Ramp(-(wheel.slipSideMean * side), settings.camberGainTo, 0.0f, settings.camberGainFrom, settings.camberGainMost * kDegrees);
-    const float tilt = SubMul(SubMul(lean, gained, side), settings.camberBias * kDegrees, side);
+    const float gained = Ramp(-(wheel.slipSideMean * side), settings.FricCamberOffsetFric0, 0.0f, settings.FricCamberOffsetFric1, settings.FricCamberOffsetCamber1 * kDegrees);
+    const float tilt = SubMul(SubMul(lean, gained, side), settings.CamberOffsetHackForTempCalcs * kDegrees, side);
 
     const float left = wheel.treadLeft, middle = wheel.treadMiddle, right = wheel.treadRight, core = wheel.core;
     const float temperature = MulAdd((right + middle) + left, 0.333332986f, core);
@@ -103,7 +103,7 @@ void Update(Car car, Wheel wheel, float dt)
 
     // the grip left: each effect is a table's distance from 1, scaled, and counted as much as the surface grips
     float ofTemperature = 1.0f, ofPressure = 1.0f, ofWear = 1.0f;
-    IF (car.assistPreset == 0)
+    IF (car.isAI == 0)
     {
         ofTemperature = tyre.gripOfTemperature(temperature);
         ofPressure = tyre.gripOfPressure(wheel.pressure);
@@ -111,17 +111,17 @@ void Update(Car car, Wheel wheel, float dt)
     }
     const auto effect = [&](float scaled) { return MulAdd(scaled, heating, 1.0f) - 1.0f; };
     const float bySpeed = effect(tyre.gripOfSpeed(speed) - 1.0f);
-    const float camberSide = effect((tyre.gripOfCamberSide(camber) - 1.0f) * settings.camberEffect);
-    const float camberForward = effect((tyre.gripOfCamberForward(camber) - 1.0f) * settings.camberEffect);
+    const float camberSide = effect((tyre.gripOfCamberSide(camber) - 1.0f) * settings.CamberAffectFrictionScale);
+    const float camberForward = effect((tyre.gripOfCamberForward(camber) - 1.0f) * settings.CamberAffectFrictionScale);
     IF (car.plainGrip != 0)
     {
         wheel.gripSide = wheel.baseGrip;
         wheel.gripForward = wheel.baseGrip;
         return;
     }
-    const float shared = effect((ofPressure - 1.0f) * settings.pressureEffect * simulated)
-                       + effect((ofWear - 1.0f) * settings.wearEffect * simulated)
-                       + effect((ofTemperature - 1.0f) * settings.temperatureEffect * simulated) + bySpeed;
+    const float shared = effect((ofPressure - 1.0f) * settings.PressureAffectFrictionScale * simulated)
+                       + effect((ofWear - 1.0f) * settings.WearAffectFrictionScale * simulated)
+                       + effect((ofTemperature - 1.0f) * settings.TempAffectFrictionScale * simulated) + bySpeed;
     const float base = wheel.baseGrip;
     wheel.gripSide = ((camberSide + shared) + 1.0f) * base;
     wheel.gripForward = ((camberForward + shared) + 1.0f) * base;

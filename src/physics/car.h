@@ -1,7 +1,9 @@
 // The structures the handling model works on (docs/physics-model.md says how each field was told). Offsets are bytes.
+// [Name]: the game's own name, from the columns its loaders read out of the car database (tools/decomp/dbnames.py).
 #pragma once
 
 #include "physics/mathf.h"
+#include "physics/settings.h"
 
 namespace physics
 {
@@ -43,12 +45,12 @@ struct Contact : Object
 // A tyre's data, from the game's database: one a compound and size
 struct TyreData : Object
 {
-    FIELD(float, sideGrip, 0xC);
-    FIELD(float, brakeGrip, 0x10);
-    FIELD(float, driveGripSlow, 0x14); // at two speeds (m/s)
-    FIELD(float, driveGripFast, 0x18);
-    FIELD(float, driveSpeedSlow, 0x1C);
-    FIELD(float, driveSpeedFast, 0x20);
+    FIELD(float, sideGrip, 0xC); // [TorqueFreeLatFrictionScale]
+    FIELD(float, brakeGrip, 0x10); // [TorqueFreeLongFrictionScaleBrake]
+    FIELD(float, driveGripSlow, 0x14); // at two speeds (m/s) [TorqueFreeLongFrictionScaleAccel0]
+    FIELD(float, driveGripFast, 0x18); // [TorqueFreeLongFrictionScaleAccel1]
+    FIELD(float, driveSpeedSlow, 0x1C); // [TorqueFreeLongFrictionScaleAccelSpeed0]
+    FIELD(float, driveSpeedFast, 0x20); // [TorqueFreeLongFrictionScaleAccelSpeed1]
     static constexpr uint32_t kSideTable = 0x24, kForwardTable = 0x384; // TyreTable
     // grip against load (100 N): the load axis' ends, then the values there
     FIELD(float, loadLow, 0x24);
@@ -65,38 +67,38 @@ struct TyreData : Object
     PART(Curve, gripOfWear, 0x95C);
     PART(Curve, gripOfSpeed, 0x9C4);
 
-    FIELD(float, inertia, 0xB64);
-    FIELD(float, treadCooling, 0xB78);         // 1/s towards 70 F
-    FIELD(float, treadHotCooling, 0xB7C);      // 1/s more above treadHot
-    FIELD(float, treadHot, 0xB80);
-    FIELD(float, treadCoolingPerSpeed, 0xB84);
-    FIELD(float, rollingHeat, 0xB88);
-    FIELD(float, slidingHeat, 0xB8C);
-    FIELD(float, wearRate, 0xB90);
-    FIELD(float, heatPerSlide, 0xB94);
-    FIELD(float, heatPerLoad, 0xB98);
+    FIELD(float, inertia, 0xB64); // [MomentInertia]
+    FIELD(float, treadCooling, 0xB78);         // 1/s towards 70 F [AirTempDiffHeatTransfer]
+    FIELD(float, treadHotCooling, 0xB7C);      // 1/s more above treadHot [AirTempDiffHeatTransferOverheated]
+    FIELD(float, treadHot, 0xB80); // [OverheatedTemp]
+    FIELD(float, treadCoolingPerSpeed, 0xB84); // [AirSpeedToDoubleHeatTransfer]
+    FIELD(float, rollingHeat, 0xB88); // [RollResistanceHeatTransfer]
+    FIELD(float, slidingHeat, 0xB8C); // [FrictionHeatTransfer]
+    FIELD(float, wearRate, 0xB90); // [FrictionWear]
+    FIELD(float, heatPerSlide, 0xB94); // [RelTireSpeedToDoubleHeatTransfer]
+    FIELD(float, heatPerLoad, 0xB98); // [LoadToDoubleHeatTransfer]
     // heat into the tread against slip: three points
-    FIELD(float, treadSlip0, 0xB9C);
-    FIELD(float, treadHeat0, 0xBA0);
-    FIELD(float, treadSlip1, 0xBA4);
-    FIELD(float, treadHeat1, 0xBA8);
-    FIELD(float, treadSlip2, 0xBAC);
-    FIELD(float, treadHeat2, 0xBB0);
-    FIELD(float, pressureRate, 0xBB4);
-    FIELD(float, coreHeat, 0xBB8);
-    FIELD(float, coreCooling, 0xBBC);
-    FIELD(float, coreHot, 0xBC0);
-    FIELD(float, coreHotCooling, 0xBC4);
+    FIELD(float, treadSlip0, 0xB9C); // [HeatSlipMagToSlipPercentIn0]
+    FIELD(float, treadHeat0, 0xBA0); // [HeatSlipMagToSlipPercentOut0]
+    FIELD(float, treadSlip1, 0xBA4); // [HeatSlipMagToSlipPercentIn1]
+    FIELD(float, treadHeat1, 0xBA8); // [HeatSlipMagToSlipPercentOut1]
+    FIELD(float, treadSlip2, 0xBAC); // [HeatSlipMagToSlipPercentIn2]
+    FIELD(float, treadHeat2, 0xBB0); // [HeatSlipMagToSlipPercentOut2]
+    FIELD(float, pressureRate, 0xBB4); // [PressureChangeSpeed]
+    FIELD(float, coreHeat, 0xBB8); // [SlidingFrictionHeatTransfer]
+    FIELD(float, coreCooling, 0xBBC); // [SlidingOffsetCooling]
+    FIELD(float, coreHot, 0xBC0); // [SlidingOffsetOverheatedTemp]
+    FIELD(float, coreHotCooling, 0xBC4); // [SlidingOffsetCoolingOverheated]
     // heat into the core against slip: two points
-    FIELD(float, coreSlip0, 0xBC8);
-    FIELD(float, coreHeat0, 0xBCC);
-    FIELD(float, coreSlip1, 0xBD0);
-    FIELD(float, coreHeat1, 0xBD4);
-    FIELD(float, coreToTread, 0xBD8);
-    FIELD(float, coreToTreadMost, 0xBDC);
+    FIELD(float, coreSlip0, 0xBC8); // [SlidingSlipIn0]
+    FIELD(float, coreHeat0, 0xBCC); // [SlidingSlipOut0]
+    FIELD(float, coreSlip1, 0xBD0); // [SlidingSlipIn1]
+    FIELD(float, coreHeat1, 0xBD4); // [SlidingSlipOut1]
+    FIELD(float, coreToTread, 0xBD8); // [SlidingOffsetAddToTemp]
+    FIELD(float, coreToTreadMost, 0xBDC); // [SlidingOffsetAddToTempClamp]
     // how far camber moves the heat to one edge
-    FIELD(float, camberFull, 0xBE0);
-    FIELD(float, camberShift, 0xBE4);
+    FIELD(float, camberFull, 0xBE0); // [CamberAffectOutsideHeatIn]
+    FIELD(float, camberShift, 0xBE4); // [CamberAffectOutsideHeatOut]
 };
 
 // A value and its mean over the last four substeps
@@ -171,14 +173,14 @@ struct Wheel : Object
     FIELD(float, antiRollDamping, 0x298);
     FIELD(float, bumpStopDepth, 0x29C); // m past the end of the travel
     FIELD(float, springForce, 0x2A0);
-    FIELD(float, springRate, 0x30C);
-    FIELD(float, bumpDamping, 0x310);
-    FIELD(float, bumpForceMost, 0x314);
-    FIELD(float, reboundDamping, 0x318);
-    FIELD(float, reboundForceMost, 0x31C);
+    FIELD(float, springRate, 0x30C); // [SpringRate]
+    FIELD(float, bumpDamping, 0x310); // [DampenBumpRate]
+    FIELD(float, bumpForceMost, 0x314); // [DampenBumpClamp]
+    FIELD(float, reboundDamping, 0x318); // [DampenReboundRate]
+    FIELD(float, reboundForceMost, 0x31C); // [DampenReboundClamp]
     FIELD(float, bumpDampingLeaned, 0x320); // the bump damping of a car on its side
-    FIELD(float, bumpStopRate, 0x324);
-    FIELD(float, bumpStopDamping, 0x328);
+    FIELD(float, bumpStopRate, 0x324); // [BumpstopStiffness]
+    FIELD(float, bumpStopDamping, 0x328); // [BumpstopDamping]
     FIELD(float, springRest, 0x32C);
     PART(Contact, contactData, 0x120);
     // their means over the last four substeps, which the assists and the tyre's heat go by
@@ -218,10 +220,10 @@ struct Wheel : Object
     FIELD(float, armHeight, 0x354);
     FIELD(float, armOffset, 0x358);
     FIELD(float, armLength, 0x35C);
-    FIELD(float, camberUp, 0x360);
-    FIELD(float, camberDown, 0x364);
-    FIELD(float, toe, 0x368);               // rad
-    FIELD(float, camber, 0x36C);
+    FIELD(float, camberUp, 0x360); // [CamberChangeRatioCompression]
+    FIELD(float, camberDown, 0x364); // [CamberChangeRatioExpansion]
+    FIELD(float, toe, 0x368);               // rad [StaticToe]
+    FIELD(float, camber, 0x36C); // [StaticCamber]
     VECTOR(pinAxis, 0x380);                 // the line a steered wheel turns about, in its own axes
     VECTOR(pinPoint, 0x390);
     FIELD(float, springSpeed, 0x338);       // m/s, by the ground contact; opening
@@ -235,8 +237,8 @@ struct AntiRollBar : Object
 {
     POINTER(Wheel, left, 0x0);
     POINTER(Wheel, right, 0x4);
-    FIELD(float, rate, 0x8);
-    FIELD(float, damping, 0xC);
+    FIELD(float, rate, 0x8); // [SwaybarStiffness]
+    FIELD(float, damping, 0xC); // [SwaybarDamping]
 };
 
 // The engine, inside the car at +0x624
@@ -284,10 +286,10 @@ struct Engine : Object
 struct Differential : Object
 {
     FIELD(float, ratio, 0x0);
-    FIELD(float, lockLoaded, 0x4); // 100 Nm, the most it holds back: at full load, and with none
-    FIELD(float, lockIdle, 0x8);
-    FIELD(float, fullLockSpeed, 0xC); // rad/s between the wheels
-    FIELD(float, fullLoad, 0x10);     // 100 Nm
+    FIELD(float, lockLoaded, 0x4); // 100 Nm, the most it holds back: at full load, and with none [LimitedSlipTorqueAccel]
+    FIELD(float, lockIdle, 0x8); // [LimitedSlipTorqueDecel]
+    FIELD(float, fullLockSpeed, 0xC); // rad/s between the wheels [LimitedSlipRelVelClamp]
+    FIELD(float, fullLoad, 0x10);     // 100 Nm [LimitedSlipAccelDefInputTorque]
 };
 
 // What a step changes: the rates the integrator takes
@@ -312,10 +314,10 @@ struct Rates : Object
 struct AeroPart : Object
 {
     VECTOR(arm, 0x0); // where its axle is from the centre of mass, in the car's axes
-    FIELD(float, drag, 0x10);
-    FIELD(float, dragSide, 0x14);
-    FIELD(float, downforce, 0x18);
-    FIELD(float, zeroDownforce, 0x1C); // the cosine to the way the car moves at which none is left
+    FIELD(float, drag, 0x10); // [Drag]
+    FIELD(float, dragSide, 0x14); // [LateralDrag]
+    FIELD(float, downforce, 0x18); // [Downforce]
+    FIELD(float, zeroDownforce, 0x1C); // the cosine to the way the car moves at which none is left [AngleZeroDownforce]
     FIELD(float, lever, 0x20);         // how far past the axle it acts, in shares of the arm
 };
 
@@ -441,7 +443,7 @@ struct Car : Object
     PART(Out, gust, 0x1080);
     PART(Out, windForceOut, 0x1090);
     PART(Out, windArmOut, 0x10A0);
-    FIELD(float, gustScale, 0x10CC);
+    FIELD(float, gustScale, 0x10CC); // [BodyAeroWIForceScale]
     static constexpr uint32_t kRandom = 0x3A10; // the state of the car's own random numbers
 
     // the air. (*Health and *WingGone are guesses from how they're used: factors on it, and wings that give nothing)
@@ -460,19 +462,19 @@ struct Car : Object
     FIELD(float, dragNow, 0x1070);
     VECTOR(windForce, 0x1090);            // in the car's axes
     VECTOR(windArm, 0x10A0);
-    FIELD(float, bodyDrag, 0x10B0);
-    FIELD(float, bodyDragRise, 0x10B4);
-    FIELD(float, bodyDragSideFront, 0x10B8);
-    FIELD(float, bodyDragSideRear, 0x10BC);
-    FIELD(float, bodyDownforceFront, 0x10C0);
-    FIELD(float, bodyDownforceRear, 0x10C4);
-    FIELD(float, bodyZeroDownforce, 0x10C8);
+    FIELD(float, bodyDrag, 0x10B0); // [BodyAeroLongitudinalDrag]
+    FIELD(float, bodyDragVertical, 0x10B4); // [BodyAeroVerticalDrag]
+    FIELD(float, bodyDragSideFront, 0x10B8); // [BodyAeroLateralDragFront]
+    FIELD(float, bodyDragSideRear, 0x10BC); // [BodyAeroLateralDragRear]
+    FIELD(float, bodyDownforceFront, 0x10C0); // [BodyAeroForwardDownforceFront]
+    FIELD(float, bodyDownforceRear, 0x10C4); // [BodyAeroForwardDownforceRear]
+    FIELD(float, bodyZeroDownforce, 0x10C8); // [BodyAeroAngleZeroDownforce]
     PART(AeroPart, frontAero, 0x10D0);
     PART(AeroPart, rearAero, 0x1100);
     // where the springs carry this much of the car's weight, downforce starts to pass them by, and wholly does
-    FIELD(uint8_t, limitsSpringLoad, 0x11B4);
-    FIELD(float, springLoadFrom, 0x11B8);
-    FIELD(float, springLoadTo, 0x11BC);
+    FIELD(uint8_t, limitsSpringLoad, 0x11B4); // [TireAeroHackShouldApply]
+    FIELD(float, springLoadFrom, 0x11B8); // [TireAeroHackMinSpringLoad]
+    FIELD(float, springLoadTo, 0x11BC); // [TireAeroHackMaxSpringLoad]
 
     // the driver's controls and assists
     FIELD(float, throttleCut, 0xEFC);     // 0-1, by traction control
@@ -482,47 +484,49 @@ struct Car : Object
     FIELD(int32_t, damageKind, 0xFD4);    // 2: revving too far wears the engine; else it only misfires, half as often
     FIELD(int32_t, stabilityActing, 0xF08);
     FIELD(int32_t, absActing, 0xF0C);
-    FIELD(int32_t, assistPreset, 0xF10);  // fixed limits instead of the car's
+    FIELD(int32_t, isAI, 0xF10);          // driven by the game: the settings' limits instead of the car's
     FIELD(float, yawTorque, 0xF18);       // 100 Nm, the tyres', before the limit
     FIELD(float, driveGrip, 0xF50);
-    FIELD(float, brakeGripScale, 0xFAC);
+    FIELD(float, brakeGripScale, 0xFAC); // [GameFrictionScaleBraking]
     // the tyres' yaw torque at speed: a factor and a limit, when it adds to the rotation and when it goes against it
-    FIELD(float, yawFactor, 0xFB0);
-    FIELD(float, yawFactorAgainst, 0xFB4);
-    FIELD(float, yawMost, 0xFB8);
-    FIELD(float, yawMostAgainst, 0xFBC);
+    FIELD(float, yawFactor, 0xFB0); // [FrictionTorqueModTurnScale]
+    FIELD(float, yawFactorAgainst, 0xFB4); // [FrictionTorqueModStraightenScale]
+    FIELD(float, yawMost, 0xFB8); // [FrictionTorqueModTurnClamp]
+    FIELD(float, yawMostAgainst, 0xFBC); // [FrictionTorqueModStraightenClamp]
     FIELD(int32_t, absFitted, 0xF60);
-    FIELD(float, absSlipPreset, 0xF64);
-    FIELD(float, absSlipFront, 0xF68);    // slip ratio limits: straight ahead, and at full steering
-    FIELD(float, absSlipFrontTurned, 0xF6C);
-    FIELD(float, absSlipRear, 0xF70);
-    FIELD(float, absSlipRearTurned, 0xF74);
-    FIELD(float, absReapply, 0xF78);      // s
+    FIELD(float, absSlipAI, 0xF64); // [ReleasePointABS]
+    FIELD(float, absSlipFront, 0xF68);    // slip ratio limits: straight ahead, and at full steering [ReleasePointABSFrontNoSteer]
+    FIELD(float, absSlipFrontTurned, 0xF6C); // [ReleasePointABSFrontFullSteer]
+    FIELD(float, absSlipRear, 0xF70); // [ReleasePointABSRearNoSteer]
+    FIELD(float, absSlipRearTurned, 0xF74); // [ReleasePointABSRearFullSteer]
+    FIELD(float, absReapply, 0xF78);      // s [DurationABS]
     FIELD(int32_t, tractionFitted, 0xF7C);
-    FIELD(float, tractionSlip, 0xF80);
-    FIELD(float, tractionSlipFast, 0xF84);
+    FIELD(float, tractionSlip, 0xF80); // [AssistsTCSSlipDefTakeoff]
+    FIELD(float, tractionSlipFast, 0xF84); // [AssistsTCSSlipDefMoving]
     FIELD(int32_t, stabilityFitted, 0xF88);
-    FIELD(float, stabilityAngle, 0xF8C);  // rear slip angle it starts at, and is full at
-    FIELD(float, stabilityAngleFull, 0xF90);
+    FIELD(float, stabilityAngle, 0xF8C);  // rear slip angle it starts at, and is full at [AssistsSTMSlipDefMin]
+    FIELD(float, stabilityAngleFull, 0xF90); // [AssistsSTMSlipDefMax]
     // the rear tyres' side force is scaled by rearHold while they slip little and the steering is near straight
-    FIELD(float, rearHold, 0xFC0);
-    FIELD(float, rearHoldSlip, 0xFC4);     // shares of the peak slip: all of it up to here, none from there
-    FIELD(float, rearHoldSlipNone, 0xFC8);
-    FIELD(float, rearHoldSteer, 0xFCC);
-    FIELD(float, rearHoldSteerNone, 0xFD0);
+    FIELD(float, rearHold, 0xFC0); // [FixListingRearFricScale]
+    FIELD(float, rearHoldSlip, 0xFC4);     // shares of the peak slip: all of it up to here, none from there [FixListingNormSlip0]
+    FIELD(float, rearHoldSlipNone, 0xFC8); // [FixListingNormSlip1]
+    FIELD(float, rearHoldSteer, 0xFCC); // [FixListingSteerAngle0]
+    FIELD(float, rearHoldSteerNone, 0xFD0); // [FixListingSteerAngle1]
     FIELD(float, steer, 0x4E4);            // rad
     FIELD(float, steerWheel, 0x4E8);       // the same, held to steerSpeedMost: what the driver sees
-    FIELD(float, steerMost, 0x534);
-    FIELD(float, steerWheelMost, 0x538);
-    FIELD(float, steerSpeedMost, 0x53C);   // rad/s, turning in
-    FIELD(float, steerSpeedBack, 0x540);   // straightening
-    FIELD(float, steerSpeedSliding, 0x544); // with the rear sliding
-    FIELD(float, steerSpeedExtra, 0x548);  // past the angle the front tyres grip best at
-    FIELD(float, steerSpeedTime, 0x54C);   // s to reach a speed
-    FIELD(float, steerAngleLeast, 0x554);  // the limits below never go under this
-    FIELD(float, steerSlowSpeed, 0x558);   // m/s: between the two, steering slows down to steerFastShare
-    FIELD(float, steerFastSpeed, 0x55C);
-    FIELD(float, steerFastShare, 0x560);
+    FIELD(float, steerMost, 0x534); // [SteerMaxAngle]
+    FIELD(float, steerWheelMost, 0x538); // [SteerMaxAngleFiltered]
+    FIELD(float, steerSpeedMost, 0x53C);   // rad/s, turning in [SteerMaxAngVelTurning]
+    FIELD(float, steerSpeedBack, 0x540);   // straightening [SteerMaxAngVelStraighten]
+    FIELD(float, steerSpeedSliding, 0x544); // with the rear sliding [SteerAngVelCountersteer]
+    FIELD(float, steerSpeedExtra, 0x548);  // past the angle the front tyres grip best at [SteerAngVelDynFindPeak]
+    FIELD(float, steerSpeedTime, 0x54C);   // s to reach a speed [SteerAccelTimeToMaxRate]
+    FIELD(float, steerAngleLeast, 0x554);  // the limits below never go under this [SteerSpeedSensitiveMinMaxAngle]
+    FIELD(float, steerSlowSpeed, 0x558);   // m/s: between the two, steering slows down to steerFastShare [SteerSpeedSensitiveSlowSpeed]
+    FIELD(float, steerFastSpeed, 0x55C); // [SteerSpeedSensitiveFastSpeed]
+    FIELD(float, steerFastShare, 0x560); // [SteerSpeedSensitiveFastRateScale]
+    PART(SmoothCurve, steerBest, 0x598);   // rad, by m/s: the angle the front tyres grip best at
+    PART(SmoothCurve, brakeBySpeed, 0xFF8); // the share of the brakes' strength, by m/s
     static constexpr uint32_t kSteering = 0x4E4; // (the steering's own structure, for the game's functions)
     FIELD(float, steerRate, 0x4EC);        // rad/s
     FIELD(float, steerHeld, 0x4F0);        // s the stick has been held over with the wheels at their limit
@@ -556,61 +560,6 @@ struct Car : Object
 
 // The velocity of a point of the car, `arm` from its centre of mass (the game's 82675398)
 inline Vector PointVelocity(Car car, Vector arm) { return Cross(car.angularVelocity, arm) + car.velocity; }
-
-// The physics settings the game loads (a block at 82A1C8E8)
-struct Settings : Object
-{
-    explicit Settings(uint8_t* b) : Object{ b, 0x82A1C8E8 } {}
-    FIELD(float, temperatureEffect, 0x8);
-    FIELD(float, pressureEffect, 0xC);
-    FIELD(float, wearEffect, 0x10);
-    FIELD(float, camberEffect, 0x14);
-    FIELD(float, stabilitySpeed, 0x28);        // mph
-    // gravity's factor: always, with no wheel on the ground, and for each wheel off it
-    FIELD(float, gravity, 0x4C);
-    FIELD(float, gravityFlying, 0x50);
-    FIELD(float, gravityPerWheelOff, 0x54);
-    FIELD(float, brakeGripWithoutAbs, 0xF8);
-    FIELD(uint8_t, smoothNormals, 0x120); // the ground's normal between a triangle's corners, not the triangle's own
-    float value(uint32_t offset) const { return lift::Load<float>(base, at + offset); }
-    uint8_t flag(uint32_t offset) const { return lift::Load<uint8_t>(base, at + offset); }
-    // the body's drag, scaled by speed (m/s)
-    FIELD(float, dragSpeedLow, 0x10C);
-    FIELD(float, dragSpeedHigh, 0x110);
-    FIELD(float, dragFactorLow, 0x114);
-    FIELD(float, dragFactorHigh, 0x118);
-    FIELD(float, tractionFastSpeed, 0x2C);     // mph
-    // the steering's aid gives up with the rear slipping more than the first, and won't turn in further with the front
-    // slipping more than the second (shares of the peak slip)
-    FIELD(float, steerRearSlip, 0xBC);
-    FIELD(float, steerFrontSlip, 0xC8);
-    FIELD(float, tractionWidth, 0x30);         // slip over which the throttle goes from none cut to all
-    // how far traction control's limit comes down as the driven wheels slide sideways, a drivetrain
-    float tractionSideways(uint32_t driven, bool preset) const
-    {
-        static constexpr uint32_t kAt[3] = { 0x70, 0x6C, 0x74 };
-        return driven < 3 ? lift::Load<float>(base, at + kAt[driven] + (preset ? 0xC : 0)) : 1.0f;
-    }
-    // how brakes warm up, and cool: at a standstill and more per m/s
-    FIELD(float, brakeHeating, 0x100);
-    FIELD(float, brakeCooling, 0x104);
-    FIELD(float, brakeCoolingPerSpeed, 0x108);
-    FIELD(uint32_t, substeps, 0x11C); // a frame
-    float brakePedal(int i) const { return lift::Load<float>(base, at + 0x2B8 + i * 4); } // the pedal's response: x and y of four points
-    float brakeResponse(int i) const { return lift::Load<float>(base, at + 0x2C8 + i * 4); }
-    FIELD(float, absReapplyPreset, 0x84);
-    FIELD(float, absAlwaysUnderPedal, 0x88);
-    FIELD(float, absReapply, 0x8C);
-    FIELD(float, absSlipFront, 0x90);
-    FIELD(float, absSlipFrontTurned, 0x94);
-    FIELD(float, absSlipRear, 0x98);
-    FIELD(float, absSlipRearTurned, 0x9C);
-    // camber the slip angle adds as the tyre leans: from none at the first angle to camberGainMost at the second
-    FIELD(float, camberGainTo, 0xE8);
-    FIELD(float, camberGainFrom, 0xEC);
-    FIELD(float, camberGainMost, 0xF0); // degrees
-    FIELD(float, camberBias, 0xF4);     // degrees
-};
 
 constexpr float kDegrees = 0.0174532924f;
 constexpr float kGravity = 9.80665016f;

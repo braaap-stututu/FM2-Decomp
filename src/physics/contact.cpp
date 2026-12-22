@@ -77,7 +77,7 @@ static void Stand(Car car, Wheel wheel, Contact ground, Vector hit, float part, 
     wheel.bump = bump;
     wheel.spring = MulAdd(wheel.spring - wheel.travelBottom, part, wheel.travelBottom);
     wheel.bumpStopDepth = Select(above, 0.0f, -above); // the ground is past the end of the travel
-    if (Settings(car.base).smoothNormals != 0)
+    if (Settings(car.base).UseVertexNormals != 0)
     {
         lift::VSet(ctx.v1.u8, hit.v);
         ctx.r4.u64 = ground.at;

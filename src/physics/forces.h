@@ -65,6 +65,10 @@ namespace supercharger
 {
 void Update(Car car, float dt);
 }
+namespace coasting_throttle
+{
+float Find(Engine engine); // drivetrain.cpp
+}
 namespace assists
 {
 void Update(Car car, float dt);

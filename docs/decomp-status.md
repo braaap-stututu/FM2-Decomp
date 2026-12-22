@@ -7,10 +7,10 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 ## Start here (next session)
 
 **Resumed 21 Dec 2026 21:30.**
-- **Good set: round 110** (22 Dec 02:48; `out/lift` = `out/lift-kept110`, `~/fm2-round-state/kept110.txt`;
-  build/deck-tu-kept is built from it): physics 714 of 1,380, **substep 203/235**. Gated at 15 W: racestart 14 s,
-  racefreeze/raceshot ok, racefps ok on the retry (10,326 frames first, over the 9,800 bound), ab 114.9 against 114.2
-  fps, handling 59.48 m/s over 4 races (59.41-59.53). Round 109 is the fallback (`out/lift-kept109`).
+- **Good set: round 112** (22 Dec 11:40; `out/lift` = `out/lift-kept112`, `~/fm2-round-state/kept112.txt`;
+  build/deck-tu-kept is built from it): 4,294 kept, physics 714 of 1,380, **substep 205/235**. Gated at 15 W:
+  racestart 14 s, tourshot/racefreeze/raceshot ok, racefps 8,618, ab 115.4 (plain) against 115.6 (kept) fps, handling
+  59.36 m/s over 4 races (59.19-59.47). Round 110 is the fallback (`out/lift-kept110`), but it holds the wrong 82239C08.
 - **Handling, replicated (21 Dec; `~/fm2-round-state/handrep-21dec/`, `run.sh`, `stats.py`):** 8 interleaved races per
   arm, field mean speed over race clock 34-76 s, exact permutation tests:
 
@@ -53,7 +53,15 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
     two sat in ranges no sampled call reached (slow wheels). The sampling over the whole race and `ranges.py` came of it.
   - **The search for the ground once a frame (82664CB0, contact.cpp) is in it too** (`_f9`, 22 Dec, hd5 and race): 15,063
     normal checks and 241,008 altered states, none different.
-  - Still the game's own code: 82669268 (another way of steering), small helpers (rotations, the 4x4 solve, a surface's bumps), and TireAeroHack (82663DF0), which is force feedback.
+  - **Steering with a racing wheel (82669268, steering.cpp)** is written and checked, both ways (WheelMapping, the older
+    SteeringWheelFilter): 82669840 agreed on 335,712 altered states (`_g4`, hd5 and race, 22 Dec 12:21). No route has a wheel, so the
+    states start from one: `FM2_LIFT_FUZZ_FROM` (lift.cpp), `~/fm2-round-state/fuzzwheel.sh`. That found a mistake no route
+    could: held right over as the speed rises, the wheels stay where they are; the model had put them straight.
+  - Also in it now: the angle the tyres grip best at by speed (82666880), the brakes' share by speed (82667AF0), the
+    throttle that neither pulls nor brakes (826600B0): 0 wrong. `_g4`: 858 of 890 sides taken; 86 of 14.9 M altered states
+    differ, all in functions that call others or on states no car is in as far as looked at.
+  - **The game's own names** for the settings (settings.h) and the car's data (in brackets in car.h; `tools/decomp/dbnames.py`).
+  - Still the game's own code: small helpers (rotations, the 4x4 solve, a surface's bumps), and force feedback (82663DF0, called TireAeroHack in older notes).
 - **Stale failures:** the ledger drops evidence when a function's own body changes, not when a callee's does. On 21 Dec
   82665208, 82664CB0, 82667050, 82668280, 8266B6D8 and 8266B7C0 (the whole substep), all listed as differing, traced
   clean. `LEDGER_FORGET` takes `ADDR=N` to forget one function's archives up to check-beforeN.
@@ -63,7 +71,11 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   counts to 2 and Ghidra typed it bool; no route reaches 2, so it had been kept. 8265FC00 took the other side of an
   fsel for NaN. Still differing, each rarely, causes not traced: 8265EDB8 (47 of 2,920; most logged ones a denormal
   against -0), 824780D8, 826660C8, 8238B660, 826688D0, 8266AA18, 82663DF0, 8242DAC8, 82669FB0, 8265F878.
-- **Round 112** (lift-all68 with both fixed, `~/fm2-round-state/chain112.sh`, 22 Dec): gates, then 4 handling races.
+- **Round 112** (lift-all68 with both fixed, 22 Dec): **accepted**. 82239C08 (448 altered states) and 8265FC00 (80): none
+  wrong. One route pass, so 8265EDB8, 8266AA18, 8242DAC8 and 82669FB0 had no altered states this time: unresolved, not
+  cleared. Nine functions left the kept set against 111. Eight only lost their evidence (new text for the fsel fix, no
+  check or not every branch again yet, none wrong): 82378638, 82530FE0, 82531030, 82531080, 825310D0, 825783E8, 82655B00
+  (last reached by round 99's routes) and 82666880. 82263F40 had one check abandoned ("spinning", a memory release).
 - **The power cap:** a 4 W TDP cap (Steam's slider) made every speed gate fail 20-21 Dec; the user had it restored to
   15 W. Check `/sys/class/hwmon/hwmon7/power1_cap` (15000000) before trusting gates; round2.sh skips gates under 15 W.
 - The user edits the repo too: pull --rebase before push.

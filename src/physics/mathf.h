@@ -68,6 +68,36 @@ struct Curve : Object
     }
 };
 
+// A table of evenly spaced values from 0 on, with a smooth curve through them (Catmull-Rom; past either end it goes on
+// as straight as it was)
+struct SmoothCurve : Object
+{
+    FIELD(float, last, 0x0);
+    FIELD(float, perStep, 0x4); // 1 / step
+    FIELD(uint32_t, count, 0x8);
+    ARRAY(float, value, 0xC);
+
+    // From b (part 0) to c (part 1), a and d their neighbours (the game's 82574368)
+    static float Between(float a, float b, float c, float d, float part)
+    {
+        const float square = part * part, cube = square * part, half = part * 0.5f;
+        const float cubeHalf = cube * 0.5f, cubeMore = cube * 1.5f;
+        const float ofA = (square - cubeHalf) - half, ofB = SubMul(cubeMore, square, 2.5f) + 1.0f;
+        const float ofC = MulSub(square, 2.0f, cubeMore) + half, ofD = SubMul(cubeHalf, square, 0.5f);
+        return MulAdd(ofA, a, MulAdd(ofC, c, MulAdd(ofB, b, ofD * d)));
+    }
+    float operator()(float x) const
+    {
+        const float along = Clamp(x, Lower(0.0f, last), Higher(0.0f, last)) * perStep;
+        const uint32_t end = count - 1;
+        const uint32_t cell = std::min(uint32_t(int64_t(along)), end), next = std::min(cell + 1, end);
+        const float b = value[cell], c = value[next];
+        const float a = cell != 0 ? value[cell - 1] : (b - c) + b;
+        const float d = next < end ? value[next + 1] : (c - b) + c;
+        return Between(a, b, c, d, along - float(std::floor(double(along))));
+    }
+};
+
 // ---- vectors, as the vector unit computes them (denormals flushed while it does) ----------------------------------
 inline thread_local PPCContext* t_context = nullptr; // set for each model call (PHYSICS_MODEL): it holds the flush mode
 

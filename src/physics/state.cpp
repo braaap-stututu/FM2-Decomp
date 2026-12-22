@@ -116,8 +116,8 @@ void Step(Car car, State to, State from, Rates rates, float dt)
         const Wheel wheel = car.wheel(i);
         const WheelState was = from.wheel(i), now = to.wheel(i);
         const WheelRates rate = rates.wheel(i);
-        // a braked wheel that has almost stopped stops
-        IF (std::fabs(was.spin) <= kPi && wheel.braking >= 0.800000012f)
+        // a braked wheel that has almost stopped stops (as one whose spin isn't a number does)
+        IF (!(std::fabs(was.spin) > kPi) && !(wheel.braking < 0.800000012f))
         {
             was.spin = 0.0f;
             rate.spin = 0.0f;
