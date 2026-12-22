@@ -102,6 +102,8 @@ plain words.
 | `solve.h`, `solve.cpp` | four equations at once (four-wheel drive), tangents |
 | `events.h`, `events.cpp` | what the car tells the rest of the game, such as a gear change |
 | `geometry.cpp` | where each wheel is and how it leans |
+| `performance.h`, `performance.cpp` | how hard a car can brake, corner and accelerate, as the game itself works it out |
+| `shapes.cpp` | the shapes bodies collide with: a car is a box with its corners cut |
 | `guest.h`, `guest.cpp` | how fields reach the game's memory, and the check's bookkeeping |
 
 ## Changing and checking it
@@ -117,4 +119,4 @@ plain words.
   has, such as a racing wheel (both explained in `src/decomp/lift.cpp`).
 - **Renamed something or changed a comment?** Compare the compiled code before and after: if it is the same, nothing changed.
 
-**Not here:** reading the database, the shapes bodies have, and the search for the track near a body.
+**Not here:** reading the database, the track's own search for triangles, and passing events on to the rest of the game.

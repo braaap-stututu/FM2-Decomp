@@ -183,7 +183,7 @@ struct CarData : Object
     VECTOR(modelCentre, 0x120);       // the ground between the wheels, in the drawn car's axes [BottomCenterWheelbasePosx]
     VECTOR(boundsLeast, 0x130);       // the body's box, from there
     VECTOR(boundsMost, 0x140);
-    ARRAY(float, modelRest, 0x150);   // four
+    ARRAY(float, outline, 0x150);     // four: Car::outline
     struct Sphere : Object // what it collides with, from the model's Physics_MAXData.xml
     {
         FIELD(float, radius, 0x0);

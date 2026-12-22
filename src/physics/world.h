@@ -30,6 +30,7 @@ struct World : Object
     }
     List cars() const { return list(0x20); }
     List things() const { return list(0x30); }
-    FIELD(uint8_t, awakeOnly, 0x40B0); // only what is awake is tried against the track at the end
+    FIELD(uint8_t, awakeOnly, 0x40B0); // only what is awake is tried against the track at the end; and
+                                        // searches of the track then take turns
 };
 } // namespace physics

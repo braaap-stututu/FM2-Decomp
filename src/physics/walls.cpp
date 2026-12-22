@@ -5,8 +5,12 @@
 #include "physics/forces.h"
 #include "physics/ground.h"
 #include "physics/impact.h"
+#include "physics/world.h"
 
 #include "ppc_recomp_shared.h"
+
+PPC_EXTERN_FUNC(__imp__RtlEnterCriticalSection);
+PPC_EXTERN_FUNC(__imp__RtlLeaveCriticalSection);
 
 namespace physics
 {
@@ -368,6 +372,51 @@ PHYSICS_MODEL(826687D0, Int, 0x0)
     ctx.r3.u64 = Meet(Arg<Car>(base, ctx.r3), ctx.r4.u32, ctx.r5.u32, float(ctx.f1.f64));
 }
 } // namespace car_meets_triangles
+
+namespace meet_track
+{
+PHYSICS_BRANCHES
+static uint32_t CallVirtual(uint8_t* base, uint32_t object, uint32_t which)
+{
+    PPCContext& ctx = *t_context;
+    ctx.r3.u64 = object;
+    PPC_CALL_INDIRECT_FUNC(lift::Load<uint32_t>(base, lift::Load<uint32_t>(base, object) + which));
+    ctx.fpscr.disableFlushMode();
+    return ctx.r3.u32;
+}
+static float Least(float a, float b) { return b < a ? b : a; }
+static float Most(float a, float b) { return b > a ? b : a; }
+// The triangles near a body, and the body against them: near is a box around it, stretched to where it was a step ago
+static uint32_t Meet(Body body, float dt)
+{
+    constexpr uint32_t kMost = 10000, kLockAt = 0x4068;
+    const StackFrame frame(body.base, 40176);
+    IF (CallVirtual(body.base, body.at, Virtual::Asleep) != 0)
+        return 0;
+    const Vector place = body.position, size = Point(body.radius, body.radius, body.radius);
+    const Vector from = place - size, to = place + size;
+    const Vector was = place - LimitLength(body.velocity * dt, 10.0f);
+    const uint32_t box = frame.at + 112, found = frame.at + 144;
+    lift::StoreV(body.base, box, Point(Least(from[0], was[0]), Least(from[1], was[1]), Least(from[2], was[2]), from[3]).v);
+    lift::StoreV(body.base, box + 16, Point(Most(to[0], was[0]), Most(to[1], was[1]), Most(to[2], was[2]), to[3]).v);
+    // the track's own search, one at a time where the world says so
+    const World world{ { body.base, body.world } };
+    IF (world.awakeOnly != 0)
+        CallGame(__imp__RtlEnterCriticalSection, body.base, world.at + kLockAt);
+    const uint32_t track = CallVirtual(body.base, world.at, 100);
+    t_context->r4.u64 = box, t_context->r5.u64 = kMost, t_context->r6.u64 = found;
+    const uint32_t count = CallVirtual(body.base, track, 4);
+    IF (world.awakeOnly != 0)
+        CallGame(__imp__RtlLeaveCriticalSection, body.base, world.at + kLockAt);
+    t_context->r4.u64 = found, t_context->r5.u64 = count;
+    t_context->f1.f64 = dt;
+    return CallVirtual(body.base, body.at, Virtual::MeetTriangles);
+}
+PHYSICS_MODEL(8266F718, Int, 0x0)
+{
+    ctx.r3.u64 = Meet(Arg<Body>(base, ctx.r3), float(ctx.f1.f64));
+}
+} // namespace meet_track
 } // namespace physics
 
 PHYSICS_REPLACE(82671180, physics::wall_impulse)
@@ -375,3 +424,4 @@ PHYSICS_REPLACE(82671860, physics::hard_walls)
 PHYSICS_REPLACE(8266F8F8, physics::springy_walls)
 PHYSICS_REPLACE(82671F08, physics::meet_triangles)
 PHYSICS_REPLACE(826687D0, physics::car_meets_triangles)
+PHYSICS_REPLACE(8266F718, physics::meet_track)

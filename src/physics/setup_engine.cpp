@@ -5,8 +5,9 @@
 // factor counts against the engine as it then is, so 1.4 of boost on an engine with +20% of parts gives (1.2 + 0.4) / 1.2.
 #include "physics/car_data.h"
 #include "physics/forces.h"
+#include "physics/performance.h"
 
-#include "ppc_recomp_shared.h"
+#include <cfloat>
 
 namespace physics
 {
@@ -17,26 +18,18 @@ constexpr float kHorsepower = 7.456999f; // 100 W
 constexpr float kAtmosphere = 14.7f;     // psi
 constexpr float kQuarterAtmosphere = 3.675f;
 
-// The highest of a curve the car works out itself, torque or power against engine speed with its boosts (virtuals), and
-// at which of the map's speeds that is
+// A curve's highest value, and at which of the map's speeds it is
 struct Peak
 {
-    float most;
-    uint32_t at;
+    float most = -FLT_MAX;
+    uint32_t at = 0;
+    explicit Peak(const EngineCurve& curve)
+    {
+        for (uint32_t i = 0; i < curve.count; i++)
+            if (curve.value[i] > most)
+                most = curve.value[i], at = i;
+    }
 };
-static Peak PeakOf(Car car, const StackFrame& frame, uint32_t slot)
-{
-    PPCContext& ctx = *t_context;
-    uint8_t* const base = car.base;
-    const uint32_t values = frame.at + 112, count = frame.at + 84, lastSpeed = frame.at + 96, place = frame.at + 80;
-    ctx.r3.u64 = car.at + 0x4E0;
-    ctx.r4.u64 = values, ctx.r5.u64 = 151, ctx.r6.u64 = count, ctx.r7.u64 = lastSpeed;
-    PPC_CALL_INDIRECT_FUNC(lift::Load<uint32_t>(base, lift::Load<uint32_t>(base, car.at + 0x4E0) + slot));
-    ctx.r3.u64 = values, ctx.r4.u64 = lift::Load<uint32_t>(base, count), ctx.r5.u64 = place;
-    sub_82574570(ctx, base);
-    ctx.fpscr.disableFlushMode();
-    return { float(ctx.f1.f64), lift::Load<uint32_t>(base, place) };
-}
 
 static void Fit(Car car, CarData data)
 {
@@ -100,7 +93,7 @@ static void Fit(Car car, CarData data)
             throttle == 0 ? engine.mapClosed[i] = torque : engine.mapOpen[i] = torque;
         }
     }
-    const float drag = CallGame(sub_8265F878, car.base, engine.at, 0.0f, float(engine.redline));
+    const float drag = EngineTorque(engine, 0.0f, engine.redline);
     car.mostDrag = drag;
     car.perMostDrag = 1.0f / drag;
     car.mostDragPower = drag * engine.redline;
@@ -139,11 +132,14 @@ static void Fit(Car car, CarData data)
     car.chargerShareHigh = charger.dropShare[1];
 
     // ---- where it pulls best ----
-    const Peak torque = PeakOf(car, frame, 0x38C);
+    EngineCurve curve;
+    TorqueCurve(car, curve);
+    const Peak torque(curve);
     car.perMostTorque = 1.0f / torque.most;
     car.mostTorque = torque.most;
     car.mostTorqueSpeed = float(torque.at) * engine.mapStep;
-    const Peak power = PeakOf(car, frame, 0x390);
+    PowerCurve(car, curve);
+    const Peak power(curve);
     car.perMostPower = 1.0f / power.most;
     car.mostPower = power.most;
     engine.torqueScale = 1.0f;

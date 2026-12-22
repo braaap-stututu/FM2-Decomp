@@ -7,10 +7,26 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 ## Start here (next session)
 
 **Resumed 21 Dec 2026 21:30.**
-- **Good set: round 112** (22 Dec 11:40; `out/lift` = `out/lift-kept112`, `~/fm2-round-state/kept112.txt`;
-  build/deck-tu-kept is built from it): 4,294 kept, physics 714 of 1,380, **substep 205/235**. Gated at 15 W:
-  racestart 14 s, tourshot/racefreeze/raceshot ok, racefps 8,618, ab 115.4 (plain) against 115.6 (kept) fps, handling
-  59.36 m/s over 4 races (59.19-59.47). Round 110 is the fallback (`out/lift-kept110`), but it holds the wrong 82239C08.
+- **Setting a car up is readable (22 Dec 21:40):** car_data.h (what 825B5558 loads, by its columns' names), tuning.cpp, setup.cpp,
+  setup_body.cpp, setup_engine.cpp, setup_wheels.cpp, tyre_tables.cpp (8266E598). Checked on `cevent`, which sets up 26 cars, with
+  `~/fm2-round-state/setuproute.sh <tag> <altered states> <function list> <route>` (`ROUTES_FUZZ_ALL=1`: altered states on menu
+  routes): the parts and the whole (826584A8) agree but for fourth lanes; 82658358 (a retune) once, on race, before the body was
+  added. Race-now routes only reach the player's 82658358. Full-speed build: 59.34 m/s over 4 races (ok).
+  [tuning-guide.md](tuning-guide.md) says it in plain words. `RearToqueSplit` in the database is the front's share.
+- **How hard a car can brake, corner and accelerate; shapes; the wall search; the frame (22 Dec 23:45):** performance.cpp (82660BC8,
+  826609F0, 82661148, 82667610, 82660780 and helpers; the set-up uses them), shapes.cpp (8265E130, 826700B0), 8266F718 in walls.cpp:
+  0 wrong on cevent (`pf1`, `st7`), hd2c3, crace and hd5 (`_p1`), altered states included (20,000 on cevent). 82674A78 in world.cpp
+  and the whole set-up with these parts: every logged difference is a fourth lane. Springy walls (8266F8F8) ran 721 times
+  more, also only fourth lanes. ranges.py notes sides only for calls with no difference at all, so it shows springy walls' push as
+  never run; it did (each call told of a hit, which comes after it). Which of its two limits (the damper and friction stopping the
+  body within the step) were reached isn't known. **Not reached by any route:** 82674A78's frame too short to count, and its limits.
+  Full-speed readable build with all of it (23 Dec 00:20): 59.44 m/s over 4 races (59.38-59.53), 116.6 fps against plain's 114.5 (3 runs each).
+- **AI, not physics:** 8266DAF8, 8266EAA8, 8266E1F0 (CAICarStatsImp drives a car round a skidpad to learn what it can do), 8266BA38-8266CB50.
+- **Good set: round 113** (22 Dec 23:30; `out/lift` = `out/lift-kept113`, `~/fm2-round-state/kept113.txt`; build/deck-tu-kept is
+  built from it): the lifted code with `AfterFlushOn` and strict fp, all kept functions rechecked. 4,311 kept (17 more than round 112,
+  none lost), physics 721 of 1,380, substep 207/235. Gated at 15 W: racestart 14 s, tourshot/racefreeze/raceshot ok, racefps 8,682,
+  ab 114.8 (plain) against 114.0 (kept) fps, handling 59.56 m/s over 4 races (59.27-59.78). Fallback: round 112 (4,294 kept).
+  Don't enable functions that always fail (82389720, 82389598, 8257A710) in a clean round: they end race and race3 early.
 - **The game races on the readable model (22 Dec 14:20):** `build/deck-tu-readable` (`FM2_PHYSICS_MODEL=ON`, `FM2_LIFTED=OFF`,
   `FM2_STORE_LOG=OFF`; `~/fm2-round-state/readablebuild.sh`) has src/physics/ in place of the game's functions, no checking:
   handling 59.51 m/s over 4 races (59.41-59.60), about 12,200 frames in 120 s, as round 112's kept build. In the check build
@@ -26,7 +42,7 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   `tools/decomp/lanes.py` tells from fields. Springy walls (8266F8F8) ran on one route once (`_h6`, 2,657 calls).
   Altered states found the friction limit wrong (it goes by the heavier body); crace found the flush-mode bug below.
 - **Flush mode:** the compiler moved vector arithmetic across the switch that flushes denormals (dragNow endless for cars almost standing
-  still). `AfterFlushOn` in lift_vmx.h stops it in the model's build. **The lifted code needs it too: next round.**
+  still). `AfterFlushOn` in lift_vmx.h stops it in the model's build. The lifted code has it since round 113.
 - **[handling-guide.md](handling-guide.md)** says it in plain words, with values read from running races (`~/fm2-round-state/guide/`).
 - **Handling, replicated (21 Dec; `~/fm2-round-state/handrep-21dec/`, `run.sh`, `stats.py`):** 8 interleaved races per
   arm, field mean speed over race clock 34-76 s, exact permutation tests:

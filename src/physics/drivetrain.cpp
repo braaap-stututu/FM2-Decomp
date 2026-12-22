@@ -26,6 +26,7 @@ PHYSICS_MODEL(8265F878, Float, 0x0)
     ctx.f1.f64 = Torque(Arg<Engine>(base, ctx.r3), float(ctx.f1.f64), float(ctx.f2.f64));
 }
 } // namespace engine_map
+float EngineTorque(Engine engine, float throttle, float speed) { return engine_map::Torque(engine, throttle, speed); }
 
 namespace coasting_throttle
 {
@@ -47,12 +48,6 @@ PHYSICS_MODEL(826600B0, Float, 0x0)
 namespace engine_torque
 {
 PHYSICS_BRANCHES
-// A boost's factor, more or less of it at this engine speed
-static float AtSpeed(float factor, float speed, float low, float lowShare, float high, float highShare)
-{
-    return Ramp(speed, low, MulAdd(lowShare, factor - 1.0f, 1.0f), high, MulAdd(highShare, factor - 1.0f, 1.0f));
-}
-
 static float Torque(Car car)
 {
     const Engine engine = car.engine;
@@ -68,13 +63,13 @@ static float Torque(Car car)
         {
             turbo = Ramp(engine.turboBoost, car.turboLow, car.turboFactorLow, car.turboHigh, car.turboFactorHigh);
             IF (turbo > 1.0f)
-                turbo = AtSpeed(turbo, engine.speed, car.turboSpeedLow, car.turboShareLow, car.turboSpeedHigh, car.turboShareHigh);
+                turbo = BoostAt(turbo, engine.speed, car.turboSpeedLow, car.turboShareLow, car.turboSpeedHigh, car.turboShareHigh);
         }
         IF (car.charger != 0)
         {
             charger = Ramp(engine.chargerBoost, car.chargerLow, AtMost(car.chargerFactorLow, 1.0f), car.chargerHigh, car.chargerFactorHigh);
             IF (charger > 1.0f)
-                charger = AtSpeed(charger, engine.speed, car.chargerSpeedLow, car.chargerShareLow, car.chargerSpeedHigh, car.chargerShareHigh);
+                charger = BoostAt(charger, engine.speed, car.chargerSpeedLow, car.chargerShareLow, car.chargerSpeedHigh, car.chargerShareHigh);
         }
         torque = ((((charger - 1.0f) + (turbo - 1.0f)) + (nitrous - 1.0f)) + 1.0f) * torque;
         IF (engine.sputtering != 0)

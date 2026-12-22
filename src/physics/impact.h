@@ -34,6 +34,25 @@ struct Body : Object
     FIELD(int32_t, simulated, 0x4D0); // 0: here; 2: not hit at all
     FIELD(uint8_t, fixed, 0x4D8);    // hits don't move it
 };
+// A face of a body: up to eight corners, and the way it faces
+struct Face : Object
+{
+    FIELD(uint8_t, corners, 0x0);
+    Vector corner(uint32_t i) const { return { lift::LoadV(base, lift::Load<uint32_t>(base, at + 4 + i * 4)) }; }
+    VECTOR(normal, 0x30);
+    void setCorner(uint32_t i, uint32_t point) const { lift::Store<uint32_t>(base, at + 4 + i * 4, point); }
+};
+// A body's faces and points in the world
+struct Shape : Object
+{
+    static constexpr uint32_t kSize = 0xC10;
+    FIELD(uint32_t, faces, 0x0);
+    FIELD(uint32_t, points, 0x4);
+    Face face(uint32_t i) const { return Face{ { base, at + 0x10 + i * 0x40 } }; }
+    uint32_t pointAt(uint32_t i) const { return at + 0x810 + i * 0x20; }
+    Vector point(uint32_t i) const { return { lift::LoadV(base, pointAt(i)) }; }
+    void setPoint(uint32_t i, Vector v) const { lift::StoreV(base, pointAt(i), v.v); }
+};
 // Where and how two bodies touch
 struct Touch : Object
 {

@@ -9,6 +9,12 @@ struct ForceOut : Object
 {
     FIELD(float, value, 0x0);
 };
+float EngineTorque(Engine engine, float throttle, float speed); // drivetrain.cpp: from its torque map, 100 Nm
+// A turbo's or supercharger's factor on the torque, more or less of it at this engine speed
+inline float BoostAt(float factor, float speed, float low, float lowShare, float high, float highShare, Place at = Place::current())
+{
+    return Ramp(speed, low, MulAdd(lowShare, factor - 1.0f, 1.0f), high, MulAdd(highShare, factor - 1.0f, 1.0f), at);
+}
 namespace tyre_force
 {
 void Compute(Car car, Wheel wheel, ForceOut forwardOut, ForceOut sideOut, float wanted, float ahead, float side, float sliding);

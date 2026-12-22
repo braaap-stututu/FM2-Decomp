@@ -7,6 +7,7 @@
 // are not data. They are worked out here, from the car as it then is, so they follow its tyres, wings, weight and gears.
 #include "physics/car_data.h"
 #include "physics/forces.h"
+#include "physics/performance.h"
 #include "physics/solve.h"
 
 #include "ppc_recomp_shared.h"
@@ -254,7 +255,7 @@ static void Fit(Car car, CarData data)
         wear = Realism::Full;
     car.tyreSimulation = wear;
     for (uint32_t i = 0; i < 4; i++)
-        car.modelRest[i] = data.modelRest[i];
+        car.outline[i] = data.outline[i];
     // (the two limits are given as how fast the car may be made to turn)
     const float yawInertia = lift::Load<float>(car.base, car.at + Car::kInertia + 0x14);
     car.yawFactor = data.yawFactor;
@@ -392,19 +393,6 @@ PHYSICS_MODEL(82653D20, Float, 0x0)
 }
 } // namespace two_ramps
 
-// How hard this car can brake or corner at a speed, on a dry road with its wings as they are (m/s^2): the game works it out
-// from the tyres' tables (826609F0, 82660BC8). front and rear: where to put each axle's force, or 0
-static float MostBraking(Car car, float speed, uint32_t front = 0, uint32_t rear = 0)
-{
-    t_context->r5.u64 = front, t_context->r6.u64 = rear;
-    return CallGame(sub_82660BC8, car.base, car.at + 0x4E0, speed);
-}
-static float MostCornering(Car car, float speed)
-{
-    t_context->r5.u64 = 0, t_context->r6.u64 = 0;
-    return CallGame(sub_826609F0, car.base, car.at + 0x4E0, speed);
-}
-
 namespace brakes_fit
 {
 PHYSICS_BRANCHES
@@ -415,8 +403,8 @@ static void Fit(Car car, CarData data)
     constexpr float k50Mph = 22.352f, k80Mph = 35.7632f, k200Mph = 89.408f, kPerGravity = 0.10197162f;
     const StackFrame frame(car.base, 224);
     const Settings s(car.base);
-    const float at80 = MostBraking(car, k80Mph, frame.at + 80, frame.at + 84), at200 = MostBraking(car, k200Mph);
-    const float ofFront = lift::Load<float>(car.base, frame.at + 80), ofRear = lift::Load<float>(car.base, frame.at + 84);
+    float ofFront, ofRear;
+    const float at80 = MostBraking(car, k80Mph, &ofFront, &ofRear), at200 = MostBraking(car, k200Mph);
     const float bias = data.tuning.brakeBias * 2.0f; // 1 in the middle: as the tyres would have it
     const float share = Clamp(ofFront / (ofFront + ofRear), 0.05f, 0.95f);
     const float best = Higher(at80, at200), strength = best * kPerGravity;
@@ -485,7 +473,7 @@ static void Fit(Car car)
     const StackFrame frame(car.base, 224);
     const Settings s(car.base);
     const Engine engine = car.engine;
-    const auto power = [&](float speed) { return CallGame(sub_8265F878, car.base, engine.at, 1.0f, speed) * speed; };
+    const auto power = [&](float speed) { return EngineTorque(engine, 1.0f, speed) * speed; };
     for (uint32_t gear = 0; gear < car.gears; gear++)
     {
         car.setGearSpeedUp(gear, engine.redline);

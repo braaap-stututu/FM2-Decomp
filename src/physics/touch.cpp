@@ -53,21 +53,6 @@ PHYSICS_MODEL(825750A0, Int, 0x0)
 bool BoxesOverlap(uint8_t* base, uint32_t a, uint32_t b) { return boxes::Overlap(base, a, b); }
 
 // ---- two faces ----------------------------------------------------------------------------------------------------
-struct Face : Object
-{
-    FIELD(uint8_t, corners, 0x0);
-    Vector corner(uint32_t i) const { return { lift::LoadV(base, lift::Load<uint32_t>(base, at + 4 + i * 4)) }; }
-    VECTOR(normal, 0x30);
-};
-// A body's faces and points in the world
-struct Shape : Object
-{
-    static constexpr uint32_t kSize = 0xC10;
-    FIELD(uint32_t, faces, 0x0);
-    FIELD(uint32_t, points, 0x4);
-    Face face(uint32_t i) const { return Face{ { base, at + 0x10 + i * 0x40 } }; }
-    Vector point(uint32_t i) const { return { lift::LoadV(base, at + 0x810 + i * 0x20) }; }
-};
 struct Cut : Object
 {
     FIELD(float, depthA, 0x0); // m, how far a's face goes behind b's, and b's behind a's

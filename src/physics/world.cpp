@@ -158,8 +158,40 @@ PHYSICS_MODEL(82673CB0, None, 0x0)
     Step(Arg<World>(base, ctx.r3), float(ctx.f1.f64));
 }
 } // namespace world_step
+
+namespace world_frame
+{
+PHYSICS_BRANCHES
+// A frame of the game: in one go down to 50 frames a second, else in as many equal parts as it takes to be that fine. (A car
+// divides each into substeps of 1/239 s again)
+static void Step(World world, float dt)
+{
+    const StackFrame frame(world.base, 128);
+    const float scaled = Settings(world.base).TimeScale * dt;
+    IF (scaled < 1e-5f)
+        return;
+    const float time = Clamp(scaled, 1e-5f, 0.2f);
+    const World::List cars = world.cars();
+    for (uint32_t i = 0; i < cars.count; i++)
+    {
+        const Car car{ { world.base, cars[i] } };
+        car.askedPedals = car.pedals;
+        car.askedSteer = car.steerWord;
+    }
+    const uint32_t parts = uint32_t(int32_t(int64_t(std::ceil(double(time * 50.0f)))));
+    const float part = time / float(parts);
+    for (uint32_t i = 0; i < parts; i++)
+        world_step::Step(world, part);
+    CallGame(sub_82674760, world.base, world.at); // tells the rest of the game what happened
+}
+PHYSICS_MODEL(82674A78, None, 0x0)
+{
+    Step(Arg<World>(base, ctx.r3), float(ctx.f1.f64));
+}
+} // namespace world_frame
 } // namespace physics
 
 PHYSICS_REPLACE(82676018, physics::coming_to_rest)
 PHYSICS_REPLACE(82676140, physics::loose_step)
 PHYSICS_REPLACE(82673CB0, physics::world_step)
+PHYSICS_REPLACE(82674A78, physics::world_frame)

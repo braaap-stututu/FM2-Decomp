@@ -474,7 +474,7 @@ struct Car : Object
     FIELD(float, frontTrack, 0xF9C); // m, between the middles of its tyres
     FIELD(float, rearTrack, 0xFA0);
     FIELD(float, wheelbase, 0xFA4);
-    ARRAY(float, modelRest, 0xFE8); // four, for the drawn car
+    ARRAY(float, outline, 0xFE8);  // four, m: its outline from above, a box with its corners cut (shapes.cpp)
     FIELD(int32_t, frontArmed, 0xDCC); // as Wheel::armed
     FIELD(int32_t, rearArmed, 0xDD0);
 
