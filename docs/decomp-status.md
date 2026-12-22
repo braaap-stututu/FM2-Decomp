@@ -33,19 +33,18 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   `modelcheck.sh <tag> <route>...` runs it, `tools/decomp/ranges.py` says what the runs didn't reach). Written: all the
   forces (gravity, aero, anti-roll, suspension, tyres, yaw limit, holding a parked car), tyre heat and tables, engine,
   clutch, brakes, two-wheel-drive differential, assists, integration, and the substep and frame around them.
-  - **Checked (22 Dec 04:19): on an AI race all 29 that ran agree bit for bit, the whole frame of a car (8266B7C0, six
-    substeps of this code) among them.** Over six routes (AI, damage and wear without assists, two player races, a
-    winged car, `_m6`) the 27 below the substep and frame agree on every call, up to 98,304 each; the substep and frame
-    then differed in one unused vector lane (a saved register left on the stack, `LeaveOnStack`), since fixed and being
-    rechecked on those routes.
-  - **What that doesn't say:** 333 of the 412 sides of conditions, clamps and ramps were taken on those routes. Not:
-    hand brake, launching (clutchMode 1), nitrous, wings lost, wheels braking off the ground, a parked car on its brakes.
+  - **Checked (22 Dec): the whole frame of a car (8266B7C0, six substeps of this code) and every function in it agree bit
+    for bit** on AI races, player races, damage and wear without assists, and a winged car (`_m8`, `_m9`; `_m10` is the
+    last run). One word is left out of the comparison (`FM2_LIFT_UNUSED`): car+0xE8C, the acceleration's unused fourth
+    lane, which is stack leftovers in the game too.
+  - **What that doesn't say:** of the 530 sides of conditions, clamps and ramps, `_m8` and `_m9` took 414 (`ranges.py`). Not:
+    the hand brake, nitrous, wings lost, a parked car on its brakes, the stick held right over, aided steering with
+    the front sliding, 82669268 (another way of steering, still the game's), tyre tables (they are built while loading).
   - The check of the frame runs with `FM2_LIFT_STACK_NOTE=1`: reading stack the game had written is a note there, not a
     difference; the results are compared all the same.
   - The check was tested with seven deliberate mistakes: four caught, down to one rounding; one changed nothing (`to` is `from`);
     two sat in ranges no sampled call reached (slow wheels). The sampling over the whole race and `ranges.py` came of it.
-  - Still the game's own code: ground contact (82665208) and wheel geometry (8265DC68),
-    steering (82669840), clutch control (82666B38), what runs before each frame and substep, TireAeroHack (82663DF0).
+  - Still the game's own code: the search for the ground (82664CB0) and wheel geometry (8265DC68), what runs before each frame and substep, TireAeroHack (82663DF0).
 - **Stale failures:** the ledger drops evidence when a function's own body changes, not when a callee's does. On 21 Dec
   82665208, 82664CB0, 82667050, 82668280, 8266B6D8 and 8266B7C0 (the whole substep), all listed as differing, traced
   clean. `LEDGER_FORGET` takes `ADDR=N` to forget one function's archives up to check-beforeN.

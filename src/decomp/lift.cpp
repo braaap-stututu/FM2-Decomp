@@ -775,7 +775,12 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
             Log("lift: %08X note: reads %08X (sp-0x%X) unwritten, which the original writes", s.address, dropped, sp - dropped);
     }
     // dead on return: the stack below r1, and the parameter save area above it, which is the callee's to use
-    auto dead = [sp](uint32_t a) { return a < sp + 0x60 && a >= sp - 0x10000; };
+    // FM2_LIFT_UNUSED=<hex offset>: nor one word at that offset from the function's r3 (the readable model: car+0xE8C, the
+    // fourth lane of the acceleration, is force.w / mass, and force.w starts as whatever the stack held. 22 Dec: on
+    // race=5 it was the only word of a whole frame that differed; the next substep overwrites it)
+    static const uint32_t unusedAt = getenv("FM2_LIFT_UNUSED") ? uint32_t(strtoul(getenv("FM2_LIFT_UNUSED"), nullptr, 16)) : ~0u;
+    const uint32_t unusedWord = unusedAt == ~0u ? ~0u : entry.r3.u32 + unusedAt;
+    auto dead = [sp, unusedWord](uint32_t a) { return (a < sp + 0x60 && a >= sp - 0x10000) || a - unusedWord < 4; };
     bool memSame = true;
     uint32_t at = 0, was = 0, now = 0; // the first difference, for the log
     if (twin)
@@ -940,6 +945,12 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
         };
         Log("lift trace %08X: stores part at #%zu of %zu/%zu; lifted %s", s.address, k, liftSeq.size(), twinSeq.size(), dump(liftSeq, k).c_str());
         Log("lift trace %08X: twin from #%zu: %s", s.address, k, dump(twinSeq, k).c_str());
+        // and what each run stored around its writes to the byte that differs, which tells the function that wrote it
+        for (const auto* v : { &liftSeq, &twinSeq })
+            for (size_t i = 0, n = 0; i < v->size() && n < 4; i++)
+                if (at - (*v)[i].addr < (*v)[i].size)
+                    n++, Log("lift trace %08X: %s wrote it at #%zu: %s", s.address, v == &liftSeq ? "lifted" : "twin", i,
+                             dump(*v, i < 6 ? 0 : i - 6).c_str());
         // the bytes outside the dead stack that only one run read, or read as another value (the two read in
         // different orders, so as sets), as runs of addresses
         auto setOf = [&](const std::vector<ReadByte>& rs) {

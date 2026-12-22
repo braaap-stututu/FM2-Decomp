@@ -1,62 +1,61 @@
 # FM2 physics/handling model: what is known
 
-**Corrections, 22 Dec (from writing the model out in `src/physics/`; the older text below is wrong on these):**
-- `8266AA18` is the **drivetrain** (wheel and engine accelerations through the differential), not the integration. The
-  integration is `82662E48`: semi-implicit Euler; rotation is kept as **angular momentum, car+0x70**, and the car never
-  turns faster than 6 rad/s. `8265D198` copies the state out of the car, `8266A090` puts it back.
-- wheel+0x4 is the wheel's **rotation angle** (-pi to pi), not the suspension's speed; wheel+0x33C and tyre+0xB64 are
-  moments of inertia, wheel+0x340 / +0x344 the brake and hand brake strength in g.
-- The virtual at +0x358 gives the **velocity of a point of the car** (v + omega x r). `82665D18` uses it for the damper;
-  its cosine is between the ground's normal and the car's up axis.
-- **Gravity isn't constant** (`8266A7D0`): it is scaled up by settings (82A1C934; C93C for each wheel off the ground;
-  C938 with none on it).
-- **What the assists and the tyre heat read is the mean slip of the last four substeps** (wheel+0x1F0, +0x208, +0x220;
-  `82662A60`), in shares of the slip the tyre peaks at, not the slip of the moment.
-- **Two grip factors don't turn the car** (`826688D0`): the torque is of the tyre's force divided again by wheel+0x44 and
-  by the compound's drive/brake grip (wheel+0x50) or side grip (tyre+0xC). Raising those pushes the car harder without
-  rolling or yawing it more; the grip from heat, wear, camber and the surface does both.
-- **The tyres' yaw torque is limited** (`8265E918`) between 10 and 20 m/s and up: a factor and a limit of the car's own,
-  one pair when the torque adds to the rotation, another when it goes against it. Below, the limit is ten times higher.
-- **Surfaces drag** (`826688D0`): a rolling resistance per surface, by speed, on a load halfway between the wheel's own
-  and a quarter of the car.
-- **A parked car is held** (`82665690`): tyre forces need slip, so under 2 m/s with four wheels down and no throttle a
-  separate force stops the car within the step, as far as grip allows.
-- **Downforce can pass the springs by** (`8265EDB8`): where the springs carry a set share of the car's weight, the rest
-  goes to the tyres directly. The game's sum for the rear wheels counts the rear wing twice and leaves the body's rear
-  downforce out (it looks like a slip in the original).
-- **Substeps:** a setting (82A1CA04) a 1/60 s, more in a longer frame, and no frame counts for more than 0.1 s.
-- car+0x11C8 is the **automatic clutch's state** (1 launching, 3 opening, 6 closing), not a traction control mode.
-- Slow wheels are up to four times heavier to turn (not the engine) (`826617E0` and `8266AA18`), to keep them steady.
-
 The goal (the user, 8 Dec 2026): extract FM2's physics/handling model, the hardest part to recreate. This file
 collects what the decomp has established about it: the objects, their fields, where the data comes from, and the order
 of the step. Addresses are TU4. "Seen" means read from a running race (`tools/decomp/deck/handtrace.py`);
 "code" means read from the lifted/decompiled functions. Coverage counts: `tools/decomp/physics_cov.py`.
 
-## The model in one page (9 Dec)
+## The model in one page (22 Dec: as written out in `src/physics/`, and checked there)
+
+`src/physics/` is the model as readable code, and the authority where this file and it disagree. Start at `step.cpp`.
+Its functions agree with the game's bit for bit on the routes in `docs/decomp-status.md`; that says which parts of them
+no route reached.
 
 Each car is a rigid body (`TRefCountedObject<CCarDynamics>`, vtable 82122370) on four wheels (structs inside it at
-+0x11D0, 0x3C0 apart). The cars are stepped on the main game thread, inside the frame, **6 substeps per car per frame
-(360 Hz at 60 fps)**. A substep, top down (`82673CB0` the car step -> `8266B7C0` -> `8266B6D8`):
-1. setup (`8266A090`), then per wheel the **ground contact** (`82668870` -> `82665208`: a ray/triangle query into the
-   world's collision, the contact point, frame and ground triangle kept in the wheel);
-2. car-wide work (`82668280`/`82663170`: drivetrain? engine speed at +0x624 is read by `8265F948`, the engine torque);
-3. per wheel the **suspension force** (`82665D18`): spring = rate x compression, damper (bump/rebound), anti-roll bar
-   terms, bump stop, clamps; force along the suspension axis and its torque on the body; the result is the wheel load;
-4. per wheel the **tyre force** (`826660C8`): load and slip velocities in, a combined-slip (friction-circle) square
-   root, a longitudinal and a lateral force out, divided by the car's mass;
-5. **integration** (`8266AA18` -> `826617E0` x4, `8265F948`): the forces and torques into velocity, angular velocity,
-   position and orientation; wheel spin (rad/s).
++0x11D0, 0x3C0 apart), stepped on the main game thread inside the frame. Units: metres, seconds, mass in 100 kg, force in
+100 N, temperatures in F, pressure in psi.
+
+**A frame** (`8266B7C0`, from the car step `82673CB0`): what happens once a frame (`82669FB0`), then the substeps, six in
+1/60 s (a setting, 82A1CA04), more in a longer frame, none of them for more than 0.1 s; then TireAeroHack (`82663DF0`)
+and the acceleration shown on gauges and cameras (`8265D7B8`).
+
+**A substep** (`8266B770`, `8266B6D8`, `82668280`, `82662870`):
+1. The controls: gears and boosts, then the assists (`8266A198`): stability control's brakes, ABS, traction control.
+2. The rates of change (`8266B560`):
+   - the forces on the body (`8266A7D0`, `forces.cpp`), below;
+   - the steering (`82669840`): the stick asks for a share of the angle the front tyres grip best at for the speed, and
+     goes past that slowly, only with the stick held right over; it won't turn in further once the front slides; slow,
+     catching a slide or straightening, the stick's angle is simply the stick's;
+   - the drivetrain (`8266AA18` two-wheel drive, `8266AEB8` four): engine torque from the map, boosts and damage, less
+     traction control's cut; the clutch; limited-slip differentials; brakes; from them the wheels' and the engine's
+     accelerations, solved together. Slow wheels are up to four times heavier to turn, to keep them steady;
+   - the automatic clutch's pedal (`82666B38`), which off the line holds the engine at a launch speed.
+3. The step (`82662E48`): semi-implicit Euler. Rotation is kept as angular momentum; no car turns faster than 6 rad/s.
+4. The wheels' new contact (`82665208`): each stays on the plane of the triangle found once a frame (`82664CB0`), plus
+   the surface's bumps, which come in from 1 to 2.3 m/s and tilt the normal; then where the wheels are (`8265DC68`).
+5. The means of forces and slips over the last four substeps (`82662A60`). **The assists and the tyre's heat go by those
+   means** (wheel+0x1F0, +0x208, +0x220), in shares of the slip the tyre peaks at, not by the slip of the moment.
+6. The clutch taking hold or slipping, heat in the brakes and tyres, timers.
+
+**The forces** (`forces.cpp`, `aero.cpp`, `suspension.cpp`, `tyre_force.cpp`):
+- **Gravity**, scaled up by settings: always, for each wheel off the ground, and with none on it.
+- **The air** (`8265EDB8`): drag along each axis of the car against its own speed squared, the body's scaled by speed;
+  downforce of body and wings against forward speed squared, less the more askew the car. Where the springs come to carry
+  a set share of the weight, the rest of the downforce goes to the tyres directly. The game's sum for the rear wheels then
+  counts the rear wing twice and leaves the body's rear downforce out (it looks like a slip in the original).
+- **Suspension** (`82665D18`): spring, anti-roll bar, bump stop, and a damper with bump and rebound rates and limits,
+  along the ground's normal; it never pulls a corner down by more than a twentieth of the weight.
+- **Tyres** (`826688D0`, `826660C8`): tables of friction against slip and load, forward and sideways, joined in a friction
+  ellipse (next section); plus the surface's rolling drag, on a load halfway between the wheel's own and a quarter of the
+  car. **Two grip factors don't turn the car:** the torque is of the tyre's force divided again by wheel+0x44 and by the
+  drive/brake grip (wheel+0x50) or the side grip (tyre+0xC).
+- **The tyres' yaw torque is limited** (`8265E918`): a factor and a limit of the car's own that come in from 10 to 20 m/s,
+  one pair when the torque adds to the rotation, another when it goes against it. Below, the limit is ten times higher.
+- **A parked car is held** (`82665690`): tyre forces need slip, so under 2 m/s with four wheels down and no throttle a
+  separate force stops the car within the step, as far as grip allows.
 
 The data: `gamedb.slt` tables loaded by 28 loaders; the suspension rows (`List_SpringDamperPhysics`) are per unit of
-mass and multiplied by the car's `CurbWeight` (units of 100 kg) into the wheel's rates. Units: metres, seconds, mass in
-100 kg, so forces in 100 N.
-
-Verified so far (12 Dec, round 104, where the work paused): **179 of the substep's 235 functions** (211 lifted), the trig helpers among them are lifted code that agreed with the
-original on every checked call and are kept in the build: the tyre force, the integration and the setup among them;
-not yet the suspension force (`82665D18`: differs on 1.8% of calls) or the ground contact (`82665208`: on nearly all).
-Since then (21 Dec, round 109): **199 of 235**, the suspension force and the aerodynamics among them; the ground contact
-and the whole substep (`8266B7C0`) agree with the original on 16,384 of 16,384 traced calls each.
+mass and multiplied by the car's `CurbWeight` into the wheel's rates.
 
 ## Classes
 
@@ -81,7 +80,7 @@ in the virtuals' names) follow.
 | +0x020 | orientation, 3x3 rotation matrix, rows at +0x20, +0x30, +0x40 (16-byte stride) | | orthonormal |
 | +0x050 | linear velocity x y z (m/s) | 49.46 0.23 28.08 | position's rate of change |
 | +0x060 | angular velocity x y z (rad/s) | 0.013 -0.076 -0.001 | small, changes with yaw |
-| +0x070 | (changes; acceleration or force? y about -1.8) | 0.150 -1.770 -0.160 | |
+| +0x070 | angular momentum | 0.150 -1.770 -0.160 | the integration keeps it |
 | +0x080 | world inertia tensor (3x3 symmetric, rows +0x80/+0x90/+0xA0) | diag 8.216 23.175 16.722 | trace = body trace |
 | +0x0B0 | world inverse inertia (3x3, rows +0xB0/+0xC0/+0xD0) | diag 0.195 0.043 0.096 | |
 | +0x0E0 | mass (units of 100 kg?) | 11.499 | constant |
@@ -89,13 +88,14 @@ in the virtuals' names) follow.
 | +0x0F0 | body inertia, diagonal 3x4 (+0xF0, +0x104, +0x118) | 20.566 23.417 4.130 | constant; sum 48.11 = world trace |
 | +0x0FC, +0x10C, +0x11C | (constants 0.602, 3.121, 300.59) | | |
 | +0x120 | body inverse inertia diagonal (+0x120, +0x134, ...) | 0.049 0.043 | = 1/20.566, 1/23.417 |
-| +0xEA0 | a second copy of position/orientation/velocity (previous step?) | | follows +0x10 |
-| +0xEC0..+0xED0 | 4-5 values moving together, -2..-16 | | (wheels? not known) |
-| +0xF14 | a clock (1.0/s) | | |
-| +0xF38 | race clock (s) | 58.6 | 1.0/s, starts at the race start |
+| +0xE80 | acceleration (m/s^2) | | force x inverse mass |
+| +0xEA0 | the position at the start of the frame | | copied from +0x10 |
+| +0xEC0, +0xED4, +0xEE8 | the acceleration's x, y, z: each its mean over four substeps, then the four | | `82662A60` |
+| +0xF14 | s since the orientation was last made orthogonal again (every 60) | | `82668280` |
+| +0xF38 | s in the automatic clutch's present state (so the race clock, in a race with one launch) | 58.6 | `82666B38` resets it |
 
 More car fields (code + the 8 Dec dump):
-- +0xD50..+0xD5C: four wheel pointers (= car+0x11D0, +0x1590, +0x1950, +0x1D10); `8266AA18` (integration, kept) turns
+- +0xD50..+0xD5C: four wheel pointers (= car+0x11D0, +0x1590, +0x1950, +0x1D10); `8266AA18` (the drivetrain) turns
   them back into indices with `(p - car - 0x11D0) / 0x3C0`, which confirms the wheel layout from the code side.
 - +0x624: engine angular velocity, rad/s (646 -> 650 in 0.5 s; about 6,200 rpm), read by `8265F948` (engine torque
   from it through `8265F878` and the virtual at slot 0x414; rev-limit and boost-like interpolations: +0xBD8..+0xC10).
@@ -260,56 +260,21 @@ function is kept). `82663170` (kept) is a state machine on a value from the `ICa
 one the engine torque `8265F948` calls): below a threshold, with two flags clear, it sets `car[0x194]` and fires an
 event through `82674DE0` (a stall / launch? control logic rather than force).
 
-### The suspension force: 82665D18 (code, 8 Dec)
+### The tyre force: 826660C8 (`tyre_force.cpp`; checked)
 
-`82665D18(car r3, float force[4] r4, float torque[4] r5, wheel r6, r7, v127)`, once per wheel per substep:
-- clears the force, the torque and two wheel outputs (`wheel[0xA8]`, `wheel[0x99]`);
-- only for a wheel with ground contact (`*(char *)(wheel + 0xBB*4)`), asks the world for the contact (the car's
-  `ICarDynamics` at +0x4E0, virtual slot 0x358, vector arguments: the contact point and direction, `wheel+0xA0`,
-  `wheel+0xD0`) -> a contact frame;
-- compression = dot(suspension axis `wheel+0x90`, the contact normal); **spring** = `(wheel[0] - wheel[0xCB]) *
-  compression * wheel[0xC3]` (stored in `wheel[0xA8]`), **damper** terms `wheel[0xA5]`, `wheel[0xA6]`, a **bump stop**
-  above `wheel[0xA7]` (`wheel[0xC9]`, `wheel[0xCA]`); the total clamped to [-`wheel[199]`, `wheel[0xC5]`], scaled by
-  `wheel[0x18]`, and capped by the car's mass (`car+0xE0`) times a constant (82122E34); stored in `wheel[0x99]`;
-- **force** = that times the axis (`*r4`), **torque** = the arm cross the force (`*r5`, vpermwi/vnmsub: a cross product).
-(Indices are float indices into the wheel struct: `wheel[0xC3]` is at +0x30C. Meanings are read from the code's
-shape; the names are provisional until a field is matched to its gamedb column.)
+In: the load, the hub's speed over the ground along and across the wheel, and the tread's sliding speed. The tyre's data
+(`*(wheel+0x3B0)`) has a table each way, sideways at +0x24, forward at +0x384: rows of 0x198 bytes, one a load, each
+friction against slip.
+- **Slip in shares of its peak.** Forward: sliding speed / speed (at least 6 m/s); sideways: atan2 of the two speeds.
+  Each is divided by the slip the table peaks at for this load; loose ground moves both peaks towards its own. Under 1
+  m/s the side speed stands in for the angle.
+- **One friction ellipse:** `s = sqrt(sx^2 + sy^2)` is looked up in both tables, and each force is
+  `table(load, s peak) * (its slip / s) * load * grip`.
+- **Grip** is a product: wheel+0x44, +0x54, the surface's, and per direction wheel+0x50 x +0x4C or tyre+0xC x wheel+0x48.
+- With car+0xFDC set, a driven wheel never spins past the peak: the excess is taken off its spin.
+- The rear tyres' side force is scaled (car+0xFC0..) while they slip little and the steering is near straight.
 
-### The tyre force: 826660C8 (verified lifted code, 21 Dec)
-
-Lifted since lift-all57/59 (fused multiply-add and fsqrts rules) and **0 wrong of 101,391 checked calls** in round 108.
-A reading of the code (field meanings provisional, from the code's shape):
-- **Tyre data** at `*(wheel + 0x3B0)` holds two 2-D tables of rows of 0x66 floats (408 bytes): a **longitudinal**
-  one at +0x384 (900) and a **lateral** one at +0x24. Each has a **load axis** (min/max at +0x384/+0x390 and
-  +0x24/+0x30, step scale +0x398 / +0x38, row count +0x39C / +0x3C) and a **combined-slip axis** (+0x3A0..+0x3B0 and
-  +0x40..+0x50: min, max, step, scale, count). The vertical load `f1` is clamped to the load axis and both tables are
-  **interpolated linearly** between rows (and between columns along the slip axis).
-- **Peak slips**: column 0xC of each table's rows is a load-dependent **peak slip** (peak slip ratio, longitudinal;
-  peak slip angle, lateral), interpolated by load like the rest.
-- **Slips**: the slip ratio `|f4| / max(|f2|, eps)` (stored at wheel+0x24C; `f2` the ground speed along the wheel,
-  `f4` the speed difference) and the slip angle `atan2(|f3|, |f2|)` (8242D888) are each **normalised by their peak**
-  (with a camber/temperature-like factor from `pfVar10[2]`, `pfVar10[4]`).
-- **Friction circle**: combined slip `s = sqrt(sx^2 + sy^2)` (at least DAT_82001F6C); the longitudinal force
-  `*r9 = Tlong(load, s) * (sx / s) * load * grip * sign` and the lateral `*r10 = Tlat(load, s) * (sy / s) * ...`, where
-  `grip` comes from the wheel's surface/grip product (`wheel+0x54 * wheel+0x44 * *pfVar10`, `wheel+0x50 * wheel+0x4C`)
-  and 82660800 (a load/grip term). The table values are also kept (wheel+0x78, +0x74) and the forces divided by the
-  car's mass (car+0xE0) times a constant (wheel+0x70, +0x6C).
-- An ABS/TCS-like branch (car+0xFDC set, driven wheels only) limits the slip ratio above 1 and feeds the excess back
-  into wheel+8 (the wheel's spin?).
-
-### The tyre force (candidate): 826660C8 (code, 8 Dec)
-
-`826660C8(car r3, wheel r4, ..., float *r9, float *r10, f1, f2, f3, f4)`, once per wheel per substep (in the wheel
-force block, after `82660940`): `f1` load-like (clamped from below), `f2`-`f4` velocity-like (their absolute values
-taken); a square root of a combined term (a friction circle / combined slip); writes two forces to `*r9` and `*r10`
-(longitudinal and lateral?), each divided by the car's mass (`car+0xE0`) times a factor; stores `*r9` at
-`wheel+0x1BC` and a ratio at `wheel+0x80`. Not lifted yet ("piece of int"); `8265EDB8` (17 KB, the other big
-per-wheel function) not either (Ghidra's "restarted to delay deadcode elimination").
-
-**235 functions** run in the substeps (`~/fm2-round-state/stepfns.txt`), **154 kept** (round 75). The other 81: not
-lifted 44, differ 33 (memory 25, big 3, stack 3, return 2), other 4. These are the core of the handling model.
-
-### Tyre temperature, pressure, wear and grip: 826635B8 (code, 21 Dec; lifted, checks pending)
+### Tyre temperature, pressure, wear and grip: 826635B8 (`tyre_heat.cpp`; checked)
 
 Per wheel and step (`dt` = param_f1). `w` = wheel (car+0x11D0 + 0x3C0 i), `t` = its tyre data (`*(w+0x3B0)`),
 `surf` = the ground's grip factor (surface record +4; 1 with no contact). Temperatures are in °F, ambient fixed at 70.
@@ -342,7 +307,7 @@ pressure, F8 wear, FC camber; f_speed has none). The first three are also multip
 heat, pressure and wear have no effect, and wear stays 0; 1 or 2 = they count). car+0xF10 set (an
 assist preset) also skips the temperature, pressure and wear tables; car+0xF98 set makes both multipliers just w[0x370].
 
-### Driver assists: 8266A198 (code, corrected C in `tools/decomp/cfix/8266A198.c`, 21 Dec; checks pending)
+### Driver assists: 8266A198 (`assists.cpp`; checked)
 
 Per step, before the forces. Per wheel: spin w+0x8, time since the last release w+0x14, brake command w+0x18 (0-1, from
 the brake pedal byte car+0x11C1 / 255), slip ratio w+0x1F0.
@@ -354,10 +319,10 @@ the brake pedal byte car+0x11C1 / 255), slip ratio w+0x1F0.
 - **Traction control** (car+0xF7C): the driven wheels' (car+0xD4C: 0 or 1 two wheels, 2 four) mean slip ratio (w+0x1F0) and slip angle (w+0x208)
   give a throttle cut in car+0xEFC: 0 below a threshold, 1 past threshold + 82A1C918, linear between; the threshold
   (car+0xF80, or +0xF84 above a set speed) is scaled down as the slip angle grows, with a floor per drivetrain.
-  With car+0x11C8 = 1 it also takes spin off the driven wheels directly: spin += slide_long (w+0x290) / radius x a
+  With car+0x11C8 = 1 (the automatic clutch is launching the car) it also takes spin off the driven wheels directly: spin += slide_long (w+0x290) / radius x a
   share that grows with the slip past car+0xF80.
 
-### Tyre tables: 8266E318 (code, corrected C, 21 Dec; checks pending)
+### Tyre tables: 8266E318 (`tyre_tables.cpp`; not checked: it runs while loading, outside the race routes)
 
 Builds the tables 826660C8 interpolates (0x198-byte rows): [0], [1] = first and last load, [4] row step and [5] its
 inverse, [6] rows; [8], [9], [10] the same for the slip axis, [0xB] columns; then per row the slip at the peak, the peak
