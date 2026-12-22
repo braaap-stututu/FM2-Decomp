@@ -819,6 +819,20 @@ void LiftRun(LiftStats& s, PPCContext& ctx, uint8_t* base, PPCFunc* original, PP
             if (!memSame)
                 break;
         }
+        if (!memSame && s.wrong < 3) // every word that differs, not only the first
+        {
+            std::map<uint32_t, int> words;
+            for (const auto* m : { &overlay, &twinOverlay })
+                for (const auto& [a, v] : m->items())
+                    if (!dead(a) && value(overlay, a) != value(twinOverlay, a) && !(twinNanEqual && twinNanWord(a)))
+                        words[a & ~3u] = 1;
+            std::string line;
+            int n = 0;
+            for (const auto& [w, one] : words)
+                if (++n <= 16)
+                    line += " " + Hex(w, 8);
+            Log("lift: %08X words that differ (%zu):%s", s.address, words.size(), line.c_str());
+        }
     }
     else
     {

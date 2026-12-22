@@ -33,13 +33,18 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   `modelcheck.sh <tag> <route>...` runs it, `tools/decomp/ranges.py` says what the runs didn't reach). Written: all the
   forces (gravity, aero, anti-roll, suspension, tyres, yaw limit, holding a parked car), tyre heat and tables, engine,
   clutch, brakes, two-wheel-drive differential, assists, integration, and the substep and frame around them.
-  - **Checked on an AI race: every function agrees bit for bit** on 16,384 calls each, spread over the race
-    (`FM2_LIFT_RATE`), but for the substep and the frame as wholes, which only ever failed on stack depth (see the log).
-  - **What that doesn't say:** AI cars run with the assist preset on, never stop, never leave the road. On the race alone
-    about half of the model's decisions (branches, clamp and ramp sides) were taken both ways.
-  - The check was tested with seven deliberate mistakes: five caught, down to one rounding; one had no effect by design;
+  - **Checked (22 Dec 04:19): on an AI race all 29 that ran agree bit for bit, the whole frame of a car (8266B7C0, six
+    substeps of this code) among them.** Over six routes (AI, damage and wear without assists, two player races, a
+    winged car, `_m6`) the 27 below the substep and frame agree on every call, up to 98,304 each; the substep and frame
+    then differed in one unused vector lane (a saved register left on the stack, `LeaveOnStack`), since fixed and being
+    rechecked on those routes.
+  - **What that doesn't say:** 333 of the 412 sides of conditions, clamps and ramps were taken on those routes. Not:
+    hand brake, launching (clutchMode 1), nitrous, wings lost, wheels braking off the ground, a parked car on its brakes.
+  - The check of the frame runs with `FM2_LIFT_STACK_NOTE=1`: reading stack the game had written is a note there, not a
+    difference; the results are compared all the same.
+  - The check was tested with seven deliberate mistakes: four caught, down to one rounding; one changed nothing (`to` is `from`);
     two sat in ranges no sampled call reached (slow wheels). The sampling over the whole race and `ranges.py` came of it.
-  - Still the game's own code: four-wheel drive (8266AEB8), ground contact (82665208) and wheel geometry (8265DC68),
+  - Still the game's own code: ground contact (82665208) and wheel geometry (8265DC68),
     steering (82669840), clutch control (82666B38), what runs before each frame and substep, TireAeroHack (82663DF0).
 - **Stale failures:** the ledger drops evidence when a function's own body changes, not when a callee's does. On 21 Dec
   82665208, 82664CB0, 82667050, 82668280, 8266B6D8 and 8266B7C0 (the whole substep), all listed as differing, traced

@@ -196,6 +196,12 @@ static float WheelInertia(Wheel wheel, float scale)
 {
     return wheel_inertia::Steadying(wheel) * (wheel.tyre.inertia + wheel.inertia) * scale;
 }
+// Both drivetrains save the caller's f27 here, and nothing overwrites it before the integration, whose Transform leaves
+// it in the unused lane of the car's angular velocity (car+0x6C)
+static void LeaveOnStack(const StackFrame& frame)
+{
+    lift::Store<uint64_t>(frame.base, frame.at + frame.size - 136, t_context->f27.u64);
+}
 // The brake and the tyre on a wheel, 100 Nm
 static float Resisting(Car car, Wheel wheel)
 {
@@ -209,6 +215,7 @@ PHYSICS_BRANCHES
 void Accelerate(Car car, Rates rates)
 {
     const StackFrame frame(car.base, 336);
+    LeaveOnStack(frame);
     const Wheel a = car.driveWheel(0), b = car.driveWheel(1), c = car.driveWheel(2), d = car.driveWheel(3);
     const Engine engine = car.engine;
     const Differential differential = car.differential;
@@ -277,6 +284,7 @@ PHYSICS_BRANCHES
 void Accelerate(Car car, Rates rates)
 {
     const StackFrame frame(car.base, 416);
+    LeaveOnStack(frame);
     const Wheel a = car.driveWheel(0), b = car.driveWheel(1), c = car.driveWheel(2), d = car.driveWheel(3);
     const Engine engine = car.engine;
     const Differential front = car.frontDifferential, rear = car.rearDifferential;
