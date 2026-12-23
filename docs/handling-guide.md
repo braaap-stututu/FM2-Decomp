@@ -324,3 +324,4 @@ The numbers behind this table are in the tuning guide, measured on a test track.
 | Rollover help, limiter, turbo; judder and wind | `controls.cpp`; `chance.cpp` |
 | Every setting by its official name | `settings.h`, values in `Media/physics/PhysicsSettings.ini` |
 | Surfaces | `Media/physics/surfaceTypes.xml` |
+| All the game's handling files, and how to change them | [settings-files.md](settings-files.md) |

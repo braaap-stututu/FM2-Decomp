@@ -45,6 +45,8 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   off (build/deck-tu-aids, `~/fm2-round-state/aids.sh`). Controller+0xA0 is the tyres' mean slip (was called wheelsWell).
 - **AI paths (23 Dec, [ai-paths.md](ai-paths.md); `tools/decomp/mlp.py`, `aipaths.py`):** `.geo` fChiOptimal is what they follow; Level1-3 and .irt are offsets
   on it (pins of point, chi, slope a segment). Z is up in the files. New lines load from a mod folder; runs in `~/fm2-round-state/paths/`.
+- **The game's handling files (23 Dec, [settings-files.md](settings-files.md)):** every PhysicsSettings name traced to its readers; edited ini, surfaceTypes and MAXData
+  proven to load from a mod folder. The test track's `show` also gives wheelbase, tracks and collision balls.
 - **How much is readable (23 Dec, `tools/decomp/readable_cov.py`):** of 82653D00-82678000 23,776 of 36,935 instructions, 64.4%; of what
   the routes run there 74.2%. What is left: AI, audio, events, loading, and functions no route runs (82662370, 8265BD08, 8265B980, 82660D78).
 - **AI, not physics:** 8266DAF8, 8266EAA8, 8266E1F0 (CAICarStatsImp drives a car round a skidpad to learn what it can do), 8266BA38-8266CB50.

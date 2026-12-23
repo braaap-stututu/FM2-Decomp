@@ -399,6 +399,7 @@ static std::string Show(Driven& d, const Test&)
     for (uint32_t i = 0; i < Tuning::kCount; i++)
         s += Text(" t%u=%.4f", i, data.tuning.all[i]);
     s += Text(" widths=%.0f/%.0f rims=%.0f/%.0f ground=%u", data.frontTyre.width, data.rearTyre.width, data.frontTyre.rim, data.rearTyre.rim, uint32_t(Contact{ { c.base, d.ground.triangle } }.surface));
+    s += Text(" wheelbase=%.4f tracks=%.4f/%.4f spheres=%u spheresgrow=%.3f spheresscale=%.3f", data.wheelbase, data.frontTrack, data.rearTrack, data.spheres, data.spheresGrow, data.spheresScale);
     return s;
 }
 
