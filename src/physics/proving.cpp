@@ -1,0 +1,482 @@
+// The proving ground. When a race has run a while, it copies each car to memory of its own, sets the copy up again with
+// what a test asks for, puts it on flat tarmac without end, drives it and writes down what it did. It is the game's own
+// physics (this directory's), step by step as in a race, but for the ground and the driver. The race waits meanwhile and
+// isn't changed.
+//
+//   FM2_PROVING=<tests>  FM2_PROVING_OUT=<results>      (tools/decomp/deck/proving.py writes the one and reads the other)
+//
+// A line of tests: a name, a kind of test and settings, with spaces between
+//   t<n>=<v>        the tuning slider Tuning::all[n], 0 to 1
+//   d<hex>=<v>      a number of CarData's; d<hex>*=<v> times what the car has, d<hex>+=<v> plus it
+//   u<hex>=<v>      a whole number of CarData's (the assists: 26B0 ABS, 26B4 traction, 26B8 stability; 26C0 wear and heat)
+//   F<x>            the final drive times x
+//   WF<mm> WR<mm> RF<in> RR<in>   wider tyres and bigger rims, front and rear
+//   speed= to= pedal= time= warm= stick= runs=      the test's own: mph, mph, 0 to 1, s, F the tyres begin at, -1 to 1, how often
+// Kinds: brake (from speed to a stop at that pedal, or with a stick to see if it still turns), launch (from a standstill at full throttle), corner (at a held speed,
+// the stick slowly over to the end), turn (the stick over at once, at a held speed), exit (full throttle out of
+// a corner with the stick held), show (the car itself)
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "physics/events.h"
+#include "physics/forces.h"
+#include "physics/performance.h"
+#include "physics/proving.h"
+#include "physics/rotation.h"
+
+#include "ppc_recomp_shared.h"
+
+PPC_FUNC(sub_8237C478); // the game's memory allocator
+void Log(const char* format, ...);
+
+namespace physics::proving
+{
+constexpr uint32_t kCarSize = 0x3A40, kDataSize = 0x2700, kTyreSize = 0xC00;
+constexpr float kFrame = 1.0f / 60.0f;
+
+static const char* Tests()
+{
+    static const char* const file = std::getenv("FM2_PROVING");
+    return file;
+}
+
+static std::mutex s_lock;
+static std::map<uint32_t, std::vector<uint8_t>> s_data; // by the car's address
+void Note(Car car, CarData data)
+{
+    if (!Tests() || t_testing)
+        return;
+    const std::lock_guard hold(s_lock);
+    s_data[car.at].assign(data.base + data.at, data.base + data.at + kDataSize);
+}
+
+struct Test
+{
+    std::string name, kind;
+    std::vector<std::string> settings;
+    float speed = 100.0f, to = 0.0f, pedal = 1.0f, time = 20.0f, warm = 0.0f, stick = 0.0f, runs = 1.0f;
+};
+
+// The memory the copies are in, and flat ground
+struct Ground
+{
+    uint8_t* base;
+    uint32_t car, data, tyres, triangle, list;
+
+    explicit Ground(uint8_t* base, uint8_t surface) : base(base)
+    {
+        CallGame(sub_8237C478, base, 0xC000);
+        uint32_t at = (t_context->r3.u32 + 127) & ~127u;
+        const auto take = [&](uint32_t size) { const uint32_t was = at; at += (size + 127) & ~127u; return was; };
+        car = take(kCarSize), data = take(kDataSize), tyres = take(kTyreSize * 4), triangle = take(0x80), list = take(16);
+        std::memset(base + triangle, 0, 0x80);
+        const Contact flat{ { base, triangle } };
+        flat.surface = surface;
+        flat.normal = Point(0.0f, 1.0f, 0.0f);
+        constexpr float kFar = 200000.0f; // m
+        const float x[] = { 0.0f, kFar, -kFar }, z[] = { kFar, -kFar, -kFar };
+        for (uint32_t i = 0; i < 3; i++)
+        {
+            const Corner corner{ { base, triangle + 0x20 + i * 0x20 } };
+            corner.position = Point(x[i], 0.0f, z[i]);
+            corner.normalBits = 511u << 22; // up
+            lift::Store<uint32_t>(base, triangle + 4 + i * 4, corner.at);
+        }
+        lift::Store<uint32_t>(base, list, triangle);
+    }
+};
+
+struct Driven // a copy of a car, and what it does
+{
+    const Ground& ground;
+    Car car;
+    CarData data;
+    float clock = 0.0f, wrong = 0.0f;
+    uint32_t off = 0, wheelFrames = 0; // wheels in the air
+
+    Driven(const Ground& ground, Car real, const std::vector<uint8_t>& from, const Test& test)
+        : ground(ground), car{ { ground.base, ground.car } }, data{ { ground.base, ground.data } }
+    {
+        uint8_t* base = ground.base;
+        std::memcpy(base + ground.car, base + real.at, kCarSize);
+        std::memcpy(base + ground.data, from.data(), kDataSize);
+        for (uint32_t at = ground.car; at < ground.car + kCarSize; at += 4) // what points into the car itself
+        {
+            const uint32_t to = lift::Load<uint32_t>(base, at);
+            if (to >= real.at && to < real.at + kCarSize)
+                lift::Store<uint32_t>(base, at, to - real.at + ground.car);
+        }
+        for (uint32_t i = 0; i < 4; i++)
+        {
+            const uint32_t own = ground.tyres + i * kTyreSize;
+            std::memcpy(base + own, base + real.wheel(i).tyre.at, kTyreSize);
+            lift::Store<uint32_t>(base, car.wheel(i).at + 0x3B0, own);
+        }
+        data.automatic = 1;
+        data.damage = 0;
+        data.tyreWear = 0;
+        for (const std::string& s : test.settings)
+            Apply(s);
+        car.isAI = 0, car.feelsWheel = 0, car.light = 0, car.simulated = 0, car.elsewhere = 0, car.noWheelspin = 0;
+        RefitCar(car, data);
+        MakeAsNew(car);
+        const Wheel front = car.wheel(0), rear = car.wheel(2);
+        const float ahead = front.radius - front.hubHeight, behind = rear.radius - rear.hubHeight;
+        car.position = Point(0.0f, MulAdd(ahead - behind, car.frontWeight, behind), 0.0f);
+        for (uint32_t i = 0; test.warm > 0.0f && i < 4; i++)
+        {
+            const Wheel wheel = car.wheel(i);
+            wheel.treadLeft = wheel.treadMiddle = wheel.treadRight = test.warm;
+        }
+        FindIt();
+    }
+    void Apply(const std::string& s)
+    {
+        if (s[0] == 'W' || s[0] == 'R') // a wider tyre (mm) or a bigger rim (inches), as high as before
+        {
+            const TyreSource tyre = s[1] == 'F' ? data.frontTyre : data.rearTyre;
+            const float more = std::strtof(s.c_str() + 2, nullptr);
+            float side = tyre.width * tyre.aspect; // mm times %
+            if (s[0] == 'W')
+                tyre.width = tyre.width + more;
+            else
+                side -= more * 12.7f * 100.0f, tyre.rim = tyre.rim + more;
+            tyre.aspect = side / tyre.width;
+            return;
+        }
+        if (s[0] == 'F') // F<x>: the final drive times x
+        {
+            const Settings limits(ground.base);
+            const float least = limits.TuneFinalDriveRatioMin, most = limits.TuneFinalDriveRatioMax, share = data.tuning.finalDrive;
+            const float ratio = share < 0.0f ? data.finalDrive : Between(least, most, share);
+            data.tuning.finalDrive = (ratio * std::strtof(s.c_str() + 1, nullptr) - least) / (most - least);
+            return;
+        }
+        const uint32_t which = uint32_t(std::strtoul(s.c_str() + 1, nullptr, s[0] == 't' ? 10 : 16));
+        const size_t equals = s.find('=');
+        const char how = s[equals - 1];
+        const float v = std::strtof(s.c_str() + equals + 1, nullptr);
+        if (s[0] == 't')
+            data.tuning.all[which] = v;
+        else if (s[0] == 'u')
+            lift::Store<uint32_t>(ground.base, data.at + which, uint32_t(v));
+        else
+        {
+            const float was = lift::Load<float>(ground.base, data.at + which);
+            lift::Store<float>(ground.base, data.at + which, how == '*' ? was * v : how == '+' ? was + v : v);
+        }
+    }
+    void FindIt()
+    {
+        for (uint32_t i = 0; i < 4; i++)
+            FindGround(car, ground.list, 1, i, false);
+        for (uint32_t i = 0; i < 4; i++)
+            geometry::Place(car, i);
+    }
+    float speed() const { return Dot(car.velocity, car.forward); }
+    void Frame(float throttle, float brake, float stick)
+    {
+        const auto pedal = [](float v) { return uint8_t(std::min(std::max(v, 0.0f), 1.0f) * 255.0f + 0.5f); };
+        car.throttle = pedal(throttle);
+        car.brakePedal = pedal(brake);
+        car.steering = int8_t(std::min(std::max(stick, -1.0f), 1.0f) * 127.0f);
+        car.buttons = 0;
+        car.askedPedals = car.pedals;
+        car.askedSteer = car.steerWord;
+        StepCar(car, kFrame);
+        for (uint32_t i = 0; i < 4; i++) // (as walls.cpp's car_meets_triangles)
+        {
+            const Wheel wheel = car.wheel(i);
+            if (wheel.touching)
+                wheel.spring = AtLeast(SubMul(wheel.spring, wheel.springSpeed, kFrame), wheel.travelTop);
+        }
+        FindIt();
+        for (uint32_t i = 0; i < 4; i++, wheelFrames++)
+            off += car.wheel(i).touching == 0;
+        clock += kFrame;
+    }
+    // Keeps a speed by the throttle
+    void Hold(float target, float stick)
+    {
+        const float off = target - speed();
+        wrong = std::min(std::max(wrong + off * kFrame, -2.0f), 4.0f);
+        Frame(off * 0.5f + wrong * 0.5f, 0.0f, stick);
+    }
+    // Rolling at a speed, in the gear the game picks for it
+    void Roll(float target)
+    {
+        for (int i = 0; i < 30; i++)
+            Frame(0.0f, 1.0f, 0.0f);
+        car.velocity = Point(0.0f, 0.0f, target);
+        for (uint32_t i = 0; i < 4; i++)
+            car.wheel(i).spin = target / car.wheel(i).radius;
+        const uint32_t gears = car.gears;
+        uint32_t gear = 1;
+        const auto engineAt = [&](uint32_t g) { return target / car.wheel(car.driven == Drive::FrontWheels ? 0 : 2).radius * car.gearRatio(int32_t(g)) * Final(); };
+        while (gear + 1 < gears && engineAt(gear) > car.engine.redline * 0.8f)
+            gear++;
+        car.gear = int32_t(gear), car.gearWanted = int32_t(gear), car.shiftRatio = car.gearRatio(int32_t(gear));
+        car.gearboxOut = target / car.wheel(2).radius * Final();
+        car.engine.speed = std::min(engineAt(gear), car.engine.redline);
+        car.clutchMode = ClutchMode::Driving, car.clutchPedal = 0.0f, car.declutched = 0;
+        wrong = 0.4f;
+        for (int i = 0; i < 180; i++)
+            Hold(target, 0.0f);
+        clock = 0.0f;
+    }
+    float Final() const { return car.driven == Drive::AllWheels ? car.rearDifferential.ratio : car.axleRatio; }
+};
+
+static std::string Text(const char* format, auto... values)
+{
+    char text[1024];
+    std::snprintf(text, sizeof text, format, values...);
+    return text;
+}
+
+// ---- the tests ------------------------------------------------------------------------------------------------------
+static std::string Brake(Driven& d, const Test& test)
+{
+    const float from = test.speed * kMph, to = test.to * kMph;
+    d.Roll(from + 0.5f);
+    float metres = 0.0f, seconds = 0.0f, last = d.speed(), mostTurned = 0.0f, locked[2] = {}, frames = 0.0f;
+    float side = 0.0f;
+    bool counting = false;
+    while (d.clock < 60.0f)
+    {
+        d.Frame(0.0f, test.pedal, test.stick);
+        const float now = test.stick != 0.0f ? Length(d.car.velocity) : d.speed();
+        if (!counting && now <= from)
+            counting = true, last = from, side = d.car.position[0];
+        if (counting)
+        {
+            const float part = now > to ? 1.0f : (last - to) / std::max(last - now, 1e-6f); // of this frame, until it was that slow
+            metres += (last + std::max(now, to)) * 0.5f * kFrame * part, seconds += kFrame * part, frames += 1.0f;
+            locked[0] += std::fabs(d.car.wheel(0).spin) * d.car.wheel(0).radius < now * 0.3f ? 1.0f : 0.0f;
+            locked[1] += std::fabs(d.car.wheel(2).spin) * d.car.wheel(2).radius < now * 0.3f ? 1.0f : 0.0f;
+        }
+        mostTurned = std::max(mostTurned, std::fabs(std::atan2(d.car.forward[0], d.car.forward[2])));
+        if (now <= std::max(to, 0.3f))
+            break;
+        last = now;
+    }
+    return Text("metres=%.3f seconds=%.3f gees=%.4f aside=%.2f frontlocked=%.2f rearlocked=%.2f turned=%.1f", metres, seconds,
+        (from * from - to * to) / (2.0f * metres * kGravity), std::fabs(d.car.position[0] - side), locked[0] / frames, locked[1] / frames, mostTurned / kDegrees);
+}
+static std::string Launch(Driven& d, const Test& test)
+{
+    for (int i = 0; i < 30; i++)
+        d.Frame(0.0f, 1.0f, 0.0f);
+    d.clock = 0.0f;
+    float at60 = 0, at100 = 0, at150 = 0, quarter = 0, trap = 0, kilometre = 0, metres = 0, most = 0, last = 0;
+    while (d.clock < test.time)
+    {
+        d.Frame(test.pedal, 0.0f, 0.0f);
+        const float now = d.speed();
+        const auto passes = [&](float& mark, float speed) { if (mark == 0 && now >= speed) mark = d.clock - kFrame * (now - speed) / std::max(now - last, 1e-6f); };
+        passes(at60, 60 * kMph), passes(at100, 100 * kMph), passes(at150, 150 * kMph);
+        metres += (now + last) * 0.5f * kFrame;
+        const auto reaches = [&](float& mark, float distance) { return mark == 0 && metres >= distance ? mark = d.clock - (metres - distance) / now, true : false; };
+        if (reaches(quarter, 402.336f))
+            trap = now / kMph;
+        reaches(kilometre, 1000.0f);
+        most = std::max(most, now), last = now;
+    }
+    return Text("to60=%.3f to100=%.3f to150=%.3f quarter=%.3f trap=%.2f km=%.3f top=%.2f gear=%d", at60, at100, at150, quarter, trap, kilometre, most / kMph, d.car.gear);
+}
+// The most it corners at: the best second's mean, while it keeps its speed within a few percent
+static std::string Corner(Driven& d, const Test& test)
+{
+    const float target = test.speed * kMph;
+    d.Roll(target);
+    constexpr size_t kMean = 60;
+    std::vector<float> gees;
+    float best = 0, bestStick = 0, front = 0, rear = 0, lean = 0, height = 0, steer = 0;
+    Vector was = d.car.velocity;
+    while (d.clock < test.time)
+    {
+        const float stick = d.clock / test.time;
+        d.Hold(target, stick);
+        const Vector now = d.car.velocity, change = now - was;
+        const float fast = Length(now);
+        gees.push_back(std::fabs(now[2] * change[0] - now[0] * change[2]) / std::max(fast, 1.0f) / kFrame / kGravity);
+        was = now;
+        if (d.speed() < target * 0.93f || std::fabs(Dot(now, d.car.right)) > fast * 0.35f)
+            break; // (it can't hold the speed, or it slides away)
+        if (gees.size() < kMean)
+            continue;
+        float mean = 0;
+        for (size_t i = gees.size() - kMean; i < gees.size(); i++)
+            mean += gees[i] / float(kMean);
+        if (mean > best)
+        {
+            best = mean, bestStick = stick, steer = d.car.steer / kDegrees;
+            front = (d.car.wheel(0).slipMean + d.car.wheel(1).slipMean) * 0.5f, rear = (d.car.wheel(2).slipMean + d.car.wheel(3).slipMean) * 0.5f;
+            lean = std::asin(std::min(std::max(d.car.right[1], -1.0f), 1.0f)) / kDegrees;
+            height = d.car.position[1];
+        }
+    }
+    const float slid = std::fabs(Dot(d.car.velocity, d.car.right)) / std::max(Length(d.car.velocity), 1.0f);
+    return Text("gees=%.4f stick=%.3f steer=%.2f frontslip=%.3f rearslip=%.3f lean=%.2f height=%.3f lasted=%.2f sideways=%.2f speed=%.1f", best, bestStick, steer,
+        front, rear, lean, height, d.clock, slid, d.speed() / kMph);
+}
+// How fast it answers: the stick over at once
+static std::string Turn(Driven& d, const Test& test)
+{
+    const float target = test.speed * kMph;
+    d.Roll(target);
+    std::vector<float> yaw;
+    float leaned = 0;
+    for (float t = 0; t < test.time; t += kFrame)
+    {
+        d.Hold(target, test.pedal);
+        yaw.push_back(std::fabs(d.car.angularVelocity[1]));
+        leaned = std::max(leaned, std::fabs(std::asin(std::min(std::max(d.car.right[1], -1.0f), 1.0f))));
+    }
+    float steady = 0, most = 0;
+    const size_t tail = yaw.size() / 4;
+    for (size_t i = yaw.size() - tail; i < yaw.size(); i++)
+        steady += yaw[i] / float(tail);
+    float answers = 0;
+    for (size_t i = 0; i < yaw.size(); i++)
+    {
+        most = std::max(most, yaw[i]);
+        if (answers == 0 && yaw[i] >= steady * 0.9f)
+            answers = float(i + 1) * kFrame;
+    }
+    return Text("yaw=%.3f answers=%.3f overshoot=%.3f lean=%.2f speed=%.1f", steady / kDegrees, answers, most / std::max(steady, 1e-3f), leaned / kDegrees, d.speed() / kMph);
+}
+// Out of a corner: a held speed and stick, then full throttle with the same stick
+static std::string Exit(Driven& d, const Test& test)
+{
+    d.Roll(test.speed * kMph);
+    while (d.clock < 3.0f)
+        d.Hold(test.speed * kMph, test.stick);
+    const float before = Length(d.car.velocity), yaw = std::fabs(d.car.angularVelocity[1]);
+    float turned = 0, slid = 0, inside = 0;
+    for (float t = 0; t < test.time; t += kFrame)
+    {
+        d.Frame(test.pedal, 0.0f, test.stick);
+        turned += std::fabs(d.car.angularVelocity[1]) * kFrame;
+        slid = std::max(slid, std::fabs(std::atan2(Dot(d.car.velocity, d.car.right), d.speed())));
+        inside = std::max(inside, std::fabs(d.car.driveWheel(0).slipForwardMean - d.car.driveWheel(1).slipForwardMean));
+    }
+    return Text("gained=%.3f turned=%.2f held=%.3f slid=%.2f spins=%.2f yaw=%.2f", (Length(d.car.velocity) - before) / kMph, turned / kDegrees, turned / std::max(yaw * test.time, 1e-3f),
+        slid / kDegrees, inside, yaw / kDegrees);
+}
+// A braking test's first frames, one by one
+static std::string Trace(Driven& d, const Test& test)
+{
+    std::string s = Text("limits=%.3f/%.3f/%.3f/%.3f reapply=%.4f strength=%.3f/%.3f", d.car.absSlipFront, d.car.absSlipFrontTurned, d.car.absSlipRear, d.car.absSlipRearTurned,
+        d.car.absReapply, d.car.wheel(0).brakeStrength, d.car.wheel(2).brakeStrength);
+    d.Roll(test.speed * kMph);
+    for (int i = 0; i < 60; i++)
+    {
+        d.Frame(0.0f, test.pedal, test.stick);
+        const Wheel f = d.car.wheel(0), r = d.car.wheel(2);
+        s += Text(" %d:v%.2f,f(b%.2f,slip%.2f/%.2f,since%.3f,t%u,load%.1f)r(b%.2f,slip%.2f,since%.3f,t%u)", i, d.speed(), f.brake, f.slipForwardMean, f.slipForwardShare, f.sinceRelease, f.touching, f.suspensionLoad, r.brake,
+            r.slipForwardMean, r.sinceRelease, r.touching);
+    }
+    return s;
+}
+static std::string Show(Driven& d, const Test&)
+{
+    const Car c = d.car;
+    const CarData data = d.data;
+    std::string s = Text("mass=%.1f frontweight=%.4f driven=%u gears=%u abs=%d wing=%d/%d charger=%d turbo=%d redline=%.0f grip=%.3f/%.3f", c.mass * 100.0f, c.frontWeight, c.driven, c.gears,
+        c.absFitted, data.frontAero.fitted, data.rearAero.fitted, c.charger, c.turbo, c.engine.redline / kRpm, c.wheel(0).baseGrip, c.wheel(2).baseGrip);
+    for (const float mph : { 40.0f, 80.0f, 120.0f })
+        s += Text(" brakes%.0f=%.4f corners%.0f=%.4f pulls%.0f=%.4f", mph, MostBraking(c, mph * kMph) / kGravity, mph, MostCornering(c, mph * kMph) / kGravity, mph,
+            MostAcceleration(c, mph * kMph) / kGravity);
+    for (uint32_t i = 0; i < Tuning::kCount; i++)
+        s += Text(" t%u=%.4f", i, data.tuning.all[i]);
+    s += Text(" widths=%.0f/%.0f rims=%.0f/%.0f ground=%u", data.frontTyre.width, data.rearTyre.width, data.frontTyre.rim, data.rearTyre.rim, uint32_t(Contact{ { c.base, d.ground.triangle } }.surface));
+    return s;
+}
+
+void Run(World world)
+{
+    static bool done = false;
+    if (!Tests())
+        return;
+    const World::List cars = world.cars();
+    if (done) // how often the race's own wheels are off the ground
+    {
+        static uint32_t frames = 0, off = 0, of = 0;
+        for (uint32_t i = 0; i < cars.count; i++, of += 4)
+            off += 4 - Car{ { world.base, cars[i] } }.wheelsTouching();
+        if (++frames % 600 == 0)
+            Log("proving: the race's own wheels are off the ground %.2f%% of the time", 100.0 * off / of);
+        return;
+    }
+    if (cars.count < 2) // (while it loads, the game drives a car round a world of its own to learn what it can do)
+        return;
+    const Car first{ { world.base, cars[0] } };
+    if (first.clutchTime < 0.0f || Length(first.velocity) < 15.0f) // (the race is on)
+        return;
+    done = true;
+    std::ifstream in(Tests());
+    std::vector<Test> tests;
+    for (std::string line; std::getline(in, line);)
+    {
+        std::istringstream words(line);
+        Test t;
+        if (!(words >> t.name >> t.kind))
+            continue;
+        for (std::string word; words >> word;)
+        {
+            const float v = std::strtof(word.c_str() + word.find('=') + 1, nullptr);
+            const auto own = [&](const char* name, float& to) { return word.rfind(name, 0) == 0 ? to = v, true : false; };
+            if (!own("speed=", t.speed) && !own("to=", t.to) && !own("pedal=", t.pedal) && !own("time=", t.time) && !own("warm=", t.warm) && !own("stick=", t.stick) && !own("runs=", t.runs))
+                t.settings.push_back(word);
+        }
+        tests.push_back(t);
+    }
+    const char* const file = std::getenv("FM2_PROVING_OUT");
+    std::FILE* const out = std::fopen(file ? file : "out/proving.tsv", "w");
+    if (!out)
+        return;
+    Log("proving: %u tests on %u cars", unsigned(tests.size()), cars.count);
+    t_testing = true;
+    // what most wheels drive on now
+    uint32_t wheels[256] = {};
+    uint8_t surface = 0;
+    for (uint32_t i = 0; i < cars.count * 4; i++)
+        if (const Wheel wheel = Car{ { world.base, cars[i / 4] } }.wheel(i % 4); wheel.touching && ++wheels[wheel.contactData.surface] > wheels[surface])
+            surface = wheel.contactData.surface;
+    for (uint32_t i = 0; i < 40; i++)
+        if (const Surface s = first.surfaces[i]; wheels[i] != 0 || i == surface)
+            Log("proving: %u wheels on surface %u: grip %.3f, bumps %.4f m, %.2f a metre, drag %.4f-%.4f%s", wheels[i], i, s.grip, s.bumpHeight, s.bumpsPerMetre, s.dragForwardSlow, s.dragForwardFast,
+                i == surface ? " <- this one" : "");
+    const Ground ground(world.base, surface);
+    for (uint32_t i = 0; i < cars.count; i++)
+    {
+        const Car real{ { world.base, cars[i] } };
+        const auto from = s_data.find(real.at);
+        if (from == s_data.end())
+        {
+            Log("proving: car %u at %08X was never seen set up", i, real.at);
+            continue;
+        }
+        for (const Test& test : tests)
+        for (uint32_t run = 0; run < uint32_t(test.runs); run++) // (each with its own chances: tyres' juddering, gusts)
+        {
+            Driven d(ground, real, from->second, test);
+            lift::Store<uint32_t>(world.base, d.car.at + Car::kRandom, 12345678 + run * 7919);
+            const std::string found = test.kind == "brake" ? Brake(d, test) : test.kind == "launch" ? Launch(d, test) : test.kind == "corner" ? Corner(d, test)
+                : test.kind == "turn" ? Turn(d, test) : test.kind == "trace" ? Trace(d, test) : test.kind == "exit" ? Exit(d, test) : Show(d, test);
+            std::fprintf(out, "%u\t%s\t%s\t%s inair=%.4f\n", i, test.name.c_str(), test.kind.c_str(), found.c_str(), double(d.off) / std::max(d.wheelFrames, 1u));
+        }
+        std::fflush(out);
+    }
+    t_testing = false;
+    std::fclose(out);
+    Log("proving: done");
+}
+} // namespace physics::proving

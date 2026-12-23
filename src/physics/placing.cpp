@@ -170,6 +170,7 @@ static void Set(Car car)
 }
 PHYSICS_MODEL(82666E30, None, 0x0) { Set(Car{ { base, ctx.r3.u32 - 0x4E0 } }); }
 } // namespace as_new
+void MakeAsNew(Car car) { as_new::Set(car); }
 
 // ---- on the track ---------------------------------------------------------------------------------------------------
 namespace put_down

@@ -1,4 +1,5 @@
 // A frame of the whole world (the game's 82673CB0), and what a thing by the road does once it is hit (82676140).
+#include "physics/proving.h"
 #include "physics/world.h"
 #include "physics/forces.h"
 
@@ -172,6 +173,7 @@ static void Step(World world, float dt)
         return;
     const float time = Clamp(scaled, 1e-5f, 0.2f);
     const World::List cars = world.cars();
+    proving::Run(world);
     for (uint32_t i = 0; i < cars.count; i++)
     {
         const Car car{ { world.base, cars[i] } };

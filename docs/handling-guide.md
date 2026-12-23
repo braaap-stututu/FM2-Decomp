@@ -305,9 +305,9 @@ What every upgrade and slider changes, with numbers: [tuning-guide.md](tuning-gu
 | A steadier car in fast corners | more rear downforce; at half the speed it does only a quarter as much |
 | Tyres that last | stay below about 260 °F, avoid long slides, slightly higher pressure |
 | Better hot pressures | aim for 30-35 psi hot, not cold |
-| Shorter braking | full pedal, brake upgrades; with ABS off, brake pressure near 30%, where a full pedal just fits the grip |
+| Shorter braking | full pedal, brake upgrades; with ABS off, brake pressure at 34%, measured as the best on most cars |
 
-This table follows from how the model works. I haven't measured lap times for it.
+The numbers behind this table are in the tuning guide, measured on a test track. There are no lap times yet.
 
 ## For developers
 

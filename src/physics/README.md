@@ -106,6 +106,8 @@ plain words.
 | `track.cpp` | the track's triangles near a box, and the ground at a point |
 | `placing.cpp` | a car made as new, put down on the track, and saved and brought back whole |
 | `shapes.cpp` | the shapes bodies collide with: a car is a box with its corners cut |
+| `ai.h`, `ai_skill.cpp`, `ai_speed.cpp` | the AI drivers: how hard they drive, and the speed they plan ([docs/ai-guide.md](../../docs/ai-guide.md)) |
+| `proving.cpp` | a test track inside the game: any setting on any car, driven by a machine |
 | `guest.h`, `guest.cpp` | how fields reach the game's memory, and the check's bookkeeping |
 
 ## Changing and checking it

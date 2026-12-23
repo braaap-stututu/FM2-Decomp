@@ -8,6 +8,7 @@
 #include "physics/car_data.h"
 #include "physics/forces.h"
 #include "physics/performance.h"
+#include "physics/proving.h"
 #include "physics/solve.h"
 
 #include "ppc_recomp_shared.h"
@@ -737,6 +738,7 @@ static void Finish(Car car, CarData data)
 }
 static void New(Car car, CarData data)
 {
+    proving::Note(car, data);
     const StackFrame frame(car.base, 304);
     Tune(data, frame);
     FitNewBody(car, data);
@@ -770,6 +772,7 @@ namespace setup_again
 PHYSICS_BRANCHES
 static void Refit(Car car, CarData data)
 {
+    proving::Note(car, data);
     const StackFrame frame(car.base, 288);
     setup::Tune(data, frame);
     FitBody(car, data);
@@ -791,6 +794,7 @@ PHYSICS_MODEL(82658358, None, 0x0)
     Refit(Arg<Car>(base, ctx.r3), Arg<CarData>(base, ctx.r4));
 }
 } // namespace setup_again
+void RefitCar(Car car, CarData data) { setup_again::Refit(car, data); }
 } // namespace physics
 
 PHYSICS_REPLACE(82653DB8, physics::fragility_fit)

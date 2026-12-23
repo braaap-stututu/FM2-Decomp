@@ -23,6 +23,8 @@ struct EventData : Object
 };
 static bool Tells(Car car) // whether this car's events matter to anyone: a virtual of its own
 {
+    if (t_testing)
+        return false;
     PPCContext& ctx = *t_context;
     uint8_t* const base = car.base;
     ctx.r3.u64 = car.at;

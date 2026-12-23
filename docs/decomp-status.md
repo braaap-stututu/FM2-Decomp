@@ -30,6 +30,14 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
 - **Handling, replicated (23 Dec, `handrep-23dec`, `-b`):** 16 interleaved races each: readable 59.374 m/s (sd 0.18), plain 59.357 (sd 0.27),
   difference +0.02, p 0.84, 95% CI -0.15..+0.18. (After 6 each it was -0.13, p 0.21, so 10 more each were run.) Single races of the
   same build differ by up to 1 m/s: plain had one of 58.61.
+- **The proving ground (23 Dec, proving.cpp, `tools/decomp/deck/proving.py`, `~/fm2-round-state/proving/`):** `FM2_PROVING=<tests>`: copies each car
+  of the race to spare memory, refits it, drives it on flat tarmac. tuning-guide.md's numbers come from it (c1 c3 c5 c8 c9: 40 cars; r1 r3 r5: race
+  parts). After a step the wheels must come down (car_meets_triangles) before the search for the ground: without it wheels leave the ground and every
+  number is wrong (the first runs). It is off without the variable.
+- **AI drivers (23 Dec, ai.h, ai_skill.cpp, ai_speed.cpp; [ai-guide.md](ai-guide.md)):** 16 functions, on race and hvar (`ai2`, `ai3`): 0 wrong of all
+  normal calls; altered: 82490698 0.7%, 82494940 0.4% (times and counters no race has, not looked into). 82486A88, 824872C8 and 8249EC20 write more than the
+  checker logs: one normal call each, the rest altered states (some 2,200, 0 wrong). `FM2_AI_LOG=1` logs decisions. The draw of handicaps always
+  ends at the last. Not read: passing (824A2xxx-824A8xxx), lines, crash recovery, the start, Drivatar learning.
 - **How much is readable (23 Dec, `tools/decomp/readable_cov.py`):** of 82653D00-82678000 23,776 of 36,935 instructions, 64.4%; of what
   the routes run there 74.2%. What is left: AI, audio, events, loading, and functions no route runs (82662370, 8265BD08, 8265B980, 82660D78).
 - **AI, not physics:** 8266DAF8, 8266EAA8, 8266E1F0 (CAICarStatsImp drives a car round a skidpad to learn what it can do), 8266BA38-8266CB50.
