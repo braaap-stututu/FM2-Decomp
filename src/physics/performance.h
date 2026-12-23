@@ -7,7 +7,7 @@ namespace physics
 {
 // m/s^2 at a speed (m/s), on a dry, level road with everything intact and the tyres warm
 float MostBraking(Car car, float speed, float* front = nullptr, float* rear = nullptr); // and the force on each axle, 100 N
-float MostCornering(Car car, float speed);
+float MostCornering(Car car, float speed, float* front = nullptr, float* rear = nullptr); // and the load on each front and rear wheel then, 100 N
 float MostAcceleration(Car car, float speed);
 
 // Torque or power at full throttle against engine speed, at the torque map's speeds, with the car's boosts

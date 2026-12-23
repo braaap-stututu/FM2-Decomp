@@ -8,9 +8,24 @@ themselves behave, see [handling-guide.md](handling-guide.md).
 - **They drive the same physics as you,** on a plan. Each measures what its car can do, then works out how fast it can take each bend.
 - **They never get more power than their car has.** Most get less: the slowest drivers have 70% of the engine.
 - **They hardly cheat with grip.** The one case I saw is braking hard behind another car, where they get 30% more, so they don't ram
-  you. That was 0.1% of the time.
+  you. That was 0.1 to 0.6% of the time.
 - **Difficulty is the driver, not the car.** Easy uses 60 to 75% of the grip, hard 97 to 100%.
 - **If you fall far behind, the leaders slow down.** Up to 20% less engine, from 60 to 500 m ahead, depending on the race.
+
+## Do they cheat with power?
+
+**No.** Checked three ways:
+
+1. **In the code:** two places set how much of its torque an AI's engine gives. One takes the driver's skill (70 to 100%), and never gets above 100% for any driver in
+   the game, also not when it is far behind. The other is for the start, where weak drivers get at least 85%.
+2. **In running races:** every AI car's engine, every frame, in five arcade races (classes C, A, U, R) and a career race. The most was 1.0000, the least 0.62.
+3. **Their cars:** weight, power, hidden torque factor and PI of all 48 cars were exactly the stock car's in the database.
+
+So an AI that pulls away on a straight has more car, a better exit or your slipstream. **There is a hidden torque factor for each car,** but it is the same for you:
+see [pi-guide.md](pi-guide.md).
+
+The makers did build in a cheat: a "cheat level" that gives extra grip. All 20 levels have it at 0. One spare level, 22, has 1, and no
+driver in career or arcade uses it.
 
 ## How it judges a corner
 

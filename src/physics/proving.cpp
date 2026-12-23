@@ -14,7 +14,8 @@
 //   speed= to= pedal= time= warm= stick= runs=      the test's own: mph, mph, 0 to 1, s, F the tyres begin at, -1 to 1, how often
 // Kinds: brake (from speed to a stop at that pedal, or with a stick to see if it still turns), launch (from a standstill at full throttle), corner (at a held speed,
 // the stick slowly over to the end), turn (the stick over at once, at a held speed), exit (full throttle out of
-// a corner with the stick held), show (the car itself)
+// a corner with the stick held), pi (its performance index), show (the car itself)
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -33,6 +34,7 @@
 #include "ppc_recomp_shared.h"
 
 PPC_FUNC(sub_8237C478); // the game's memory allocator
+PPC_FUNC(sub_825B7080); // a car's performance index
 void Log(const char* format, ...);
 
 namespace physics::proving
@@ -400,6 +402,115 @@ static std::string Show(Driven& d, const Test&)
     return s;
 }
 
+// ---- the performance index ------------------------------------------------------------------------------------------
+// How the game rates a car (its 825B7080 -> 825B6D40): eighteen numbers about it go into a small neural network, whose
+// weights come with the game (Media/AI/PerfPrediction/carperfpred.nn; the ranges in carperfpredcnst.bin)
+struct Network : Object
+{
+    FIELD(int32_t, hidden, 0x8);
+    FIELD(double, response, 0x18);
+    double weight(uint32_t i) const { return lift::Load<double>(base, lift::Load<uint32_t>(base, at + 0x24) + i * 8); }
+    int32_t neurons(uint32_t layer) const { return lift::Load<int32_t>(base, lift::Load<uint32_t>(base, at + 0x44) + layer * 4); }
+    int32_t inputs(uint32_t layer) const { return lift::Load<int32_t>(base, lift::Load<uint32_t>(base, at + 0x54) + layer * 4); }
+
+    double operator()(std::vector<double> values) const
+    {
+        uint32_t w = 0;
+        for (int32_t layer = 0; layer <= hidden; layer++)
+        {
+            std::vector<double> next;
+            for (int32_t n = 0; n < neurons(uint32_t(layer)); n++)
+            {
+                double sum = 0.0;
+                for (int32_t i = 0; i < inputs(uint32_t(layer)); i++)
+                    sum += weight(w++) * values[size_t(i)];
+                sum -= weight(w++); // its threshold
+                next.push_back(1.0 / (std::exp(-(sum / response)) + 1.0));
+            }
+            values = next;
+        }
+        return values[0];
+    }
+};
+struct Rater : Object // the network, and the least and the most of what goes in
+{
+    POINTER(Network, network, 0x0);
+    double share(double v, uint32_t of) const
+    {
+        const double range = lift::Load<double>(base, at + of), least = lift::Load<double>(base, at + of + 8);
+        return std::min(std::max((v - least) / range, 0.0), 1.0);
+    }
+    enum : uint32_t { Brakes = 0x8, Pulls = 0x18, Corners = 0x28, Turns = 0x58 };
+};
+static float SlipAtPeak(Wheel wheel, float load)
+{
+    const uint32_t table = wheel.tyre.at + TyreData::kSideTable;
+    const auto number = [&](uint32_t at) { return lift::Load<float>(wheel.base, table + at); };
+    return Ramp(load, number(0x0), number(0x30), number(0x4), number(0x1C8));
+}
+static std::vector<double> Measures(Car car, Rater rater)
+{
+    constexpr float kStep = 11.176f; // m/s: 25 mph
+    std::vector<double> in;
+    for (int i = 1; i < 4; i++) // 50, 100 and 150 mph
+    {
+        const float speed = float(i) * kStep * 2.0f;
+        float front, rear;
+        in.push_back(rater.share(MostBraking(car, speed), Rater::Brakes));
+        const double corners = rater.share(MostCornering(car, speed, &front, &rear), Rater::Corners);
+        in.push_back((SlipAtPeak(car.wheel(2), rear) + SlipAtPeak(car.wheel(1), front)) * 0.5f); // rad, and not brought to 0-1 as the others are
+        in.push_back(corners);
+    }
+    for (int i = 1; i < 8; i++) // 25 to 175 mph
+        in.push_back(rater.share(MostAcceleration(car, float(i) * kStep), Rater::Pulls));
+    in.push_back(rater.share(lift::Load<float>(car.base, car.at + Car::kInverseInertia + 0x14), Rater::Turns));
+    in.push_back(double(int32_t(car.driven)) * 0.5);
+    return in;
+}
+// A car mustn't gain by worse parts, and the network may think so: so the game also tries less torque and less brake grip, and
+// takes the best it finds
+static double Index(Car car, Rater rater, float stockBrakes)
+{
+    const float torque = car.gearEfficiency, brakes = car.brakeGripScale;
+    const uint8_t shifting = car.shifting;
+    car.shifting = 1;
+    double best = 0.0;
+    for (const float less : { 1.0f, 0.95f, 0.9f, 0.85f, 0.8f, 0.75f, 0.7f, 0.65f })
+        for (float grip = brakes;;)
+        {
+            car.gearEfficiency = less * torque, car.brakeGripScale = grip;
+            best = std::max(best, rater.network(Measures(car, rater)));
+            if (!(stockBrakes < grip - 0.001f))
+                break;
+            const float below = grip - 0.001f;
+            if (!(below > 1.0f))
+                break;
+            grip = below > 1.03f ? 1.03f : below > 1.01f ? 1.01f : 1.0f;
+        }
+    car.gearEfficiency = torque, car.brakeGripScale = brakes, car.shifting = shifting;
+    return best;
+}
+static std::string Pi(Driven& d, const Test& test)
+{
+    uint8_t* const base = d.car.base;
+    const uint32_t ratings = lift::Load<uint32_t>(base, 0x829D36CC);
+    if (ratings == 0)
+        return "none=1";
+    const Rater rater{ { base, lift::Load<uint32_t>(base, ratings + 0x530) } };
+    const double own = Index(d.car, rater, test.to != 0.0f ? test.to : 1.0f);
+    PPCContext& ctx = *t_context;
+    ctx.r4.u64 = d.car.at + 0x4E0, ctx.r5.u64 = 0, ctx.r6.u64 = 0, ctx.r7.u64 = 1; // (no car's number: 330 has a network to itself)
+    ctx.f1.f64 = 0.0, ctx.f2.f64 = 1.0;
+    ctx.r3.u64 = rater.at;
+    sub_825B7080(ctx, base);
+    ctx.fpscr.disableFlushMode();
+    const double game = ctx.f1.f64;
+    std::string s = Text("pi=%.9f game=%.9f mass=%.2f frontweight=%.3f driven=%u power=%.1f torquescale=%.3f in=", own, game, d.car.mass * 100.0f, d.car.frontWeight, d.car.driven, d.car.mostPower, d.data.torqueScale);
+    for (const double v : Measures(d.car, rater))
+        s += Text("%.6f,", v);
+    return s;
+}
+
 void Run(World world)
 {
     static bool done = false;
@@ -470,7 +581,7 @@ void Run(World world)
             Driven d(ground, real, from->second, test);
             lift::Store<uint32_t>(world.base, d.car.at + Car::kRandom, 12345678 + run * 7919);
             const std::string found = test.kind == "brake" ? Brake(d, test) : test.kind == "launch" ? Launch(d, test) : test.kind == "corner" ? Corner(d, test)
-                : test.kind == "turn" ? Turn(d, test) : test.kind == "trace" ? Trace(d, test) : test.kind == "exit" ? Exit(d, test) : Show(d, test);
+                : test.kind == "turn" ? Turn(d, test) : test.kind == "trace" ? Trace(d, test) : test.kind == "exit" ? Exit(d, test) : test.kind == "pi" ? Pi(d, test) : Show(d, test);
             std::fprintf(out, "%u\t%s\t%s\t%s inair=%.4f\n", i, test.name.c_str(), test.kind.c_str(), found.c_str(), double(d.off) / std::max(d.wheelFrames, 1u));
         }
         std::fflush(out);

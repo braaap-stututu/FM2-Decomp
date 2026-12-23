@@ -14,6 +14,7 @@ The code is `src/physics/tuning.cpp` and `src/physics/setup*.cpp`. The numbers p
 - **With ABS, 38-40%** is best, but only by 3%.
 - **Leave tyre pressure and camber alone.** The standard values are already the best for grip.
 - **To get more grip out of corners,** stiffen the rear or soften the front. A little at a time: too much and the car spins.
+- **Flywheel, clutch, gearbox and brakes add almost no PI** ([pi-guide.md](pi-guide.md)), so fit those first in a class race.
 - **Bigger rims only cost you.** Race wings only pay in fast cars on fast corners.
 
 ## How this was measured

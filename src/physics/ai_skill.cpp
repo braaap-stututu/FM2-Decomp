@@ -509,6 +509,14 @@ static void Give(Controller hands)
     {
         static std::atomic<uint32_t> times = 0, more = 0, avoids = 0, brakes = 0, turns = 0, off = 0;
         more += front > 1.0f || rear > 1.0f, avoids += avoiding > 0.0f, brakes += hands.gripBraking > 0.0f, turns += hands.gripTurning > 0.0f, off += offTrack > 0.0f;
+        const Car car{ { hands.base, hands.dynamics - 0x4E0 } };
+        static std::atomic<float> mostEngine = 0.0f, leastEngine = 9.0f;
+        const float engine = car.engine.torqueScale;
+        if (engine > mostEngine || engine < leastEngine)
+        {
+            mostEngine = std::max(float(mostEngine), engine), leastEngine = std::min(float(leastEngine), engine);
+            Log("ai: the engines have given %.4f to %.4f of their torque so far (car %08X, %.0f m/s)", float(leastEngine), float(mostEngine), car.at, Length(car.velocity));
+        }
         if (++times % 20000 == 0)
             Log("ai: more grip than the tyres have in %.2f%% of all frames: behind a car %.2f%%, braking %.2f%%, turning %.2f%%, off the track %.2f%%", 100.0 * more / times,
                 100.0 * avoids / times, 100.0 * brakes / times, 100.0 * turns / times, 100.0 * off / times);

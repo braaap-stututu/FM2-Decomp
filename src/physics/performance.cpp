@@ -423,10 +423,15 @@ float MostBraking(Car car, float speed, float* front, float* rear)
         *rear = b;
     return most;
 }
-float MostCornering(Car car, float speed)
+float MostCornering(Car car, float speed, float* front, float* rear)
 {
     float a, b;
-    return most_cornering::At(car, speed, a, b);
+    const float most = most_cornering::At(car, speed, a, b);
+    if (front)
+        *front = a;
+    if (rear)
+        *rear = b;
+    return most;
 }
 float MostAcceleration(Car car, float speed) { return most_acceleration::At(car, speed); }
 } // namespace physics

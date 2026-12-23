@@ -38,6 +38,9 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   normal calls; altered: 82490698 0.7%, 82494940 0.4% (times and counters no race has, not looked into). 82486A88, 824872C8 and 8249EC20 write more than the
   checker logs: one normal call each, the rest altered states (some 2,200, 0 wrong). `FM2_AI_LOG=1` logs decisions. The draw of handicaps always
   ends at the last. Not read: passing (824A2xxx-824A8xxx), lines, crash recovery, the start, Drivatar learning.
+- **PI (23 Dec, [pi-guide.md](pi-guide.md)):** 825B7080 / 825B6D40 / 827EE658, written out in proving.cpp (`Index`), not hooked in: identical to the game's
+  for 40 cars with 40 sets of parts each, and equal to `Data_Car.PerformanceIndex` for 48 stock cars. Runs: `proving/p1 p3 p5 p8 p9 career`, `pirep.py`.
+- **AI engines never over 1.0 (23 Dec):** torqueScale is written by 82490A48 and 82495028 (the start state, 0.85-1) only; logged by `FM2_AI_LOG=1`.
 - **How much is readable (23 Dec, `tools/decomp/readable_cov.py`):** of 82653D00-82678000 23,776 of 36,935 instructions, 64.4%; of what
   the routes run there 74.2%. What is left: AI, audio, events, loading, and functions no route runs (82662370, 8265BD08, 8265B980, 82660D78).
 - **AI, not physics:** 8266DAF8, 8266EAA8, 8266E1F0 (CAICarStatsImp drives a car round a skidpad to learn what it can do), 8266BA38-8266CB50.
