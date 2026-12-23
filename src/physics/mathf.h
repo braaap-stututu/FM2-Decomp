@@ -125,6 +125,16 @@ template <typename... F> inline float CallGame(PPCFunc* f, uint8_t* base, uint32
     return float(ctx.f1.f64);
 }
 
+// An object's own function, by its place in the object's table; the other arguments are set in t_context before
+inline uint32_t CallVirtual(uint8_t* base, uint32_t object, uint32_t which)
+{
+    PPCContext& ctx = *t_context;
+    ctx.r3.u64 = object;
+    PPC_CALL_INDIRECT_FUNC(lift::Load<uint32_t>(base, lift::Load<uint32_t>(base, object) + which));
+    ctx.fpscr.disableFlushMode();
+    return ctx.r3.u32;
+}
+
 struct Vector
 {
     lift::V128 v; // x y z w, x in the top word

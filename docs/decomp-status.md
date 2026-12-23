@@ -21,6 +21,17 @@ that happened", nothing more. The plan is [decomp-plan.md](decomp-plan.md); the 
   never run; it did (each call told of a hit, which comes after it). Which of its two limits (the damper and friction stopping the
   body within the step) were reached isn't known. **Not reached by any route:** 82674A78's frame too short to count, and its limits.
   Full-speed readable build with all of it (23 Dec 00:20): 59.44 m/s over 4 races (59.38-59.53), 116.6 fps against plain's 114.5 (3 runs each).
+- **Placing a car and searching the track (23 Dec):** placing.cpp (as new 82666E30, 82671BD0; put down 82669BD0; snapshots 8265B730,
+  8265B840), track.cpp (826597A0, 82659210, 82659008; the ground at a point 82658848, 82574FD8, 82574F58), 82661050 (the
+  acceleration rating: the mean from 20 to 80 mph). On cevent, crace (`pl1`), hd2c3 and hd5 (`_p2`): only fourth lanes differ; one altered
+  state of 82658848 differs, where the changed list runs over the game's own frame. No checked call saved a snapshot (8265B730),
+  loaded one with who steps it, or put down a car never turned. For the two put-down conditions ranges.py has no record, as
+  82669BD0 always differs in fourth lanes.
+- **Handling, replicated (23 Dec, `handrep-23dec`, `-b`):** 16 interleaved races each: readable 59.374 m/s (sd 0.18), plain 59.357 (sd 0.27),
+  difference +0.02, p 0.84, 95% CI -0.15..+0.18. (After 6 each it was -0.13, p 0.21, so 10 more each were run.) Single races of the
+  same build differ by up to 1 m/s: plain had one of 58.61.
+- **How much is readable (23 Dec, `tools/decomp/readable_cov.py`):** of 82653D00-82678000 23,776 of 36,935 instructions, 64.4%; of what
+  the routes run there 74.2%. What is left: AI, audio, events, loading, and functions no route runs (82662370, 8265BD08, 8265B980, 82660D78).
 - **AI, not physics:** 8266DAF8, 8266EAA8, 8266E1F0 (CAICarStatsImp drives a car round a skidpad to learn what it can do), 8266BA38-8266CB50.
 - **Good set: round 113** (22 Dec 23:30; `out/lift` = `out/lift-kept113`, `~/fm2-round-state/kept113.txt`; build/deck-tu-kept is
   built from it): the lifted code with `AfterFlushOn` and strict fp, all kept functions rechecked. 4,311 kept (17 more than round 112,

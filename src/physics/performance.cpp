@@ -394,6 +394,25 @@ PHYSICS_MODEL(82661148, Float, 0x0)
 }
 } // namespace most_acceleration
 
+// What the game rates a car's acceleration by: its mean over 13 speeds, from 20 to 80 mph
+namespace acceleration_rating
+{
+PHYSICS_BRANCHES
+static float Of(Car car)
+{
+    constexpr uint32_t kSpeeds = 13;
+    float sum = 0.0f;
+    for (uint32_t i = 0; i < kSpeeds; i++)
+        sum = most_acceleration::At(car, Ramp(float(i), 0.0f, 8.9407997f, 12.0f, 35.763199f)) + sum;
+    return sum * 0.07692308f;
+}
+PHYSICS_MODEL(82661050, Float, 0x0)
+{
+    const StackFrame frame(base, 176);
+    ctx.f1.f64 = Of(Car{ { base, ctx.r3.u32 - 0x4E0 } });
+}
+} // namespace acceleration_rating
+
 float MostBraking(Car car, float speed, float* front, float* rear)
 {
     float a, b;
@@ -424,3 +443,4 @@ PHYSICS_REPLACE(82667610, physics::torque_curve)
 PHYSICS_REPLACE(82660780, physics::power_curve)
 PHYSICS_REPLACE(825745C8, physics::curve_value)
 PHYSICS_REPLACE(82661148, physics::most_acceleration)
+PHYSICS_REPLACE(82661050, physics::acceleration_rating)

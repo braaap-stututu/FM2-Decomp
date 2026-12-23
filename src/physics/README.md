@@ -103,6 +103,8 @@ plain words.
 | `events.h`, `events.cpp` | what the car tells the rest of the game, such as a gear change |
 | `geometry.cpp` | where each wheel is and how it leans |
 | `performance.h`, `performance.cpp` | how hard a car can brake, corner and accelerate, as the game itself works it out |
+| `track.cpp` | the track's triangles near a box, and the ground at a point |
+| `placing.cpp` | a car made as new, put down on the track, and saved and brought back whole |
 | `shapes.cpp` | the shapes bodies collide with: a car is a box with its corners cut |
 | `guest.h`, `guest.cpp` | how fields reach the game's memory, and the check's bookkeeping |
 
@@ -117,6 +119,7 @@ plain words.
   Agreement says nothing about those.
 - `FM2_LIFT_FUZZ=<n>` also compares n altered states a check, and `FM2_LIFT_FUZZ_FROM` starts those from states no route
   has, such as a racing wheel (both explained in `src/decomp/lift.cpp`).
+- `tools/decomp/readable_cov.py` tells how much of the game's physics code this covers, and the largest functions it leaves.
 - **Renamed something or changed a comment?** Compare the compiled code before and after: if it is the same, nothing changed.
 
-**Not here:** reading the database, the track's own search for triangles, and passing events on to the rest of the game.
+**Not here:** reading the database, loading the track, and passing events on to the rest of the game.

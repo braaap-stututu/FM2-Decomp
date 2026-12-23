@@ -376,14 +376,6 @@ PHYSICS_MODEL(826687D0, Int, 0x0)
 namespace meet_track
 {
 PHYSICS_BRANCHES
-static uint32_t CallVirtual(uint8_t* base, uint32_t object, uint32_t which)
-{
-    PPCContext& ctx = *t_context;
-    ctx.r3.u64 = object;
-    PPC_CALL_INDIRECT_FUNC(lift::Load<uint32_t>(base, lift::Load<uint32_t>(base, object) + which));
-    ctx.fpscr.disableFlushMode();
-    return ctx.r3.u32;
-}
 static float Least(float a, float b) { return b < a ? b : a; }
 static float Most(float a, float b) { return b > a ? b : a; }
 // The triangles near a body, and the body against them: near is a box around it, stretched to where it was a step ago
