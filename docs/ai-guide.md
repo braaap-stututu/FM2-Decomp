@@ -41,6 +41,50 @@ driver in career or arcade uses it.
 So an AI brakes at the last moment its own sum allows. It doesn't learn, tire or get nervous. What makes it slower than it could be is only its
 skill.
 
+## Brakes and throttle
+
+**It does both itself, by its plan, with ABS and traction control always on underneath.** It has the same two aids as you, fitted to every AI car, also in a race where
+you turned yours off. But it doesn't drive on them in the same way: it hardly needs traction control, and it leans on ABS all the time.
+
+**The throttle** is simple. It compares its speed with the plan for a point just ahead, and does one of these:
+
+| Its speed is | It |
+|---|---|
+| more than 1 m/s below the plan | gives full throttle, until it is within 0.25 m/s |
+| within 1 m/s | gives just enough to hold it, a little more or less by the difference |
+| more than 1 m/s above | brakes, until it is back at the plan |
+
+- So it is at full throttle most of the time it is on it: 84 to 88% on two tracks with real corners.
+- It eases off by itself only when its front tyres are at their limit in some corners that are marked for it, when it slides wide, or when it is off the road with its
+  tyres slipping.
+- **Traction control hardly ever acts:** in 4.5% of the time on the throttle for fast cars, 0% for class A cars. The plan already asks for no more than the car can pull.
+
+**The brake pedal is worked out, not felt for.** It presses 60% of the pedal, times the share of the grip that cornering leaves over. 60% is no accident: the brakes are
+made so that it asks for exactly what the tyres can hold. So it brakes at the limit in a straight line, and less as it turns in. It presses the pedal in steps, a quarter of the way each
+time, and lets it go by half.
+
+**ABS then does the fine work.** For an AI car it is a different one from yours:
+
+| | Lets a wheel go at | For |
+|---|---|---|
+| Yours, going straight | 1.5 times its best slip | 0.033 s |
+| The AI's | 0.85 times its best slip | one step, 0.004 s |
+
+It cuts in just *before* the tyre's best, and over 200 times a second, so the wheel hovers there. In races it acted in 55% of the braking on a fast track and 27% on a
+slower one, and the tyres were past their best in only 8% and 3% of it.
+
+**Without the aids** (two races each, on two tracks):
+
+| | Tyres past their best while braking | Mean speed |
+|---|---|---|
+| As it is | 3-9% | 40.5 m/s |
+| ABS off | 42-76% | 40.3 m/s |
+| Traction control off | 3-8% | 41.0 m/s |
+| Both off | 36-79% | 40.6 m/s |
+
+So without ABS the AI locks its wheels or nearly so: its feet don't correct for it. That it hardly loses speed is because a sliding tyre here still
+grips well. The differences in speed are too small to tell from chance with two races each.
+
 ## Skill
 
 There are 20 levels. Level 1 is the best. At each part of the track a driver draws its share anew, between a least and a most:
@@ -129,4 +173,5 @@ This is from the database; I have read the code that loads it, not yet the code 
 | Tables | `AISkills`, `AITemperaments`, `AIRubberbands`, `AIRubberbandModeChoices`, `TrackSpecificAI`, `EventParticipants`, `AIPlayers` |
 
 - `FM2_AI_LOG=1` with the readable build writes each driver's decisions to the log.
-- **Not read yet:** passing, the racing lines' choice of points, crash recovery, the start, and the Drivatar's learning.
+- How its paths are made: [ai-paths.md](ai-paths.md).
+- **Not read yet:** passing, how it picks a line in a corner, crash recovery, the start, and the Drivatar's learning.

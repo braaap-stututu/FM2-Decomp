@@ -437,7 +437,19 @@ static void Update(Driver driver)
         Normal(driver);
     }
 }
-PHYSICS_MODEL(82494940, None, 0x0) { Update(Arg<Driver>(base, ctx.r3)); }
+PHYSICS_MODEL(82494940, None, 0x0)
+{
+    const Driver driver = Arg<Driver>(base, ctx.r3);
+    if (Logs()) // where it drives: at each point of the track once
+    {
+        static std::atomic<int32_t> last[64] = {};
+        const Racer own = driver.racer;
+        auto& was = last[own.at / 16 % 64];
+        if (const int32_t node = own.node; was.exchange(node) != node && node % 4 == 0)
+            Log("ai: at %08X node %d chi %.4f line %d speed %.1f lap %.2f", own.at, node, lift::Load<float>(base, own.at + 0x864), driver.line, Length(Car{ { base, own.dynamics - 0x4E0 } }.velocity), own.laps);
+    }
+    Update(driver);
+}
 } // namespace each_frame
 
 namespace late_feet
@@ -493,15 +505,15 @@ PHYSICS_BRANCHES
 // The grip its car gets, front and rear, as a factor on all its tyres give: 1, and more when it needs help (up to 2)
 static void Give(Controller hands)
 {
-    const float stand = hands.wheelsWell, well = stand < 0.0f ? 0.0f : stand > 1.0f ? 1.0f : stand;
+    const float slip = hands.sliding, slides = slip < 0.0f ? 0.0f : slip > 1.0f ? 1.0f : slip;
     const float slid = Ramp(std::fabs(hands.skidding), hands.slidFrom, 0.0f, hands.slidFull, 1.0f);
     float front = 1.0f, rear = 1.0f;
     IF (hands.cheat == 0)
     {
-        front = MulAdd(hands.offLineFront * well, slid, 1.0f);
-        rear = MulAdd(hands.offLineRear * well, slid, 1.0f);
+        front = MulAdd(hands.offLineFront * slides, slid, 1.0f);
+        rear = MulAdd(hands.offLineRear * slides, slid, 1.0f);
     }
-    const float offTrack = hands.gripOffTrack * well, avoiding = hands.gripAvoiding;
+    const float offTrack = hands.gripOffTrack * slides, avoiding = hands.gripAvoiding;
     front = (((offTrack + front) + hands.gripBraking) + hands.gripTurning) + avoiding;
     rear = MulAdd(avoiding, 1.1f, ((offTrack + rear) + hands.gripBraking) + hands.gripTurning);
     const auto within = [](float grip) { grip = grip < 0.0f ? 0.0f : grip; return grip > 2.0f ? 2.0f : grip; };
@@ -516,6 +528,33 @@ static void Give(Controller hands)
         {
             mostEngine = std::max(float(mostEngine), engine), leastEngine = std::min(float(leastEngine), engine);
             Log("ai: the engines have given %.4f to %.4f of their torque so far (car %08X, %.0f m/s)", float(leastEngine), float(mostEngine), car.at, Length(car.velocity));
+        }
+        {
+            // what its pedals do, and whether the car's own aids step in (at the end of each frame)
+            static std::atomic<uint32_t> brakesAll = 0, absOn = 0, pastPeak = 0, throttleAll = 0, full = 0, cut = 0, cutMuch = 0, frames = 0, straight = 0, absStraight = 0, spins = 0;
+            static std::atomic<double> pedal = 0.0, slipSum = 0.0;
+            const float brake = Share(car.brakePedal), throttle = Share(car.throttle);
+            float most = 0.0f, drives = 0.0f;
+            bool letGo = false;
+            for (uint32_t i = 0; i < 4; i++)
+                most = std::max(most, std::fabs(car.wheel(i).slipForwardMean)), letGo |= car.wheel(i).sinceRelease < 0.016f;
+            for (uint32_t i = 0; i < car.drivenWheels(); i++)
+                drives = std::max(drives, std::fabs(car.driveWheel(i).slipForwardMean));
+            const bool rolls = Length(car.velocity) > 10.0f, ahead = std::fabs(StickShare(car.steering)) < 0.15f;
+            if (rolls && brake > 0.05f)
+                brakesAll++, absOn += letGo, pastPeak += most > 1.0f, pedal = pedal + brake, slipSum = slipSum + most, straight += ahead, absStraight += ahead && letGo;
+            if (rolls && throttle > 0.05f)
+                throttleAll++, full += throttle > 0.98f, cut += car.throttleCut > 0.01f, cutMuch += car.throttleCut > 0.3f, spins += drives > 1.0f;
+            static std::atomic<double> metres = 0.0;
+            metres = metres + Length(car.velocity);
+            if (frames % 5000 == 4999)
+                Log("ai: field: mean speed %.3f m/s over %u frames", metres / (frames + 1), frames.load() + 1);
+            if (++frames % 40000 == 0)
+                Log("ai: aids fitted: ABS %d, traction %d, stability %d; braking in %u frames: pedal %.3f, slip %.2f of the best, past the best %.1f%%, ABS lets go %.1f%% (straight on %.1f%%); "
+                    "throttle in %u: full %.1f%%, traction control cuts %.1f%% (by a third or more %.1f%%), driven wheels past their best %.1f%%; ABS from %.2f for %.3f s",
+                    car.absFitted, car.tractionFitted, car.stabilityFitted, brakesAll.load(), pedal / brakesAll, slipSum / brakesAll, 100.0 * pastPeak / brakesAll, 100.0 * absOn / brakesAll,
+                    100.0 * absStraight / std::max<uint32_t>(straight, 1), throttleAll.load(), 100.0 * full / throttleAll, 100.0 * cut / throttleAll, 100.0 * cutMuch / throttleAll,
+                    100.0 * spins / throttleAll, car.absSlipAI, float(Settings(car.base).ABSDurationAI));
         }
         if (++times % 20000 == 0)
             Log("ai: more grip than the tyres have in %.2f%% of all frames: behind a car %.2f%%, braking %.2f%%, turning %.2f%%, off the track %.2f%%", 100.0 * more / times,

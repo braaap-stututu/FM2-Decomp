@@ -89,7 +89,8 @@ struct Controller : Object
     FIELD(float, brakingShare, 0x88);
     FIELD(float, brakingOwn, 0x8C);
     FIELD(float, topSpeed, 0x94);       // m/s
-    FIELD(float, wheelsWell, 0xA0);     // how well its wheels stand on good ground, smoothed, 0-1
+    FIELD(float, sliding, 0xA0);        // how much its tyres slip, as shares of their best, the mean of four and smoothed
+    FIELD(float, slidingFront, 0xA4);   // the front pair's most
     FIELD(float, slidFrom, 0x140);      // between these slides offLine comes in
     FIELD(float, slidFull, 0x144);
     FIELD(float, offLineFront, 0x148);
