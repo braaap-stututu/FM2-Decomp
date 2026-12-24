@@ -42,7 +42,7 @@ mechanical pass, and what it rejects or what fails a check is simply left.
   for PowerPC. FM2 is about 4.5 times larger and has no symbols.
 - **GT4** (https://github.com/gustavocanepa/gt4-decomp, 98.4% of functions in about 7 weeks) and RB3 show what
   agent pipelines do *when an automatic judge exists*: small units, a pass/fail verdict the model cannot argue
-  with, deduplication, sister-game reuse, a shared knowledge base. The lesson that transfers is the loop, not the
+  with, deduplication, a shared knowledge base. The lesson that transfers is the loop, not the
   matching.
 - FM2 already has a judge, of a different kind: behaviour on real calls, not bytes. That is weaker evidence than
   a byte match (it only covers inputs that occurred) and it is honest only if reported that way.
@@ -75,7 +75,7 @@ mechanical pass, and what it rejects or what fails a check is simply left.
 
 **What not to do.**
 
-- Do not attempt a Halo 2-style whole-program LTCG match of FM2. Revisit only if a sister build with symbols and a
+- Do not attempt a Halo 2-style whole-program LTCG match of FM2. Revisit only if a build with symbols and a
   non-LTCG or debug configuration turns up (Phase 1 checks this).
 - Do not port the project to jeff/decomp-toolkit splitting unless Track B passes; the functional track does not
   need object files.
@@ -98,22 +98,19 @@ Effort is rough and in agent-days of supervised work; unknowns are marked.
 - **Exit:** check build boots and races; the 13 hand replacements pass; the kept count is re-measured and
   recorded (it may differ from 3,733 because hooks changed); numbers go into `docs/decomp-status.md`.
 
-### Phase 1: naming and sister games (5-8 days, mostly Deck, parallel with Phase 2)
+### Phase 1: naming (5-8 days, mostly Deck, parallel with Phase 2)
 
-- **Symbols hunt (do first, 1 day).** Unknown today: whether any FM3, FM4, PGR3, PGR4, FM2 demo or prototype
-  build ships a PDB, .map, debug XEX, or unstripped strings (assert text, `__FILE__` paths). Task: scan every
-  build the user owns for those, and write the result, including "nothing found", to
-  `knowledge/sister-builds.md`. Do not download leaked material; list what the user would have to supply.
-- Extend `libmatch.py` from PGR4 to FM3 and FM4: reloc-masked byte correlation plus string and call-graph
-  anchors (RB3's method). Shared engine code gets one name across games; record confidence per match.
+- **Symbols hunt (do first, 1 day).** Unknown today: whether any FM2 demo or prototype build ships a PDB, .map, debug XEX, or
+  unstripped strings (assert text, `__FILE__` paths). Task: scan the FM2 builds the user owns for those, and write the result,
+  including "nothing found", down. Do not download leaked material; list what the user would have to supply.
 - Assert/log strings, SQL text (`sqlmap.py`) and Lua binding names propagated to callers and callees through
   `xrefs.json`.
-- RTTI: replace `Class::vfN` with real method names where a sister game, a string or a Lua binding identifies the
+- RTTI: replace `Class::vfN` with real method names where a string or a Lua binding identifies the
   slot. Record folded functions as one entity with several aliases.
 - Agent-proposed names for the rest, only with stated evidence (string, caller, table), written to `names.txt`
   with a confidence column. Low-confidence names keep a `maybe_` prefix.
 - **Exit:** every function in the boot+race set has a name or an explicit "unknown"; unnamed game code below
-  50% of code; the sister-build question is answered in writing.
+  50% of code; the symbols question is answered in writing.
 
 ### Phase 2: the agent loop (8-12 days to build and tune, then it runs)
 
@@ -155,7 +152,7 @@ address range or subsystem. Lanes never edit the checker or the knowledge base d
 **Files to create (private repo, see Phase 4):** `knowledge/msvc-ltcg-ppc.md` (register passthrough, folded
 functions, save/restore helpers), `knowledge/ghidra-pitfalls.md` (dropped arguments, folded constants, 32/64-bit
 compares, `undefinedN` floats), `knowledge/lift-idioms.md` (how to write against `lift.h`),
-`knowledge/classes/` (layouts from RTTI and use), `knowledge/sister-builds.md`, `attempts/<address>.md` (diary),
+`knowledge/classes/` (layouts from RTTI and use), `attempts/<address>.md` (diary),
 `COORDINATION.md` (lane ownership, checkpoints).
 
 **Exit:** on a 200-function pilot from the boot+race set the loop runs unattended for 24 hours, no function is
@@ -185,7 +182,7 @@ attempted twice with the same input, and cost per kept function is measured in t
 |---|---|
 | Ghidra import/export, `LiftInfoFm2` | rebase work, tooling, `dedup.py`, loop orchestration |
 | checked routes, frozen-grid gate | compile-only judge stage (clang-cl + xwin) |
-| replay-fixture recording | sister-game indexing (FM3/FM4/PGR4), naming, knowledge base |
+| replay-fixture recording | naming, knowledge base |
 | final keep decisions | prompts and model calls |
 
 All decomp addresses are TU4, so the Deck cannot run checks today. Task for the user: decide whether to copy TU4
@@ -199,7 +196,7 @@ synced folder) shared between the two machines. The public repo gets tools and c
 
 **Report four numbers, never one percentage:**
 
-1. **Named**: split by source (rule, sister game, agent with evidence, `maybe_`).
+1. **Named**: split by source (rule, agent with evidence, `maybe_`).
 2. **Lifted and checked**: kept by the checker; state strict vs imports-followed, and how many rely on
    `LIFT_BAIL`.
 3. **Replaced in the running build**: enabled by default in a build that passes all gates.
@@ -229,7 +226,7 @@ the original on the calls that happened", and status reports should say so.
 2. Rebase `fm2-decomp` on `main` (ask the user: `main` or `regpu-v`); build the check configuration.
 3. Re-run indexing, Ghidra import/export and the checked routes; write `docs/decomp-status.md` with re-measured
    numbers.
-4. Symbols hunt across all owned FM2/FM3/FM4/PGR3/PGR4 builds; write `knowledge/sister-builds.md`.
+4. Symbols hunt across the owned FM2 builds.
 5. Ask the user about XDK compiler access; if available, run the Track B spike and record pass/fail.
 6. Write `dedup.py` and report how many functions are exact or reloc-masked duplicates.
 7. Seed the three knowledge files from the hazards already described in `tools/decomp/README.md`.

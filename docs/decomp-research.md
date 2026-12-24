@@ -1,7 +1,7 @@
 # Research behind docs/decomp-plan.md (27 Nov 2026): FM2's decomp state and precedents (sources: the URLs named; web research that day)
 
 ## The user and setup
-- Works on Xbox 360 static-recompilation ports (FM2, FM3, FM4, PGR3, PGR4) with Claude Code agents doing most of the work.
+- Works on Xbox 360 static-recompilation ports with Claude Code agents doing most of the work.
 - Machines: a Windows PC (Ryzen 7 9800X3D, RX 7900 XTX; Ghidra at D:\ghidra, the FM2 title update TU4 is there) and a
   Steam Deck (SteamOS; builds Windows exes with clang-cl + xwin in an Arch distrobox, runs them through Proton; has only
   the FM2 base disc, not the title update, as of 27 Nov 2026).
@@ -95,9 +95,7 @@ threads racing the check, Lua longjmp.
   pin compiler version/flags early on ~10 small functions, a shared knowledge base of compiler idioms, small units of work.
 
 ## FM2-specific opportunities to weigh
-- Sister games on the same engine/toolchain family the user already ports: FM3 (2009), FM4 (2011), PGR4 (2007, already
-  shares the Xbox SDK code with FM2 via libmatch). Any with symbols/maps/debug builds? (Unknown: plan should include
-  looking.) Forza Motorsport 2 demo / prototypes? (Unknown.)
+- Forza Motorsport 2 demo / prototypes, any with symbols, maps or a debug build? (Unknown: the plan should include looking.)
 - The XDK compiler for FM2's era (2007, MSVC ~14.00 for Xbox 360) may be obtainable from an XDK the user owns; decomp.me
   hosts msvc_ppc_14.00.2110. LTCG makes byte-matching unproven on X360 (Halo 2 shows a path on x86).
 - The existing runtime-checked lifting gives a functional decomp path that doesn't need matching at all, plus the
