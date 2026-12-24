@@ -191,11 +191,51 @@ After every change the game also works out again:
 | The automatic gearbox's shift points | the gears and the power curve |
 | How long the springs are | weight, balance and ride height |
 
+## Example: an R class car set up for the most grip
+
+The McLaren F1 GTR (R2, 1,100 kg, 40% of it in front, rear-wheel drive). R cars take no upgrades and their ride height is fixed, so all
+of this is sliders. The wings stayed as they were. A search on the test track (`tools/decomp/deck/tune_search.py`) kept what cornered
+hardest at 50, 90 and 130 mph without spinning out of corners.
+
+| Slider | Front | Rear | Stock car's weak point it works on |
+|---|---|---|---|
+| Tyre pressure | 28.5 psi | 30 psi | almost nothing |
+| Camber | -1.2° | 0° | almost nothing |
+| Toe | -0.1° | +0.4° | makes the rear settle (without it: 1.2 points less) |
+| Springs | 28 | **20, the softest** | with the bars: which tyres carry the car in a corner |
+| Anti-roll bars | **40, the stiffest** | 8 | the same |
+| Bump, rebound | 16, 19 | 13, 19 | almost nothing for steady grip |
+| Differential | accelerating **0**, off the throttle 950 Nm | | turns in better, and no longer spins on the throttle |
+| Brakes | pressure **36%**, balance **46%** | | stops 16% shorter without ABS |
+
+- **On the test track: 10% more grip in corners** (1.83 g for 1.58 at 50 mph, 2.35 for 2.21 at 130), with the same top speed.
+  Most of it is springs, bars and the open differential together. Left at stock one at a time, the gain drops to 5.3%
+  (differential), 5.5% (springs) or 6.2% (bars).
+- **In that corner the car stands on three wheels:** the inside front is off the ground. Why the grip rises as much as it does then isn't
+  wholly worked out.
+- **On real tracks it gave next to nothing,** with the game's AI driving alone. Mean laps, in seconds:
+
+  | Track | Stock | Only the brakes set | All of it |
+  |---|---|---|---|
+  | Sebring Short | 58.7 | **58.3** | 58.7 |
+  | Tsukuba | 50.05 | **49.85** | 49.9 |
+  | Laguna Seca | 79.4 | **79.1** | 79.6 |
+
+  - The same set-up repeats within about 0.2 s, and Laguna Seca has only two laps each. So only the brakes' gain is sure, and mostly at Sebring.
+  - Springs this soft ran into their stops for 30% of the lap at Laguna Seca (stock: 4%). Told to corner 5% faster there, the car slid
+    and lost 5 to 19 seconds a lap.
+  - The AI can't show all of it. It plans its corners from tyres, weight and wings, so it doesn't know the car grips more, and told to go
+    faster it drove worse. A person may find more of the 10%.
+- **So, for a race:** set the brakes, open the differential for power, keep the front bar stiff and the rear soft, and keep the
+  springs stiff enough to stay off their stops on bumps. Only the first of these is tested on tracks by itself.
+- **It isn't for every car.** An earlier set-up like this one gave other R1 and R2 cars 5 to 7%, but R3 and R4 cars spun with it.
+
 ## Good to know
 
 - **Two cars with the same parts can gain very differently.** The table shows the middle; some cars get 25% from a race
   intake, others 1%.
-- **No lap times yet.** The tests are single manoeuvres on a flat road. A lap also has bumps, kerbs, and you.
+- **Few lap times.** Most tests are single manoeuvres on a flat road. A lap also has bumps, kerbs, and you: see the example above
+  for how much that can matter.
 - **How sure is it?** The set-up code is written out in readable form and compared with the game's own, bit for bit, while the
   game sets its cars up.
 
@@ -206,7 +246,7 @@ After every change the game also works out again:
 | What the database gives a car, with the game's column names | `car_data.h` |
 | The sliders | `tuning.cpp` |
 | Steering, gears, differentials, bars, assists, wings, brakes, shift points | `setup.cpp` |
-| The test track: how to try a setting yourself | `proving.cpp`, with `tools/decomp/deck/proving.py` |
+| The test track: how to try a setting yourself | `proving.cpp`, with `tools/decomp/deck/proving.py`; `tune_search.py` searches for a set-up |
 | Weight and inertia; engine; wheels and springs; tyres | `setup_body.cpp`; `setup_engine.cpp`; `setup_wheels.cpp`; `tyre_tables.cpp` |
 
 One name in the database is misleading: `RearToqueSplit` holds the **front's** share.

@@ -4,6 +4,9 @@
 // First the speed each bend can be taken at, by its curvature, its bank, whether it is over a crest, and what the car can
 // corner at at that speed, times the driver's share. Then, from 210 points ahead back to here, how fast it can be at each
 // point and still brake in time: the brakes get what cornering leaves of the grip.
+#include <cmath>
+#include <cstdlib>
+
 #include "physics/ai.h"
 
 #include "ppc_recomp_shared.h"
@@ -235,6 +238,18 @@ PHYSICS_MODEL(82486A88, None, 0x0)
 namespace planned_speed
 {
 PHYSICS_BRANCHES
+// FM2_TUNE_PACE="<front weight> <x>": drivers of cars with that share of the weight in front reckon on x times the grip in corners.
+// (Their sums know nothing of springs, bars and toe, so they can't tell when tuning gives more: proving.cpp's FM2_TUNE)
+static float Pace(SpeedPlan plan)
+{
+    static const char* const wanted = std::getenv("FM2_TUNE_PACE");
+    if (!wanted)
+        return 1.0f;
+    const Controller hands{ { plan.base, plan.at - Controller::kPlan } };
+    char* rest = nullptr;
+    const float share = std::strtof(wanted, &rest), pace = std::strtof(rest, nullptr);
+    return std::fabs(Car{ { hands.base, hands.dynamics - 0x4E0 } }.frontWeight - share) < 1e-4f ? pace : 1.0f;
+}
 // The speed for a point: from the plan, or a new plan for `ahead` points from there. left: what cornering leaves of the grip there
 static float At(SpeedPlan plan, int32_t node, int32_t ahead, float topSpeed, float brakingShare, float corneringShare, GripTable cornering, GripTable braking, float& left)
 {
@@ -251,7 +266,7 @@ static float At(SpeedPlan plan, int32_t node, int32_t ahead, float topSpeed, flo
     IF (!same || wanted.forSpeed != node)
     {
         const int32_t nodes = plan.nodes, extra = 85, points = ahead + extra; // the furthest 85 only so that the plan is sure of itself
-        bend_speeds::Find(plan, Around(node - 1, nodes), Around(points + node + 2, nodes), topSpeed, corneringShare, cornering);
+        bend_speeds::Find(plan, Around(node - 1, nodes), Around(points + node + 2, nodes), topSpeed, corneringShare * Pace(plan), cornering);
         float speed = kFastest;
         for (int32_t i = 0; i <= points; i++)
         {
